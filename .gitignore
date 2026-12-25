@@ -1,0 +1,34 @@
+# ROMs e assets proprietarios: nunca versionar
+*.z64
+*.n64
+*.v64
+*.nsp
+*.xci
+raw_assets/
+
+# Dependencias clonadas (versoes em tools/patches/VERSIONS.txt)
+vendor/
+.venv/
+tools/SwitchToolbox/
+
+# Artefatos de build
+build/
+*.o
+*.obj
+*.a
+*.dll
+*.exe
+*.os
+*.pdb
+.sconsign*.dblite
+.scons_cache/
+__pycache__/
+
+# Godot
+.godot/
+*.tmp
+godot_project/bin/*
+!godot_project/bin/*.gdextension
+
+# Capturas de teste (contem texturas do jogo)
+tools/last_frame*.png

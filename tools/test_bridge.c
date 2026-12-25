@@ -1,0 +1,380 @@
+/*
+ * Teste da libsm64_core.dll: carrega a DLL em tempo de execucao, como o Godot
+ * fara, e valida a simulacao. Sai com 0 se tudo passar.
+ *
+ *   test_bridge.exe              boot direto no Jardim do Castelo, 180 frames
+ *   test_bridge.exe --original   boot original: logo, titulo e selecao de arquivo
+ */
+
+#include <math.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <windows.h>
+
+#include "sm64_bridge.h"
+
+#define TEST_FRAMES 180
+#define ORIGINAL_BOOT_MAX_FRAMES 3000
+#define LEVEL_CASTLE_GROUNDS 16
+#define ACT_FLAG_AIR 0x00000800u
+#define MAX_OBJECTS 960
+
+#define API_FUNCTIONS(X)       \
+    X(get_api_version)         \
+    X(init)                    \
+    X(shutdown)                \
+    X(step_frame)              \
+    X(get_last_error)          \
+    X(set_input)               \
+    X(get_mario_state)         \
+    X(get_camera_state)        \
+    X(get_objects)             \
+    X(get_behavior_name)       \
+    X(get_level_info)          \
+    X(get_level_mesh)          \
+    X(get_audio_available)     \
+    X(read_audio)
+
+static struct {
+#define DECLARE(name) __typeof__(&sm64_bridge_##name) name;
+    API_FUNCTIONS(DECLARE)
+#undef DECLARE
+} api;
+
+static int failures = 0;
+
+static bool check(bool ok, const char *what) {
+    printf("  [%s] %s\n", ok ? " OK " : "FALHOU", what);
+    if (!ok) {
+        failures++;
+    }
+    return ok;
+}
+
+static bool finite3(const float *v) {
+    return isfinite(v[0]) && isfinite(v[1]) && isfinite(v[2]);
+}
+
+static bool unit3(const float *v) {
+    return fabsf(sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) - 1.0f) < 0.01f;
+}
+
+static float distance3(const float *a, const float *b) {
+    const float d[3] = { a[0] - b[0], a[1] - b[1], a[2] - b[2] };
+    return sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+}
+
+static double now_ms(void) {
+    LARGE_INTEGER freq, count;
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&count);
+    return 1000.0 * (double) count.QuadPart / (double) freq.QuadPart;
+}
+
+/* A DLL e a pasta de save ficam ao lado do executavel. */
+static bool path_beside_exe(char *out, size_t size, const char *name) {
+    char exe[MAX_PATH];
+    const DWORD len = GetModuleFileNameA(NULL, exe, sizeof(exe));
+    if (len == 0 || len >= sizeof(exe)) {
+        return false;
+    }
+    char *slash = strrchr(exe, '\\');
+    if (slash == NULL) {
+        return false;
+    }
+    slash[1] = '\0';
+    return snprintf(out, size, "%s%s", exe, name) < (int) size;
+}
+
+static bool load_api(void) {
+    char path[MAX_PATH];
+    if (!path_beside_exe(path, sizeof(path), "libsm64_core.dll")) {
+        return false;
+    }
+    HMODULE dll = LoadLibraryA(path);
+    if (dll == NULL) {
+        printf("LoadLibrary(%s) falhou: erro %lu\n", path, GetLastError());
+        return false;
+    }
+#define LOAD(name)                                                            \
+    {                                                                         \
+        FARPROC proc = GetProcAddress(dll, "sm64_bridge_" #name);             \
+        if (proc == NULL) {                                                   \
+            printf("sm64_bridge_" #name " nao foi exportada\n");              \
+            return false;                                                     \
+        }                                                                     \
+        memcpy(&api.name, &proc, sizeof(proc));                               \
+    }
+    API_FUNCTIONS(LOAD)
+#undef LOAD
+    printf("DLL carregada em %p, API v%d\n", (void *) dll, api.get_api_version());
+    return true;
+}
+
+static void validate_mesh(void) {
+    SM64LevelMesh mesh;
+    printf("\nMalha da fase\n");
+    if (!check(api.get_level_mesh(&mesh) == SM64_BRIDGE_OK, "get_level_mesh")) {
+        return;
+    }
+    printf("  colisao: %d triangulos | visual: %d triangulos | %d materiais\n",
+           mesh.collision_count, mesh.visual_count, mesh.material_count);
+    check(mesh.collision_count > 100 && mesh.visual_count > 100 && mesh.material_count > 1,
+          "contagens plausiveis");
+
+    bool ok = true;
+    for (int i = 0; i < mesh.collision_count; i++) {
+        const SM64CollisionTriangle *t = &mesh.collision[i];
+        ok = ok && finite3(t->pos[0]) && finite3(t->pos[1]) && finite3(t->pos[2]) && unit3(t->normal);
+    }
+    check(ok, "colisao: posicoes finitas e normais unitarias");
+
+    bool vertices = true, materials = true;
+    int textured = 0, lit = 0, colored = 0;
+    float min_uv = 0.0f, max_uv = 0.0f;
+    float min[3] = { 1e9f, 1e9f, 1e9f }, max[3] = { -1e9f, -1e9f, -1e9f };
+    for (int i = 0; i < mesh.visual_count; i++) {
+        const SM64VisualTriangle *t = &mesh.visual[i];
+        if (t->material < 0 || t->material >= mesh.material_count) {
+            materials = false;
+            continue;
+        }
+        const uint32_t flags = mesh.materials[t->material].flags;
+        textured += (flags & SM64_MATERIAL_TEXTURED) != 0;
+        lit += (flags & SM64_MATERIAL_LIT) != 0;
+        bool tinted = false;
+        for (int j = 0; j < 3; j++) {
+            const SM64MeshVertex *v = &t->v[j];
+            vertices = vertices && finite3(v->pos) && unit3(v->normal) && isfinite(v->uv[0])
+                       && isfinite(v->uv[1]);
+            min_uv = fminf(min_uv, fminf(v->uv[0], v->uv[1]));
+            max_uv = fmaxf(max_uv, fmaxf(v->uv[0], v->uv[1]));
+            tinted = tinted || v->color[0] != 255 || v->color[1] != 255 || v->color[2] != 255;
+            for (int k = 0; k < 3; k++) {
+                min[k] = fminf(min[k], v->pos[k]);
+                max[k] = fmaxf(max[k], v->pos[k]);
+            }
+        }
+        colored += tinted;
+    }
+    check(vertices, "visual: posicoes e UVs finitos, normais unitarias");
+    check(materials, "visual: indices de material validos");
+    printf("  com textura: %d | iluminados: %d | com vertex color: %d | UV de %.2f a %.2f\n",
+           textured, lit, colored, min_uv, max_uv);
+    printf("  limites: (%.0f, %.0f, %.0f) a (%.0f, %.0f, %.0f)\n", min[0], min[1], min[2], max[0],
+           max[1], max[2]);
+
+    bool textures = true;
+    uint64_t signature = 0;
+    for (int i = 0; i < mesh.material_count; i++) {
+        const SM64MeshMaterial *m = &mesh.materials[i];
+        signature = signature * 31 + m->id;
+        for (int j = 0; j < i; j++) {
+            textures = textures && mesh.materials[j].id != m->id;
+        }
+        if (m->flags & SM64_MATERIAL_TEXTURED) {
+            const uint32_t bits = (uint32_t) m->texture_width * m->texture_height * (4u << m->texture_siz);
+            textures = textures && m->texture_id != 0 && m->texture_data != NULL
+                       && bits / 8 == m->texture_size_bytes;
+        }
+    }
+    check(textures, "materiais: IDs unicos e tamanho da textura coerente com o formato");
+    printf("  assinatura dos materiais: %016llx (deve se repetir entre execucoes)\n",
+           (unsigned long long) signature);
+}
+
+static void validate_objects(void) {
+    static SM64ObjectSnapshot objects[MAX_OBJECTS];
+    const int count = api.get_objects(objects, MAX_OBJECTS);
+    int named = 0, marios = 0;
+    bool finite = true;
+
+    printf("\nObjetos ativos: %d\n", count);
+    if (!check(count > 0 && count <= MAX_OBJECTS, "quantidade valida")) {
+        return;
+    }
+    for (int i = 0; i < count; i++) {
+        const char *name = api.get_behavior_name(objects[i].behavior_hash);
+        named += name != NULL;
+        marios += name != NULL && strcmp(name, "bhvMario") == 0;
+        finite = finite && finite3(objects[i].pos) && finite3(objects[i].scale);
+        if (i < 6) {
+            printf("  #%-3u %-28s model=%-4d pos=(%.0f, %.0f, %.0f)\n", objects[i].id,
+                   name ? name : "?", objects[i].model_id, objects[i].pos[0], objects[i].pos[1],
+                   objects[i].pos[2]);
+        }
+    }
+    check(named == count, "todos com behavior reconhecido");
+    check(marios == 1, "exatamente um bhvMario");
+    check(finite, "posicoes e escalas finitas");
+}
+
+static int fail_step(int frame, int result) {
+    printf("step_frame devolveu %d no frame %d: %s\n", result, frame, api.get_last_error());
+    return 1;
+}
+
+static int test_direct_boot(void) {
+    SM64MarioSnapshot mario, first;
+    SM64CameraSnapshot camera;
+    SM64LevelInfo info;
+    static int16_t audio[4096 * SM64_BRIDGE_AUDIO_CHANNELS];
+    int first_frame = -1, air_frames = 0, audio_frames = 0, audio_peak = 0;
+    float max_height = -1e9f;
+    double total_ms = 0.0, worst_ms = 0.0;
+
+    printf("\nframe  fase/area  posicao do Mario             acao        anim   vel.frente\n");
+    for (int frame = 1; frame <= TEST_FRAMES; frame++) {
+        /* Para frente o tempo todo; A pressionado por 10 frames a cada 45 */
+        SM64Input input = { 0, 80, (uint16_t) (frame % 45 < 10 ? SM64_BUTTON_A : 0) };
+        api.set_input(&input);
+
+        const double start = now_ms();
+        const int result = api.step_frame();
+        const double elapsed = now_ms() - start;
+        total_ms += elapsed;
+        worst_ms = fmax(worst_ms, elapsed);
+        if (result != SM64_BRIDGE_OK) {
+            return fail_step(frame, result);
+        }
+
+        const int got = api.read_audio(audio, 4096);
+        audio_frames += got;
+        for (int i = 0; i < got * SM64_BRIDGE_AUDIO_CHANNELS; i++) {
+            audio_peak = abs(audio[i]) > audio_peak ? abs(audio[i]) : audio_peak;
+        }
+
+        api.get_level_info(&info);
+        if (api.get_mario_state(&mario) != SM64_BRIDGE_OK) {
+            continue;
+        }
+        if (first_frame < 0) {
+            first_frame = frame;
+            first = mario;
+        }
+        air_frames += (mario.action & ACT_FLAG_AIR) != 0;
+        max_height = fmaxf(max_height, mario.pos[1]);
+        if (frame == first_frame || frame % 15 == 0) {
+            printf("%5d  %4d/%-4d  (%8.1f, %7.1f, %8.1f)  0x%08X  %3d/%-3d  %6.2f\n", frame,
+                   info.level_num, info.area_index, mario.pos[0], mario.pos[1], mario.pos[2],
+                   mario.action, mario.anim_id, mario.anim_frame, mario.forward_vel);
+        }
+    }
+
+    printf("\nMario e simulacao\n");
+    if (!check(first_frame > 0, "Mario apareceu na cena")) {
+        return 1;
+    }
+    check(info.level_num == LEVEL_CASTLE_GROUNDS && info.area_index == 1,
+          "levelNum = 16 (Jardim do Castelo), area 1");
+    check(finite3(mario.pos) && finite3(mario.vel), "posicao e velocidade finitas");
+    check(mario.action != 0, "acao valida");
+    check(mario.health == 0x880, "vida cheia (0x880)");
+    check(distance3(first.pos, mario.pos) > 500.0f, "andou mais de 500 unidades");
+    check(air_frames > 10 && max_height > first.pos[1] + 100.0f, "pulou");
+    printf("  distancia: %.0f | frames no ar: %d | altura maxima: %.0f\n",
+           distance3(first.pos, mario.pos), air_frames, max_height);
+
+    printf("\nCamera\n");
+    check(api.get_camera_state(&camera) == SM64_BRIDGE_OK, "get_camera_state");
+    printf("  pos=(%.1f, %.1f, %.1f) foco=(%.1f, %.1f, %.1f) fov=%.1f modo=%d\n", camera.pos[0],
+           camera.pos[1], camera.pos[2], camera.focus[0], camera.focus[1], camera.focus[2], camera.fov,
+           camera.mode);
+    check(finite3(camera.pos) && finite3(camera.focus), "posicao e foco finitos");
+    check(camera.fov > 10.0f && camera.fov < 120.0f, "FOV plausivel");
+    check(distance3(camera.pos, mario.pos) < 5000.0f, "camera perto do Mario");
+
+    validate_objects();
+    validate_mesh();
+
+    printf("\nAudio\n");
+    printf("  %d quadros (%.2f s a %d Hz), pico %d\n", audio_frames,
+           (double) audio_frames / SM64_BRIDGE_AUDIO_SAMPLE_RATE, SM64_BRIDGE_AUDIO_SAMPLE_RATE,
+           audio_peak);
+    check(audio_frames == TEST_FRAMES * SM64_BRIDGE_AUDIO_SAMPLE_RATE / 30, "6 s de PCM em 180 frames");
+    check(audio_peak > 0, "nao esta mudo");
+
+    printf("\nDesempenho\n");
+    printf("  media %.3f ms, pior %.3f ms por frame (limite: 33,3 ms)\n", total_ms / TEST_FRAMES,
+           worst_ms);
+    check(total_ms / TEST_FRAMES < 1000.0 / 30.0, "mais rapido que o tempo real");
+    return 0;
+}
+
+static int test_original_boot(void) {
+    SM64LevelInfo info, last = { 0 };
+    SM64MarioSnapshot mario;
+    int frame;
+    bool reached = false;
+
+    for (frame = 1; frame <= ORIGINAL_BOOT_MAX_FRAMES && !reached; frame++) {
+        /* START passa pelo titulo; A escolhe o arquivo */
+        SM64Input input = { 0, 0, 0 };
+        if (frame % 40 < 3) {
+            input.buttons = SM64_BUTTON_START;
+        } else if (frame % 40 >= 20 && frame % 40 < 23) {
+            input.buttons = SM64_BUTTON_A;
+        }
+        api.set_input(&input);
+
+        const int result = api.step_frame();
+        if (result != SM64_BRIDGE_OK) {
+            return fail_step(frame, result);
+        }
+        api.get_level_info(&info);
+        if (info.generation != last.generation) {
+            printf("frame %4d: fase %d, area %d\n", frame, info.level_num, info.area_index);
+            last = info;
+        }
+        reached = info.level_num == LEVEL_CASTLE_GROUNDS
+                  && api.get_mario_state(&mario) == SM64_BRIDGE_OK;
+    }
+    if (check(reached, "chegou ao Jardim do Castelo pelo boot original")) {
+        printf("  frame %d, acao 0x%08X (0x04001301 = cutscene de introducao)\n", frame - 1,
+               mario.action);
+    }
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    const bool original = argc > 1 && strcmp(argv[1], "--original") == 0;
+    char save_dir[MAX_PATH];
+
+    setvbuf(stdout, NULL, _IONBF, 0);
+    if (!load_api()
+        || !path_beside_exe(save_dir, sizeof(save_dir), original ? "save_original" : "save_test")) {
+        return 1;
+    }
+
+    printf("\nCiclo de vida\n");
+    check(api.step_frame() == SM64_BRIDGE_ERR_NOT_INITIALIZED, "step antes do init e recusado");
+
+    const SM64BridgeConfig config = {
+        .skip_intro = !original,
+        .save_dir = save_dir,
+        .aspect_ratio = 16.0f / 9.0f,
+    };
+    const int result = api.init(&config);
+    if (!check(result == SM64_BRIDGE_OK, "init")) {
+        printf("  erro %d: %s\n", result, api.get_last_error());
+        return 1;
+    }
+    check(api.init(&config) == SM64_BRIDGE_ERR_ALREADY_USED && api.get_last_error()[0] != '\0',
+          "segundo init e recusado, com mensagem");
+
+    if ((original ? test_original_boot() : test_direct_boot()) != 0) {
+        failures++;
+    }
+
+    api.shutdown();
+    printf("\n");
+    check(api.step_frame() == SM64_BRIDGE_ERR_NOT_INITIALIZED, "step depois do shutdown e recusado");
+
+    printf("\nRESULTADO: %s", failures == 0 ? "PASSOU\n" : "FALHOU");
+    if (failures != 0) {
+        printf(" (%d)\n", failures);
+    }
+    return failures == 0 ? 0 : 1;
+}

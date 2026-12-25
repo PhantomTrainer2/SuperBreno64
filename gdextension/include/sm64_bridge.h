@@ -1,0 +1,263 @@
+#ifndef SM64_BRIDGE_H
+#define SM64_BRIDGE_H
+
+/*
+ * API C estavel do core headless do SM64 (libsm64_core.dll).
+ *
+ * Convencoes:
+ *  - Posicoes em unidades do SM64 (Y-up, ~100 unidades = 1 metro).
+ *  - Angulos em s16 do SM64 (0x10000 = 360 graus).
+ *  - Todas as funcoes devem ser chamadas pela mesma thread.
+ *  - O core guarda estado global: so ha uma instancia por DLL carregada, e
+ *    sm64_bridge_init() so pode ser chamada uma vez. Para reiniciar do zero,
+ *    chame sm64_bridge_shutdown() e recarregue a DLL.
+ */
+
+#include <stdint.h>
+
+#if defined(_WIN32) && defined(SM64_BRIDGE_BUILD)
+# define SM64_BRIDGE_API __declspec(dllexport)
+#elif defined(_WIN32) && defined(SM64_BRIDGE_IMPORT)
+# define SM64_BRIDGE_API __declspec(dllimport)
+#else
+# define SM64_BRIDGE_API
+#endif
+
+#define SM64_BRIDGE_API_VERSION 1
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* ---- Codigos de retorno ------------------------------------------------ */
+
+enum {
+    SM64_BRIDGE_OK                  = 0,
+    SM64_BRIDGE_ERR_NOT_INITIALIZED = -1,
+    SM64_BRIDGE_ERR_ALREADY_USED    = -2, /* init repetido: recarregue a DLL */
+    SM64_BRIDGE_ERR_INVALID_ARG     = -3,
+    SM64_BRIDGE_ERR_FATAL           = -4, /* erro fatal do jogo; ver sm64_bridge_get_last_error() */
+    SM64_BRIDGE_ERR_EXIT_REQUESTED  = -5, /* o jogo pediu para encerrar */
+    SM64_BRIDGE_ERR_NOT_AVAILABLE   = -6  /* dado ainda nao existe (ex.: Mario na tela de titulo) */
+};
+
+/* ---- Configuracao e ciclo de vida -------------------------------------- */
+
+typedef struct SM64BridgeConfig {
+    /* != 0: boot direto no Jardim do Castelo, sem a cutscene de introducao.
+     * 0: boot original (logo, titulo, selecao de arquivo). */
+    int32_t skip_intro;
+    /* Pasta do save, criada se nao existir. NULL ou "": "sm64_core_save" na
+     * pasta atual. Passada a fopen(), portanto na codepage ANSI do Windows. */
+    const char *save_dir;
+    /* Proporcao usada pelo grafo de cena no culling lateral de objetos.
+     * <= 0: 16/9. */
+    float aspect_ratio;
+} SM64BridgeConfig;
+
+SM64_BRIDGE_API int32_t sm64_bridge_get_api_version(void);
+
+/* cfg pode ser NULL (boot original e demais valores padrao). */
+SM64_BRIDGE_API int32_t sm64_bridge_init(const SM64BridgeConfig *cfg);
+SM64_BRIDGE_API void sm64_bridge_shutdown(void);
+
+/* Avanca exatamente 1 tick de 30 Hz. Depois de ERR_FATAL ou ERR_EXIT_REQUESTED
+ * a simulacao para e toda chamada seguinte devolve o mesmo codigo. */
+SM64_BRIDGE_API int32_t sm64_bridge_step_frame(void);
+
+/* Ultima mensagem de erro, ou "" se nao houve. Nunca devolve NULL. */
+SM64_BRIDGE_API const char *sm64_bridge_get_last_error(void);
+
+/* ---- Input ------------------------------------------------------------- */
+
+enum {
+    SM64_BUTTON_A       = 0x8000,
+    SM64_BUTTON_B       = 0x4000,
+    SM64_BUTTON_Z       = 0x2000,
+    SM64_BUTTON_START   = 0x1000,
+    SM64_BUTTON_D_UP    = 0x0800,
+    SM64_BUTTON_D_DOWN  = 0x0400,
+    SM64_BUTTON_D_LEFT  = 0x0200,
+    SM64_BUTTON_D_RIGHT = 0x0100,
+    SM64_BUTTON_L       = 0x0020,
+    SM64_BUTTON_R       = 0x0010,
+    SM64_BUTTON_C_UP    = 0x0008,
+    SM64_BUTTON_C_DOWN  = 0x0004,
+    SM64_BUTTON_C_LEFT  = 0x0002,
+    SM64_BUTTON_C_RIGHT = 0x0001
+};
+
+typedef struct SM64Input {
+    /* Valores crus do analogico do N64, limitados a [-80, 80]. O jogo aplica a
+     * propria zona morta (8). +X = direita, +Y = para frente. */
+    int8_t stick_x;
+    int8_t stick_y;
+    uint16_t buttons; /* SM64_BUTTON_* */
+} SM64Input;
+
+/* O input vale para todos os passos seguintes, ate ser trocado. */
+SM64_BRIDGE_API int32_t sm64_bridge_set_input(const SM64Input *input);
+
+/* ---- Mario ------------------------------------------------------------- */
+
+typedef struct SM64MarioSnapshot {
+    float pos[3];
+    float vel[3];
+    float forward_vel;
+    int16_t face_angle[3];  /* pitch, yaw, roll */
+    int16_t health;         /* 0x880 = cheio; o byte alto e o numero de fatias */
+    uint32_t action;        /* ACT_* */
+    uint32_t prev_action;
+    uint32_t action_arg;
+    uint16_t action_state;
+    uint16_t action_timer;
+    uint32_t flags;         /* MARIO_* (bone, metal, invisivel...) */
+    int16_t anim_id;
+    int16_t anim_frame;
+    int16_t coins;
+    int16_t stars;
+    int16_t lives;
+    int16_t invinc_timer;
+    float gfx_pos[3];       /* posicao e angulo do modelo; use estes para desenhar */
+    int16_t gfx_angle[3];
+    int16_t reserved;
+} SM64MarioSnapshot;
+
+/* ERR_NOT_AVAILABLE (e *out zerado) quando nao ha Mario na cena. */
+SM64_BRIDGE_API int32_t sm64_bridge_get_mario_state(SM64MarioSnapshot *out);
+
+/* ---- Camera ------------------------------------------------------------ */
+
+typedef struct SM64CameraSnapshot {
+    float pos[3];
+    float focus[3];
+    float fov;          /* vertical, em graus, ja com o efeito de tremor */
+    int16_t roll;
+    int16_t yaw;
+    uint8_t mode;       /* CAMERA_MODE_* */
+    uint8_t cutscene;   /* 0 = nenhuma */
+    uint16_t reserved;
+} SM64CameraSnapshot;
+
+SM64_BRIDGE_API int32_t sm64_bridge_get_camera_state(SM64CameraSnapshot *out);
+
+/* ---- Objetos ----------------------------------------------------------- */
+
+typedef struct SM64ObjectSnapshot {
+    uint32_t id;             /* slot em gObjectPool; reaproveitado quando o objeto some */
+    uint32_t behavior_hash;  /* FNV-1a 32 do nome do behavior; estavel. 0 = desconhecido */
+    float pos[3];
+    int16_t rot[3];          /* pitch, yaw, roll */
+    int16_t active_flags;
+    float scale[3];
+    int16_t anim_id;         /* -1 = sem animacao */
+    int16_t anim_frame;
+    int32_t model_id;        /* MODEL_*; -1 = sem modelo */
+    int32_t action;
+    uint32_t beh_params;
+    int32_t visible;
+} SM64ObjectSnapshot;
+
+/* Devolve o total de objetos ativos (pode ser maior que max_count) ou um erro
+ * negativo. Grava no maximo max_count itens; out_buf pode ser NULL. */
+SM64_BRIDGE_API int32_t sm64_bridge_get_objects(SM64ObjectSnapshot *out_buf, int32_t max_count);
+
+/* Nome do behavior (ex.: "bhvMario"), ou NULL se o hash nao existir. */
+SM64_BRIDGE_API const char *sm64_bridge_get_behavior_name(uint32_t behavior_hash);
+
+/* ---- Malha da fase ----------------------------------------------------- */
+
+/* Triangulo de colisao: exatamente a superficie estatica que a fisica usa.
+ * Plataformas moveis sao objetos e nao aparecem aqui. */
+typedef struct SM64CollisionTriangle {
+    float pos[3][3];
+    float normal[3];
+    int16_t surface_type;   /* SURFACE_* */
+    int16_t force;
+    int8_t flags;
+    int8_t room;
+    int16_t reserved;
+} SM64CollisionTriangle;
+
+enum {
+    SM64_MATERIAL_TEXTURED      = 1 << 0,
+    SM64_MATERIAL_LIT           = 1 << 1, /* iluminado; senao, a cor do vertice ja e a final */
+    SM64_MATERIAL_CULL_BACK     = 1 << 2,
+    SM64_MATERIAL_FOG           = 1 << 3,
+    SM64_MATERIAL_TEXTURE_GEN   = 1 << 4, /* environment map: os UVs vem zerados */
+    SM64_MATERIAL_TEXTURE_ALPHA = 1 << 5  /* o alfa vem da textura */
+};
+
+typedef struct SM64MeshMaterial {
+    uint64_t id;            /* hash do conteudo do material; estavel entre execucoes */
+    uint64_t texture_id;    /* hash dos bytes da textura; 0 = sem textura */
+    const void *texture_data;  /* texels crus do N64 (big-endian), validos ate descarregar a DLL */
+    uint32_t texture_size_bytes;
+    uint16_t texture_width;
+    uint16_t texture_height;
+    uint8_t texture_format; /* G_IM_FMT_*: 0 RGBA, 1 YUV, 2 CI, 3 IA, 4 I */
+    uint8_t texture_siz;    /* G_IM_SIZ_*: 0 4b, 1 8b, 2 16b, 3 32b */
+    uint8_t wrap_s;         /* bit 0 = mirror, bit 1 = clamp; 0 = repeat */
+    uint8_t wrap_t;
+    uint32_t flags;         /* SM64_MATERIAL_* */
+    uint32_t combine[2];    /* G_SETCOMBINE cru */
+    uint8_t layer;          /* LAYER_*: 0-3 opaco, 4 alpha test, 5-7 translucido */
+    uint8_t reserved[3];
+    uint8_t ambient[4];     /* so vale com SM64_MATERIAL_LIT */
+    uint8_t env_color[4];
+} SM64MeshMaterial;
+
+typedef struct SM64MeshVertex {
+    float pos[3];
+    float normal[3];    /* sempre unitaria; sem LIT, e a normal da face */
+    float uv[2];        /* normalizado; (0,0) = canto superior esquerdo */
+    uint8_t color[4];   /* RGBA; com LIT, o RGB e a cor da luz difusa */
+} SM64MeshVertex;
+
+typedef struct SM64VisualTriangle {
+    SM64MeshVertex v[3];
+    int32_t material;   /* indice em SM64LevelMesh.materials */
+    int32_t room;       /* 0 = sempre visivel; N = so na sala N */
+} SM64VisualTriangle;
+
+typedef struct SM64LevelMesh {
+    int32_t level_num;      /* LEVEL_* */
+    int32_t area_index;
+    uint32_t generation;    /* muda sempre que outra area e carregada */
+    int32_t collision_count;
+    int32_t visual_count;
+    int32_t material_count;
+    const SM64CollisionTriangle *collision;
+    const SM64VisualTriangle *visual;
+    const SM64MeshMaterial *materials;
+} SM64LevelMesh;
+
+typedef struct SM64LevelInfo {
+    int32_t level_num;
+    int32_t area_index;     /* -1 = nenhuma area carregada */
+    uint32_t generation;
+    uint32_t global_timer;
+} SM64LevelInfo;
+
+/* Barata: chame todo frame e so busque a malha quando generation mudar. */
+SM64_BRIDGE_API int32_t sm64_bridge_get_level_info(SM64LevelInfo *out);
+
+/* Os ponteiros valem ate o proximo sm64_bridge_step_frame(). A malha visual e
+ * so a geometria estatica da area: agua, quadros, ceu e objetos ficam de fora. */
+SM64_BRIDGE_API int32_t sm64_bridge_get_level_mesh(SM64LevelMesh *out);
+
+/* ---- Audio ------------------------------------------------------------- */
+
+#define SM64_BRIDGE_AUDIO_SAMPLE_RATE 32000
+#define SM64_BRIDGE_AUDIO_CHANNELS 2
+
+/* Quadros estereo (s16 intercalado) prontos para leitura. Cada passo gera, em
+ * media, 1066,67 quadros. Sem consumidor, os mais antigos sao descartados. */
+SM64_BRIDGE_API int32_t sm64_bridge_get_audio_available(void);
+SM64_BRIDGE_API int32_t sm64_bridge_read_audio(int16_t *out, int32_t max_frames);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* SM64_BRIDGE_H */

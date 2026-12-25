@@ -1,0 +1,3 @@
+# Commits de vendor/ com que o projeto foi testado
+sm64ex d7ca2c04364a6dd0dac58b47151e04e26887e6f0 https://github.com/sm64pc/sm64ex.git
+godot-cpp 7d69bf214ce5f4bd2a75ce9047f606bdd536e679 https://github.com/godotengine/godot-cpp.git

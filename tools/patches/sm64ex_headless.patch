@@ -1,0 +1,115 @@
+diff --git a/Makefile b/Makefile
+index 9012456..f7eb2a9 100644
+--- a/Makefile
++++ b/Makefile
+@@ -52,6 +52,11 @@ EXTERNAL_DATA ?= 0
+ # Enable Discord Rich Presence
+ DISCORDRPC ?= 0
+ 
++# Build the game as a windowless library (libsm64_core.dll) instead of an executable
++HEADLESS_DLL ?= 0
++# Directory containing sm64_bridge.h, the library's public header
++BRIDGE_INCLUDE_DIR ?= ../../gdextension/include
++
+ # Various workarounds for weird toolchains
+ 
+ NO_BZERO_BCOPY ?= 0
+@@ -95,6 +100,19 @@ ifeq ($(TARGET_WEB),0)
+   endif
+ endif
+ 
++ifeq ($(HEADLESS_DLL),1)
++  ifneq ($(WINDOWS_BUILD),1)
++    $(error HEADLESS_DLL=1 needs a Windows build, but Windows was not detected. Is the OS=Windows_NT variable set?)
++  endif
++  # No backends: src/pc/headless replaces them
++  override RENDER_API := NONE
++  override WINDOW_API := NONE
++  override AUDIO_API := NONE
++  override CONTROLLER_API :=
++  override DISCORDRPC := 0
++  override EXT_OPTIONS_MENU := 0
++endif
++
+ # MXE overrides
+ 
+ ifeq ($(WINDOWS_BUILD),1)
+@@ -281,6 +299,8 @@ BUILD_DIR_BASE := build
+ 
+ ifeq ($(TARGET_WEB),1)
+   BUILD_DIR := $(BUILD_DIR_BASE)/$(VERSION)_web
++else ifeq ($(HEADLESS_DLL),1)
++  BUILD_DIR := $(BUILD_DIR_BASE)/$(VERSION)_headless
+ else
+   BUILD_DIR := $(BUILD_DIR_BASE)/$(VERSION)_pc
+ endif
+@@ -302,6 +322,10 @@ EXE := $(BUILD_DIR)/$(TARGET).html
+ 	endif
+ endif
+ 
++ifeq ($(HEADLESS_DLL),1)
++  EXE := $(BUILD_DIR)/libsm64_core.dll
++endif
++
+ ELF := $(BUILD_DIR)/$(TARGET).elf
+ LD_SCRIPT := sm64.ld
+ MIO0_DIR := $(BUILD_DIR)/bin
+@@ -320,6 +344,10 @@ ifeq ($(DISCORDRPC),1)
+   SRC_DIRS += src/pc/discord
+ endif
+ 
++ifeq ($(HEADLESS_DLL),1)
++  SRC_DIRS := $(filter-out src/pc/gfx src/pc/audio src/pc/controller,$(SRC_DIRS)) src/pc/headless
++endif
++
+ BIN_DIRS := bin bin/$(VERSION)
+ 
+ ULTRA_SRC_DIRS := lib/src lib/src/math
+@@ -401,6 +429,9 @@ ULTRA_C_FILES := \
+   ldiv.c
+ 
+ C_FILES := $(filter-out src/game/main.c,$(C_FILES))
++ifeq ($(HEADLESS_DLL),1)
++  C_FILES := $(filter-out src/pc/pc_main.c src/pc/platform.c levels/entry.c,$(C_FILES))
++endif
+ ULTRA_C_FILES := $(addprefix lib/src/,$(ULTRA_C_FILES))
+ 
+ # "If we're not N64, use the above"
+@@ -650,6 +681,11 @@ ifeq ($(EXTERNAL_DATA),1)
+   SKYCONV_ARGS := --store-names --write-tiles "$(SKYTILE_DIR)"
+ endif
+ 
++ifeq ($(HEADLESS_DLL),1)
++  CC_CHECK += -DSM64_BRIDGE_BUILD -I $(BRIDGE_INCLUDE_DIR)
++  CFLAGS += -DSM64_BRIDGE_BUILD -I $(BRIDGE_INCLUDE_DIR)
++endif
++
+ ASFLAGS := -I include -I $(BUILD_DIR) $(VERSION_ASFLAGS)
+ 
+ ifeq ($(TARGET_WEB),1)
+@@ -685,6 +721,12 @@ else
+ 
+ endif # End of LDFLAGS
+ 
++ifeq ($(HEADLESS_DLL),1)
++  LDFLAGS := $(BITS) -shared -static -lm -Wl,--out-implib,$(BUILD_DIR)/libsm64_core.dll.a
++  # Goddard's fatal errors loop forever: redirect them to headless_platform.c
++  LDFLAGS += -Wl,--wrap=gd_exit,--wrap=fatal_print,--wrap=fatal_printf
++endif
++
+ # Prevent a crash with -sopt
+ export LANG := C
+ 
+@@ -958,6 +1000,12 @@ $(BUILD_DIR)/assets/mario_anim_data.c: $(wildcard assets/anims/*.inc.c)
+ $(BUILD_DIR)/assets/demo_data.c: assets/demo_data.json $(wildcard assets/demos/*.bin)
+ 	$(PYTHON) tools/demo_data_converter.py assets/demo_data.json $(VERSION_CFLAGS) > $@
+ 
++# Names of every behavior, used to give objects a stable id
++$(BUILD_DIR)/include/behavior_table.inc.c: data/behavior_data.c
++	sed -n 's/^const BehaviorScript \(bhv[A-Za-z0-9_]*\)\[\] = .*/BHV(\1)/p' $< > $@
++
++$(BUILD_DIR)/src/pc/headless/sm64_bridge.o: $(BUILD_DIR)/include/behavior_table.inc.c
++
+ # Source code
+ $(BUILD_DIR)/levels/%/leveldata.o: OPT_FLAGS := -g
+ $(BUILD_DIR)/actors/%.o: OPT_FLAGS := -g
