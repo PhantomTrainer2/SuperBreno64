@@ -68,6 +68,11 @@ func wait_for_level(level_num: int, seconds := 15.0, button := 0) -> bool:
 	return false
 
 
+## Anda ate o ponto (x, z) sem esperar; Vector2.INF para.
+func set_target(target: Vector2) -> void:
+	_target = target
+
+
 func _get_distance() -> float:
 	if not main.runtime.has_mario():
 		return INF

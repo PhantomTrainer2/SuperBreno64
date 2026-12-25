@@ -1,6 +1,6 @@
 extends Node
 ## Validacao automatica, usada por tools/run_godot_test.ps1:
-##   godot --path godot_project -- --test [--scenario=garden|tour|restart|controls] [--shot=arquivo.png]
+##   godot --path godot_project -- --test [--scenario=garden|tour|restart|controls|showcase|moves] [--shot=arquivo.png]
 ## Imprime as metricas, salva uma captura e sai com 0 se tudo passar.
 
 const WARMUP_SECONDS := 2.0
@@ -29,13 +29,13 @@ func _ready() -> void:
 	add_child(pilot)
 	pilot.main = main
 	main.input_override = pilot.get_input
-	var scenario: String = _get_option("scenario", "garden")
+	var scenario: String = get_option("scenario", "garden")
 	print("== Teste: %s" % scenario)
 	await get_tree().process_frame
 	match scenario:
 		"garden": await _run_garden()
-		"tour":
-			var bot: Node = load("res://scripts/test_tour.gd").new()
+		"tour", "showcase", "moves":
+			var bot: Node = load("res://scripts/test_%s.gd" % scenario).new()
 			add_child(bot)
 			await bot.run(self)
 		"restart": await _run_restart()
@@ -107,10 +107,10 @@ func capture(path: String) -> void:
 
 
 func get_shot_path() -> String:
-	return _get_option("shot", ProjectSettings.globalize_path("res://").path_join("../tools/last_frame.png").simplify_path())
+	return get_option("shot", ProjectSettings.globalize_path("res://").path_join("../tools/last_frame.png").simplify_path())
 
 
-func _get_option(option: String, default: String) -> String:
+func get_option(option: String, default: String) -> String:
 	for argument in OS.get_cmdline_user_args():
 		if argument.begins_with("--%s=" % option):
 			return argument.get_slice("=", 1)

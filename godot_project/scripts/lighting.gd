@@ -5,7 +5,7 @@ extends Node3D
 ## Cores por ceu original (BACKGROUND_* em geo_commands.h): topo, horizonte, chao,
 ## cor e energia do sol.
 const SKIES: Dictionary[int, Array] = {
-	0: [Color(0.16, 0.42, 0.85), Color(0.68, 0.84, 0.96), Color(0.35, 0.5, 0.6), Color(1.0, 0.95, 0.85), 1.35],
+	0: [Color(0.05, 0.3, 0.82), Color(0.52, 0.79, 1.0), Color(0.35, 0.5, 0.6), Color(1.0, 0.92, 0.77), 1.6],
 	1: [Color(0.25, 0.04, 0.02), Color(0.9, 0.35, 0.08), Color(0.35, 0.08, 0.02), Color(1.0, 0.6, 0.35), 1.1],
 	2: [Color(0.02, 0.12, 0.3), Color(0.08, 0.38, 0.55), Color(0.02, 0.1, 0.2), Color(0.6, 0.85, 1.0), 0.9],
 	3: [Color(0.3, 0.55, 0.9), Color(0.85, 0.92, 1.0), Color(0.7, 0.8, 0.9), Color(1.0, 0.97, 0.9), 1.5],
@@ -17,13 +17,17 @@ const SKIES: Dictionary[int, Array] = {
 	9: [Color(0.12, 0.05, 0.3), Color(0.55, 0.3, 0.7), Color(0.15, 0.08, 0.25), Color(0.9, 0.8, 1.0), 1.0],
 }
 
+## Quantidade de nuvens nos ceus de dia; os demais ficam limpos.
+const CLOUDS: Dictionary[int, float] = {0: 0.5, 3: 0.45, 4: 0.6, 5: 0.2, 8: 0.75}
+
 var environment := Environment.new()
 var sun := DirectionalLight3D.new()
 
-var _sky_material := ProceduralSkyMaterial.new()
+var _sky_material := ShaderMaterial.new()
 
 
 func _ready() -> void:
+	_sky_material.shader = load("res://shaders/sky.gdshader")
 	environment.sky = Sky.new()
 	environment.sky.sky_material = _sky_material
 	# So o reflexo e a luz ambiente usam o ceu; ele e estatico, entao basta gerar uma vez
@@ -35,6 +39,7 @@ func _ready() -> void:
 	# O AgX dessatura os tons claros; compensa de leve
 	environment.adjustment_enabled = true
 	environment.adjustment_saturation = 1.15
+	environment.adjustment_contrast = 1.05
 	environment.ssao_enabled = true
 	environment.ssao_radius = 0.8
 	environment.ssao_intensity = 1.6
@@ -59,7 +64,7 @@ func _ready() -> void:
 
 func apply_background(info: Dictionary) -> void:
 	if info.background_type == SM64Runtime.BACKGROUND_SKYBOX:
-		_apply_outdoor(SKIES.get(info.background, SKIES[0]))
+		_apply_outdoor(SKIES.get(info.background, SKIES[0]), CLOUDS.get(info.background, 0.0))
 	else:
 		var color := Color.BLACK
 		if info.background_type == SM64Runtime.BACKGROUND_COLOR:
@@ -67,16 +72,16 @@ func apply_background(info: Dictionary) -> void:
 		_apply_indoor(color)
 
 
-func _apply_outdoor(sky: Array) -> void:
-	_sky_material.sky_top_color = sky[0]
-	_sky_material.sky_horizon_color = sky[1]
-	_sky_material.ground_horizon_color = sky[1]
-	_sky_material.ground_bottom_color = sky[2]
+func _apply_outdoor(sky: Array, clouds: float) -> void:
+	_sky_material.set_shader_parameter("top_color", sky[0])
+	_sky_material.set_shader_parameter("horizon_color", sky[1])
+	_sky_material.set_shader_parameter("ground_color", sky[2])
+	_sky_material.set_shader_parameter("clouds", clouds)
 	environment.background_mode = Environment.BG_SKY
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	# O ceu sozinho deixaria as sombras azuis demais
 	environment.ambient_light_sky_contribution = 0.35
-	environment.ambient_light_color = Color(0.8, 0.82, 0.88)
+	environment.ambient_light_color = Color(0.78, 0.83, 0.93)
 	environment.ambient_light_energy = 0.75
 	environment.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	sun.light_color = sky[3]

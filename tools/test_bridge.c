@@ -264,6 +264,7 @@ static int test_direct_boot(void) {
     SM64LevelInfo info;
     static int16_t audio[4096 * SM64_BRIDGE_AUDIO_CHANNELS];
     int first_frame = -1, air_frames = 0, audio_frames = 0, audio_peak = 0;
+    bool shadow_ok = true;
     float max_height = -1e9f;
     double total_ms = 0.0, worst_ms = 0.0;
 
@@ -297,6 +298,8 @@ static int test_direct_boot(void) {
             first = mario;
         }
         air_frames += (mario.action & ACT_FLAG_AIR) != 0;
+        shadow_ok = shadow_ok && mario.has_floor && mario.floor_height <= mario.gfx_pos[1] + 78.0f
+                    && mario.floor_normal[1] > 0.0f;
         max_height = fmaxf(max_height, mario.pos[1]);
         if (frame == first_frame || frame % 15 == 0) {
             printf("%5d  %4d/%-4d  (%8.1f, %7.1f, %8.1f)  0x%08X  %3d/%-3d  %6.2f\n", frame,
@@ -315,6 +318,7 @@ static int test_direct_boot(void) {
     check(mario.action != 0, "acao valida");
     check(mario.health == 0x880, "vida cheia (0x880)");
     check(distance3(first.pos, mario.pos) > 500.0f, "andou mais de 500 unidades");
+    check(shadow_ok, "piso para a sombra em todos os frames");
     check(air_frames > 10 && max_height > first.pos[1] + 100.0f, "pulou");
     printf("  distancia: %.0f | frames no ar: %d | altura maxima: %.0f\n",
            distance3(first.pos, mario.pos), air_frames, max_height);

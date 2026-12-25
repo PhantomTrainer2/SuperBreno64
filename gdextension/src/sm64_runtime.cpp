@@ -204,6 +204,7 @@ void SM64Runtime::read_objects(bool p_area_changed) {
 		object.slot = snapshot.id;
 		object.behavior_hash = snapshot.behavior_hash;
 		object.model_id = snapshot.model_id;
+		object.action = snapshot.action;
 		object.visible = snapshot.visible != 0 && snapshot.model_id > 0;
 		object.batch = object.visible ? classify(snapshot) : -1;
 		object.current.position = to_vector(snapshot.pos);
@@ -262,6 +263,10 @@ Dictionary SM64Runtime::mario_to_dictionary(const MarioTick &p_tick) {
 	d["stars"] = s.stars;
 	d["lives"] = s.lives;
 	d["invincibility_timer"] = s.invinc_timer;
+	d["has_floor"] = s.has_floor != 0;
+	d["model_position"] = to_vector(s.gfx_pos);
+	d["floor_height"] = s.floor_height * SCALE;
+	d["floor_normal"] = Vector3(s.floor_normal[0], s.floor_normal[1], s.floor_normal[2]);
 	return d;
 }
 
@@ -418,6 +423,8 @@ void SM64Runtime::set_object_classifier(const Callable &p_classifier) {
 	batch_cache.clear();
 }
 
+// With an invalid RID the batch is not drawn here; its objects are read with
+// get_batch_objects(). Used by the animated models, which cannot share a MultiMesh.
 int SM64Runtime::add_object_batch(const RID &p_multimesh) {
 	ObjectBatch batch;
 	batch.multimesh = p_multimesh;
@@ -441,6 +448,9 @@ void SM64Runtime::update_object_batches(float p_fraction) {
 	}
 	for (size_t i = 0; i < batches.size(); i++) {
 		ObjectBatch &batch = batches[i];
+		if (!batch.multimesh.is_valid()) {
+			counts[i] = 0;
+		}
 		if (counts[i] > batch.capacity) {
 			batch.capacity = std::max(16, counts[i] * 2);
 			batch.buffer.resize(batch.capacity * FLOATS_PER_INSTANCE);
@@ -461,6 +471,9 @@ void SM64Runtime::update_object_batches(float p_fraction) {
 		const Pose pose = blend(object.previous, object.current, p_fraction);
 		const Basis basis = Basis(pose.rotation).scaled_local(pose.scale);
 		float *&out = cursors[object.batch];
+		if (out == nullptr) {
+			continue;
+		}
 		for (int row = 0; row < 3; row++) {
 			*out++ = basis.rows[row].x;
 			*out++ = basis.rows[row].y;
@@ -479,6 +492,25 @@ void SM64Runtime::update_object_batches(float p_fraction) {
 			rendering->multimesh_set_visible_instances(batch.multimesh, batch.count);
 		}
 	}
+}
+
+Array SM64Runtime::get_batch_objects(int p_batch, float p_fraction) const {
+	Array result;
+	for (const ObjectState &object : objects) {
+		if (object.batch != p_batch) {
+			continue;
+		}
+		const Pose pose = blend(object.previous, object.current, p_fraction);
+		Vector3 step = object.current.position - object.previous.position;
+		step.y = 0.0f;
+		Dictionary d;
+		d["slot"] = object.slot;
+		d["transform"] = Transform3D(Basis(pose.rotation).scaled_local(pose.scale), pose.position);
+		d["speed"] = step.length() * 30.0f;
+		d["action"] = object.action;
+		result.push_back(d);
+	}
+	return result;
 }
 
 Array SM64Runtime::get_objects() const {
@@ -573,6 +605,7 @@ void SM64Runtime::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("add_object_batch", "multimesh"), &SM64Runtime::add_object_batch);
 	ClassDB::bind_method(D_METHOD("clear_object_batches"), &SM64Runtime::clear_object_batches);
 	ClassDB::bind_method(D_METHOD("update_object_batches", "fraction"), &SM64Runtime::update_object_batches);
+	ClassDB::bind_method(D_METHOD("get_batch_objects", "batch", "fraction"), &SM64Runtime::get_batch_objects);
 	ClassDB::bind_method(D_METHOD("get_object_count"), &SM64Runtime::get_object_count);
 	ClassDB::bind_method(D_METHOD("get_objects"), &SM64Runtime::get_objects);
 

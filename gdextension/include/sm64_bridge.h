@@ -23,7 +23,7 @@
 # define SM64_BRIDGE_API
 #endif
 
-#define SM64_BRIDGE_API_VERSION 2
+#define SM64_BRIDGE_API_VERSION 3
 
 #ifdef __cplusplus
 extern "C" {
@@ -120,7 +120,9 @@ typedef struct SM64MarioSnapshot {
     int16_t invinc_timer;
     float gfx_pos[3];       /* posicao e angulo do modelo; use estes para desenhar */
     int16_t gfx_angle[3];
-    int16_t reserved;
+    int16_t has_floor;      /* 0 = nenhum piso abaixo do modelo */
+    float floor_height;     /* piso sob gfx_pos, onde o jogo projeta a sombra */
+    float floor_normal[3];
 } SM64MarioSnapshot;
 
 /* ERR_NOT_AVAILABLE (e *out zerado) quando nao ha Mario na cena. */

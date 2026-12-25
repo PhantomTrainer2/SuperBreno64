@@ -22,7 +22,7 @@ var _colors := PackedColorArray()
 var _indices := PackedInt32Array()
 
 
-static func create(kind: StringName) -> ArrayMesh:
+static func create(kind: StringName) -> Mesh:
 	var b := PlaceholderMeshes.new()
 	match kind:
 		&"yellow_coin": return b._coin(YELLOW)
@@ -150,9 +150,31 @@ static func create(kind: StringName) -> ArrayMesh:
 			var fire := Color(1.0, 0.45, 0.05) if kind == &"flame" else BLUE.lightened(0.2)
 			b._cylinder(0.0, 0.3, 0.7, Vector3(0, 0.5, 0), fire)
 			b._sphere(0.3, Vector3(0, 0.25, 0), fire.lightened(0.3))
-		&"particle": b._sphere(0.12, Vector3.ZERO, WHITE)
+		&"particle": return _create_puff()
 		_: b._box(Vector3(0.6, 0.6, 0.6), _at(0, 0.3, 0), Color(1, 0, 1))
 	return b._commit(_get_solid_material())
+
+
+## Fumaca, brilhos e respingos: uma mancha macia sempre virada para a camera.
+static func _create_puff() -> Mesh:
+	var gradient := Gradient.new()
+	gradient.set_color(0, Color(1, 1, 1, 0.55))
+	gradient.set_color(1, Color(1, 1, 1, 0.0))
+	var texture := GradientTexture2D.new()
+	texture.gradient = gradient
+	texture.fill = GradientTexture2D.FILL_RADIAL
+	texture.fill_from = Vector2(0.5, 0.5)
+	texture.fill_to = Vector2(1.0, 0.5)
+	var material := StandardMaterial3D.new()
+	material.albedo_texture = texture
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	material.billboard_keep_scale = true
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.4, 0.4)
+	quad.material = material
+	return quad
 
 
 static func _get_solid_material() -> StandardMaterial3D:

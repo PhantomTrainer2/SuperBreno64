@@ -1,193 +1,213 @@
 class_name MarioView
 extends Node3D
-## Boneco provisorio e articulado do Mario. A pose vem so do estado que o core
-## informa; nada aqui influencia a simulacao.
+## Mario do Odyssey, animado conforme o estado que o core informa. Nada aqui
+## influencia a simulacao.
 
-# Bits de m->action (include/sm64.h)
-const GROUP_MASK := 0x1C0
-const GROUP_SUBMERGED := 0x0C0
-const FLAG_AIR := 1 << 11
-const FLAG_SHORT_HITBOX := 1 << 15
-const FLAG_SLIDE := 1 << 18
-const FLAG_DIVING := 1 << 19
-const FLAG_ON_POLE := 1 << 20
-const FLAG_HANGING := 1 << 21
-const FLAG_ATTACKING := 1 << 23
-const ACT_GROUND_POUND := 0x008008A9
-const ACT_BUTT_SLIDE := 0x00840452
-# Bits de m->flags
-const MARIO_CAP_ON_HEAD := 1 << 4
+const MODEL_PATH := "res://assets/smo/mario.glb"
+## O Mario do Odyssey tem 1,53 m; o do SM64, 1,60 m (100 unidades = 1 m).
+const MODEL_SCALE := 1.05
 
-const RED := Color(0.82, 0.08, 0.08)
-const BLUE := Color(0.1, 0.22, 0.75)
-const SKIN := Color(0.96, 0.74, 0.55)
-const BROWN := Color(0.3, 0.16, 0.08)
-const WHITE := Color(0.95, 0.95, 0.95)
-const YELLOW := Color(1.0, 0.8, 0.1)
-const BLACK := Color(0.05, 0.05, 0.06)
+# Bits de m->flags (include/sm64.h)
+const FLAG_VANISH_CAP := 1 << 1
+const FLAG_METAL_CAP := 1 << 2
+const FLAG_CAP_ON_HEAD := 1 << 4
 
-const POSE_SPEED := 18.0
+## Pontos do BlendSpace1D de andar: [animacao, m/s em que o pe nao desliza]
+const GAITS: Array[Array] = [[&"Walk", 1.15], [&"Run", 9.9], [&"DashFast", 14.7]]
+const MIN_MOVE_SPEED := 0.4
 
-var _body: Node3D
-var _torso: Node3D
-var _cap: Node3D
-var _arms: Array[Node3D] = []
-var _legs: Array[Node3D] = []
+const BLINK_SECONDS := 0.1
 
-var _action := 0
-var _flags := 0
+var model: Node3D
+
+var _shadow := BlobShadow.new()
+var _placeholder: PlaceholderMario
+var _player: AnimationPlayer
+var _tree: AnimationTree
+var _transition: AnimationNodeTransition
+var _meshes: Dictionary[StringName, MeshInstance3D] = {}
+var _strides := PackedFloat32Array()
+
+var _entry := {}
+var _entry_time := 0.0
+var _clip := &""
+var _offset := Vector3.ZERO
+var _turn := 0.0
 var _speed := 0.0
 var _invincible := 0
-var _stride := 0.0
+var _flags := -1
+var _blink_timer := 2.0
 
 
 func _ready() -> void:
-	_body = _joint(self, Vector3(0, 0.55, 0))
-	_torso = _joint(_body, Vector3.ZERO)
-	_part(_torso, _capsule(0.27, 0.62), Vector3(0, 0.16, 0), RED)
-	_part(_torso, _capsule(0.285, 0.58), Vector3(0, 0.07, 0), BLUE)
-	for side: float in [-1.0, 1.0]:
-		_part(_torso, _sphere(0.045), Vector3(0.13 * side, 0.17, 0.265), YELLOW)
+	_shadow.top_level = true
+	add_child(_shadow)
+	if not ResourceLoader.exists(MODEL_PATH):
+		push_warning("mario.glb nao existe; rode tools/convert_smo_assets.ps1")
+		_placeholder = PlaceholderMario.new()
+		add_child(_placeholder)
+		return
+	model = (load(MODEL_PATH) as PackedScene).instantiate()
+	model.scale = Vector3.ONE * MODEL_SCALE
+	add_child(model)
+	for mesh: MeshInstance3D in model.find_children("*", "MeshInstance3D"):
+		_meshes[mesh.name] = mesh
+		CharacterMaterials.prepare(mesh)
+	_player = model.find_children("*", "AnimationPlayer")[0]
+	_build_tree()
+	_update_eyes(false)
 
-	var head := _joint(_torso, Vector3(0, 0.68, 0))
-	_part(head, _sphere(0.27), Vector3.ZERO, SKIN)
-	_part(head, _sphere(0.085), Vector3(0, -0.02, 0.29), SKIN.darkened(0.08))
-	_part(head, _capsule(0.045, 0.28), Vector3(0, -0.1, 0.25), BLACK, Vector3(0, 0, PI / 2.0))
-	for side: float in [-1.0, 1.0]:
-		_part(head, _sphere(0.055), Vector3(0.09 * side, 0.06, 0.235), WHITE)
-		_part(head, _sphere(0.03), Vector3(0.09 * side, 0.06, 0.275), BLACK)
-	_part(head, _sphere(0.265), Vector3(0, -0.01, -0.035), BROWN)
 
-	# A aba aponta para a frente: e o que mostra para onde ele olha
-	_cap = _joint(head, Vector3(0, 0.12, 0))
-	var dome := _sphere(0.3)
-	dome.height = 0.36
-	_part(_cap, dome, Vector3(0, 0.06, -0.02), RED)
-	var brim := CylinderMesh.new()
-	brim.top_radius = 0.22
-	brim.bottom_radius = 0.22
-	brim.height = 0.04
-	_part(_cap, brim, Vector3(0, 0.02, 0.23), RED.darkened(0.15))
+func has_clip(clip: StringName) -> bool:
+	return _player != null and _player.has_animation(clip)
 
-	# Pivos no ombro e no quadril; os membros pendem em -Y
-	for side: float in [1.0, -1.0]:
-		var arm := _joint(_torso, Vector3(0.29 * side, 0.36, 0))
-		_part(arm, _capsule(0.085, 0.42), Vector3(0, -0.17, 0), RED)
-		_part(arm, _sphere(0.12), Vector3(0, -0.41, 0), WHITE)
-		_arms.append(arm)
-		var leg := _joint(_body, Vector3(0.14 * side, -0.12, 0))
-		_part(leg, _capsule(0.11, 0.38), Vector3(0, -0.14, 0), BLUE)
-		_part(leg, _sphere(0.13), Vector3(0, -0.33, 0.06), BROWN)
-		_legs.append(leg)
+
+func get_clip() -> StringName:
+	return _clip
 
 
 ## Le o estado do tick atual.
 func tick(mario: Dictionary) -> void:
-	_action = mario.action
-	_flags = mario.flags
-	_speed = mario.forward_velocity
+	_shadow.tick(mario)
+	if _placeholder:
+		_placeholder.tick(mario)
+		return
+	_speed = absf(mario.forward_velocity)
 	_invincible = mario.invincibility_timer
+	if _flags != mario.flags:
+		_flags = mario.flags
+		_update_cap()
+
+	var entry := MarioAnimations.find(mario.action, mario.anim_id)
+	if entry != _entry:
+		_entry_time = 0.0
+	_entry = entry
+	_play(entry)
 
 
 func animate(delta: float) -> void:
-	_cap.visible = _flags & MARIO_CAP_ON_HEAD != 0
+	_shadow.follow(global_position)
+	if _placeholder:
+		_placeholder.animate(delta)
+		return
+	_entry_time += delta
 	# Pisca enquanto esta invencivel, como no jogo
-	_body.visible = _invincible == 0 or Engine.get_process_frames() / 4 % 2 == 0
+	model.visible = _invincible == 0 or Engine.get_process_frames() / 4 % 2 == 0
 
-	# Alvos em radianos: X positivo leva o membro para tras, ou inclina para a frente
-	var lean := 0.0
-	var height := 0.55
-	var crouch := 1.0
-	var arms := Vector2(0.0, 0.0)
-	var legs := Vector2(0.0, 0.0)
-	var arm_spread := 0.15
+	var offset: Vector3 = _entry.get("offset", Vector3.ZERO)
+	var turn := deg_to_rad(_entry.get("turn", 0.0))
+	var speed := _speed
+	if _entry.has("path"):
+		var path: Array = _entry.path
+		offset = path[0].lerp(path[1], minf(_entry_time / path[2], 1.0))
+		speed = path[0].distance_to(path[1]) / path[2] if _entry_time < path[2] else 0.0
+		_offset = offset
+		_turn = turn
+	var weight := 1.0 - exp(-delta * 3.0 / _entry.get("fade", MarioAnimations.DEFAULT_FADE))
+	_offset = _offset.lerp(offset, weight)
+	_turn = lerp_angle(_turn, turn, weight)
+	model.position = _offset
+	model.rotation.y = _turn
 
-	if _action & GROUP_MASK == GROUP_SUBMERGED:
-		var stroke := sin(Time.get_ticks_msec() * 0.006)
-		lean = 1.3
-		arms = Vector2(-2.0 + stroke, -2.0 + stroke)
-		legs = Vector2(stroke * 0.5, -stroke * 0.5)
-		arm_spread = 0.6
-	elif _action & (FLAG_ON_POLE | FLAG_HANGING):
-		arms = Vector2(-2.9, -2.9)
-		legs = Vector2(-0.3, 0.2)
-	elif _action == ACT_GROUND_POUND:
-		height = 0.5
-		arms = Vector2(-1.2, -1.2)
-		legs = Vector2(-1.5, -1.5)
-	elif _action & FLAG_DIVING:
-		lean = 1.4
-		height = 0.35
-		arms = Vector2(-2.9, -2.9)
-	elif _action & FLAG_SLIDE:
-		lean = -0.35
-		height = 0.25
-		arms = Vector2(0.6, 0.6)
-		legs = Vector2(-1.4, -1.4)
-	elif _action & FLAG_AIR:
-		# Punho para cima, como no pulo do jogo
-		arms = Vector2(-2.9, 0.6)
-		legs = Vector2(-0.9, 0.5)
-		arm_spread = 0.25
-	elif _action & FLAG_SHORT_HITBOX:
-		lean = 0.7
-		height = 0.4
-		crouch = 0.75
-		arms = Vector2(-0.9, -0.9)
-		legs = Vector2(-0.8, -0.8)
-	else:
-		_stride = wrapf(_stride + _speed * delta * 1.9, 0.0, TAU)
-		var swing := sin(_stride) * clampf(absf(_speed) / 6.0, 0.0, 1.0)
-		lean = clampf(_speed * 0.025, -0.2, 0.3)
-		arms = Vector2(-swing, swing) * 0.9
-		legs = Vector2(swing, -swing) * 0.9
-		if _action & FLAG_ATTACKING:
-			arms.x = -PI / 2.0
-
-	var weight := 1.0 - exp(-POSE_SPEED * delta)
-	_body.position.y = lerpf(_body.position.y, height, weight)
-	_body.scale = _body.scale.lerp(Vector3(1.0, crouch, 1.0), weight)
-	_body.rotation.x = lerp_angle(_body.rotation.x, lean if absf(lean) > 1.0 else 0.0, weight)
-	_torso.rotation.x = lerp_angle(_torso.rotation.x, lean if absf(lean) <= 1.0 else 0.0, weight)
-	for i in 2:
-		var side := 1.0 if i == 0 else -1.0
-		_arms[i].rotation.x = lerpf(_arms[i].rotation.x, arms[i], weight)
-		_arms[i].rotation.z = lerpf(_arms[i].rotation.z, arm_spread * side, weight)
-		_legs[i].rotation.x = lerpf(_legs[i].rotation.x, legs[i], weight)
+	_update_move(speed)
+	_blink_timer -= delta
+	if _blink_timer < -BLINK_SECONDS:
+		_blink_timer = randf_range(2.0, 5.0)
+	_update_eyes(_blink_timer < 0.0 or _entry.get("eyes", &"") == &"closed")
 
 
-func _joint(parent: Node3D, at: Vector3) -> Node3D:
-	var node := Node3D.new()
-	node.position = at
-	parent.add_child(node)
+# Animacao
+
+## move ─┐
+## clipes ┴─ state (cross-fade) ─ speed ─ saida
+func _build_tree() -> void:
+	var root := AnimationNodeBlendTree.new()
+	var gaits := AnimationNodeBlendSpace1D.new()
+	gaits.min_space = 0.0
+	gaits.max_space = GAITS[-1][1]
+	gaits.sync = true
+	for gait in GAITS:
+		var animation := _player.get_animation(gait[0])
+		# Todas com um passo completo por segundo, para os pes nao se desencontrarem
+		var node := _animation_node(gait[0])
+		node.use_custom_timeline = true
+		node.timeline_length = 1.0
+		node.stretch_time_scale = true
+		node.loop_mode = Animation.LOOP_LINEAR
+		gaits.add_blend_point(node, gait[1], -1, gait[0])
+		_strides.append(gait[1] * animation.length)
+
+	_transition = AnimationNodeTransition.new()
+	var clips := MarioAnimations.get_clips()
+	_transition.input_count = clips.size() + 1
+	root.add_node(&"gaits", gaits)
+	root.add_node(&"move", AnimationNodeTimeScale.new())
+	root.add_node(&"state", _transition)
+	root.add_node(&"speed", AnimationNodeTimeScale.new())
+	root.connect_node(&"move", 0, &"gaits")
+	_transition.set_input_name(0, String(MarioAnimations.MOVE))
+	root.connect_node(&"state", 0, &"move")
+	for i in clips.size():
+		if not _player.has_animation(clips[i]):
+			push_error("animacao %s nao existe em mario.glb" % clips[i])
+			clips[i] = &"Wait"
+		var node_name := StringName("clip_%d" % i)
+		root.add_node(node_name, _animation_node(clips[i]))
+		_transition.set_input_name(i + 1, String(clips[i]))
+		root.connect_node(&"state", i + 1, node_name)
+	root.connect_node(&"speed", 0, &"state")
+	root.connect_node(&"output", 0, &"speed")
+
+	_tree = AnimationTree.new()
+	_tree.tree_root = root
+	_tree.anim_player = NodePath("../" + String(model.get_path_to(_player)))
+	model.add_child(_tree)
+	_tree.active = true
+
+
+func _animation_node(clip: StringName) -> AnimationNodeAnimation:
+	var node := AnimationNodeAnimation.new()
+	node.animation = clip
 	return node
 
 
-func _part(parent: Node3D, mesh: PrimitiveMesh, at: Vector3, color: Color, angles := Vector3.ZERO) -> void:
-	var material := StandardMaterial3D.new()
-	material.albedo_color = color
-	material.roughness = 0.7
-	mesh.material = material
-	var instance := MeshInstance3D.new()
-	instance.mesh = mesh
-	instance.position = at
-	instance.rotation = angles
-	parent.add_child(instance)
+func _play(entry: Dictionary) -> void:
+	var clip: StringName = entry.clip
+	_tree["parameters/speed/scale"] = entry.get("speed", 1.0)
+	if clip == _clip:
+		return
+	_clip = clip
+	_transition.xfade_time = entry.get("fade", MarioAnimations.DEFAULT_FADE)
+	_tree["parameters/state/transition_request"] = String(clip)
 
 
-func _sphere(radius: float) -> SphereMesh:
-	var mesh := SphereMesh.new()
-	mesh.radius = radius
-	mesh.height = radius * 2.0
-	mesh.radial_segments = 24
-	mesh.rings = 12
-	return mesh
+## Mistura andar e correr e ajusta o passo para o pe acompanhar o chao.
+func _update_move(speed: float) -> void:
+	speed = clampf(speed, MIN_MOVE_SPEED, GAITS[-1][1])
+	var stride := _strides[-1]
+	for i in GAITS.size() - 1:
+		if speed <= GAITS[i + 1][1]:
+			var weight := clampf(inverse_lerp(GAITS[i][1], GAITS[i + 1][1], speed), 0.0, 1.0)
+			stride = lerpf(_strides[i], _strides[i + 1], weight)
+			break
+	_tree["parameters/gaits/blend_position"] = speed
+	_tree["parameters/move/scale"] = speed / stride
 
 
-func _capsule(radius: float, height: float) -> CapsuleMesh:
-	var mesh := CapsuleMesh.new()
-	mesh.radius = radius
-	mesh.height = height
-	mesh.radial_segments = 20
-	mesh.rings = 6
-	return mesh
+# Aparencia
+
+func _update_eyes(closed: bool) -> void:
+	_meshes[&"EyelidClosed"].visible = closed
+	_meshes[&"Eyelid"].visible = not closed
+	_meshes[&"Pupil"].visible = not closed
+
+
+func _update_cap() -> void:
+	var on_head := _flags & FLAG_CAP_ON_HEAD != 0
+	_meshes[&"Cap"].visible = on_head
+	_meshes[&"Hair"].visible = on_head
+	_meshes[&"HairNoCap"].visible = not on_head
+	var metal := _flags & FLAG_METAL_CAP != 0
+	for mesh: MeshInstance3D in _meshes.values():
+		mesh.material_override = CharacterMaterials.get_metal() if metal else null
+		mesh.transparency = 0.6 if _flags & FLAG_VANISH_CAP else 0.0

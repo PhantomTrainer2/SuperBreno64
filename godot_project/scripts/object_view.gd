@@ -3,7 +3,8 @@ extends Node3D
 ## Desenha gObjectPool com um MultiMesh por tipo de objeto. O core preenche as
 ## instancias; aqui so se decide qual malha representa cada objeto.
 ##
-## Personagens e itens usam placeholders. O restante (plataformas, pontes,
+## Os goombas usam o modelo animado do Odyssey (goomba_view.gd). Os outros
+## personagens e itens usam placeholders. O restante (plataformas, pontes,
 ## partes do cenario) usa a geometria original do modelo.
 
 const HIDDEN := -1
@@ -38,21 +39,36 @@ var _runtime: SM64Runtime
 var _materials: MaterialFactory
 var _batch_by_kind: Dictionary[StringName, int] = {}
 var _batch_by_model: Dictionary[int, int] = {}
+var goombas: GoombaView
 
 
 func setup(runtime: SM64Runtime, materials: MaterialFactory) -> void:
 	_runtime = runtime
 	_materials = materials
 	_runtime.set_object_classifier(_classify)
+	if GoombaView.is_available():
+		goombas = GoombaView.new()
+		goombas.name = "Goombas"
+		goombas.setup(runtime)
+		add_child(goombas)
 
 
 ## Os model_ids mudam de significado a cada fase, entao os lotes recomecam.
 func rebuild() -> void:
 	for child in get_children():
-		child.queue_free()
+		if child != goombas:
+			child.queue_free()
+	if goombas:
+		goombas.batch = -1
 	_batch_by_kind.clear()
 	_batch_by_model.clear()
 	_runtime.clear_object_batches()
+
+
+func update(fraction: float, delta: float) -> void:
+	_runtime.update_object_batches(fraction)
+	if goombas:
+		goombas.update(fraction, delta)
 
 
 func _classify(behavior: StringName, model_id: int, animated: bool) -> int:
@@ -72,6 +88,9 @@ func _classify(behavior: StringName, model_id: int, animated: bool) -> int:
 
 
 func _get_kind_batch(kind: StringName) -> int:
+	if not _batch_by_kind.has(kind) and kind == &"goomba" and goombas:
+		goombas.batch = _runtime.add_object_batch(RID())
+		_batch_by_kind[kind] = goombas.batch
 	if not _batch_by_kind.has(kind):
 		_batch_by_kind[kind] = _add_batch(PlaceholderMeshes.create(kind), String(kind))
 	return _batch_by_kind[kind]
@@ -80,7 +99,7 @@ func _get_kind_batch(kind: StringName) -> int:
 func _get_model_batch(model_id: int) -> int:
 	if not _batch_by_model.has(model_id):
 		var geometry := _runtime.get_model_geometry(model_id)
-		if geometry.rooms.is_empty():
+		if geometry.rooms.is_empty() or _is_sprite(geometry):
 			# So billboards: fumaca, brilhos, respingos
 			_batch_by_model[model_id] = _get_kind_batch(&"particle")
 		else:
@@ -90,6 +109,16 @@ func _get_model_batch(model_id: int) -> int:
 	return _batch_by_model[model_id]
 
 
+## Um plano transparente de frente para Z: o jogo o vira para a camera pelo
+## behavior, e nao pela malha.
+func _is_sprite(geometry: Dictionary) -> bool:
+	const LAYER_ALPHA := 4
+	for room: Dictionary in geometry.rooms:
+		if room.mesh.get_aabb().size.z > 0.001:
+			return false
+	return geometry.materials.all(func(material: Dictionary) -> bool: return material.layer >= LAYER_ALPHA)
+
+
 func _add_batch(mesh: Mesh, batch_name: String) -> int:
 	var multimesh := MultiMesh.new()
 	multimesh.transform_format = MultiMesh.TRANSFORM_3D
@@ -97,5 +126,7 @@ func _add_batch(mesh: Mesh, batch_name: String) -> int:
 	var instance := MultiMeshInstance3D.new()
 	instance.name = batch_name.to_pascal_case()
 	instance.multimesh = multimesh
+	if mesh is QuadMesh:
+		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(instance)
 	return _runtime.add_object_batch(multimesh.get_rid())

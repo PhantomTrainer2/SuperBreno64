@@ -10,6 +10,7 @@
 
 #include "audio/external.h"
 #include "engine/graph_node.h"
+#include "engine/surface_collision.h"
 #include "game/area.h"
 #include "game/camera.h"
 #include "game/game_init.h"
@@ -275,6 +276,17 @@ int32_t sm64_bridge_get_mario_state(SM64MarioSnapshot *out) {
     out->invinc_timer = m->invincTimer;
     memcpy(out->gfx_pos, gfx->pos, sizeof(out->gfx_pos));
     memcpy(out->gfx_angle, gfx->angle, sizeof(out->gfx_angle));
+
+    // Same query the game makes to place Mario's shadow
+    struct FloorGeometry *floor = NULL;
+    const f32 floor_height = find_floor_height_and_data(gfx->pos[0], gfx->pos[1], gfx->pos[2], &floor);
+    if (floor != NULL) {
+        out->has_floor = 1;
+        out->floor_height = floor_height;
+        out->floor_normal[0] = floor->normalX;
+        out->floor_normal[1] = floor->normalY;
+        out->floor_normal[2] = floor->normalZ;
+    }
     return SM64_BRIDGE_OK;
 }
 

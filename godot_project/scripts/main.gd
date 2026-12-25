@@ -89,7 +89,7 @@ func _process(delta: float) -> void:
 	if mario.visible:
 		mario.transform = runtime.get_mario_transform(fraction)
 		mario.animate(delta)
-	runtime.update_object_batches(fraction)
+	objects.update(fraction, delta)
 	hud.update_debug(runtime, audio)
 
 

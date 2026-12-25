@@ -73,6 +73,7 @@ public:
 	int add_object_batch(const godot::RID &p_multimesh);
 	void clear_object_batches();
 	void update_object_batches(float p_fraction);
+	godot::Array get_batch_objects(int p_batch, float p_fraction) const;
 	int get_object_count() const { return static_cast<int>(objects.size()); }
 	godot::Array get_objects() const;
 
@@ -112,6 +113,7 @@ private:
 		uint32_t slot = 0;
 		uint32_t behavior_hash = 0;
 		int32_t model_id = -1;
+		int32_t action = 0;
 		int batch = -1;
 		bool visible = false;
 	};
