@@ -33,6 +33,8 @@ struct GraphNode *headless_find_node(struct GraphNode *first, s16 type);
 void level_mesh_update(void);
 uint32_t level_mesh_generation(void);
 void level_mesh_get(SM64LevelMesh *out);
+void level_mesh_get_view(SM64LevelInfo *out);
+void level_mesh_get_model(struct GraphNode *model, SM64LevelMesh *out);
 void level_mesh_free(void);
 
 #endif // HEADLESS_INTERNAL_H

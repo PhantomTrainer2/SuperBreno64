@@ -56,3 +56,16 @@ Criar um remake 1:1 de Super Mario 64 onde 100% da física, colisões, câmeras,
 
 \- \*\*Milestone 4 (Expansão):\*\* tabela completa de animações do Mario, mapeamento em lote de objetos de `gObjectPool` para modelos do Odyssey e upgrade PBR das demais fases.
 
+
+
+
+## Regras de Gráficos e Performance
+
+**Alvo:** no mínimo 60 FPS estáveis em 1080p na máquina de desenvolvimento (RTX 2060 6 GB, i7 de 8 núcleos). "Estável" se mede pelo 1% low, não pela média. Em placas mais fortes (ex.: RTX 4060 8 GB), 1080p/1440p a 120+ FPS.
+
+- **Malha da fase:** zero reconstrução da `ArrayMesh` estática por frame. Reconstruir apenas quando outra área for carregada (`levelNum`, `areaIndex` ou `generation` mudar).
+- **Batching:** malha da fase agrupada por material (uma surface por material). Objetos repetidos sempre por `MultiMeshInstance3D` / pooling, nunca um nó por objeto.
+- **Tempo:** simulação fixa em 30 Hz. Mario, câmera e objetos ativos são interpolados no `_process` entre os dois últimos ticks (60-120+ FPS). O input é lido por tick.
+- **Iluminação padrão:** tonemapping **AgX**, `DirectionalLight3D` com sombras PSSM (2048 px, 4 splits), `SSAO` médio e `Glow` sutil.
+- **Desligados por padrão:** `SDFGI`, `SSIL`, `SSR` e `Volumetric Fog`.
+- **Medição:** toda mudança visual relevante passa por `tools/run_godot_test.ps1`, que mede com V-Sync desligado e falha se o 1% low ficar abaixo de 60 FPS.

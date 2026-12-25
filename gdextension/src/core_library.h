@@ -1,0 +1,49 @@
+#pragma once
+
+#include <string>
+
+#include "sm64_bridge.h"
+
+#define SM64_CORE_FUNCTIONS(X) \
+	X(get_api_version)         \
+	X(init)                    \
+	X(shutdown)                \
+	X(step_frame)              \
+	X(get_last_error)          \
+	X(set_input)               \
+	X(get_mario_state)         \
+	X(get_camera_state)        \
+	X(get_objects)             \
+	X(get_behavior_name)       \
+	X(get_model_mesh)          \
+	X(get_water_boxes)         \
+	X(get_ui_state)            \
+	X(get_dialog_text)         \
+	X(get_level_info)          \
+	X(get_level_mesh)          \
+	X(read_audio)
+
+// libsm64_core.dll, loaded at runtime. The core keeps all of its state in
+// globals, so unloading the library is the only way to restart it from scratch.
+class CoreLibrary {
+	void *handle = nullptr;
+
+public:
+#define SM64_DECLARE(m_name) decltype(&sm64_bridge_##m_name) m_name = nullptr;
+	SM64_CORE_FUNCTIONS(SM64_DECLARE)
+#undef SM64_DECLARE
+
+	CoreLibrary() = default;
+	CoreLibrary(const CoreLibrary &) = delete;
+	CoreLibrary &operator=(const CoreLibrary &) = delete;
+	~CoreLibrary() { unload(); }
+
+	bool is_loaded() const { return handle != nullptr; }
+	// On failure returns false and describes the reason in r_error.
+	bool load(const std::wstring &p_path, std::string &r_error);
+	void unload();
+};
+
+// The core opens files with fopen(), which takes paths in the ANSI code page.
+// p_directory must exist. Returns false if there is no way to represent it.
+bool path_to_ansi(const std::wstring &p_directory, std::string &r_path);

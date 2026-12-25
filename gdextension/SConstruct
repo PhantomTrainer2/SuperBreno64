@@ -1,0 +1,17 @@
+#!/usr/bin/env python
+# Use tools/build_gdextension.ps1, que prepara o ambiente MINGW64.
+
+env = SConscript(
+    "../vendor/godot-cpp/SConstruct",
+    {"api_version": "4.8", "build_profile": File("build_profile.json").abspath},
+)
+
+env.Append(CPPPATH=["src", "include"])
+env.Append(CCFLAGS=["-Wall", "-Wextra"])
+
+library = env.SharedLibrary(
+    "../godot_project/bin/sm64_runtime{}{}".format(env["suffix"], env["SHLIBSUFFIX"]),
+    source=Glob("src/*.cpp"),
+)
+env.NoCache(library)
+Default(library)

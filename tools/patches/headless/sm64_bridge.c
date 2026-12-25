@@ -1,6 +1,7 @@
 // Implementation of the public API in gdextension/include/sm64_bridge.h.
 // Replaces pc_main.c in the headless build.
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -12,10 +13,12 @@
 #include "game/area.h"
 #include "game/camera.h"
 #include "game/game_init.h"
+#include "game/ingame_menu.h"
 #include "game/level_update.h"
 #include "game/main.h"
 #include "game/memory.h"
 #include "game/object_list_processor.h"
+#include "game/segment2.h"
 #include "game/thread6.h"
 #include "object_fields.h"
 
@@ -54,6 +57,9 @@ struct GfxDimensions gfx_current_dimensions;
 extern void thread5_game_loop(void *arg);
 extern void game_loop_one_iteration(void);
 extern void create_next_audio_buffer(s16 *samples, u32 num_samples);
+extern s16 gDialogID;
+extern s16 gMenuMode;
+extern s32 gDialogVariable;
 
 void dispatch_audio_sptask(UNUSED struct SPTask *spTask) {
 }
@@ -320,6 +326,7 @@ int32_t sm64_bridge_get_level_info(SM64LevelInfo *out) {
     out->global_timer = gGlobalTimer;
     if (gCurrentArea != NULL) {
         out->area_index = gCurrentArea->index;
+        level_mesh_get_view(out);
     }
     return SM64_BRIDGE_OK;
 }
@@ -340,6 +347,24 @@ int32_t sm64_bridge_get_level_mesh(SM64LevelMesh *out) {
     }
     out->area_index = gCurrentArea->index;
     level_mesh_get(out);
+    return SM64_BRIDGE_OK;
+}
+
+int32_t sm64_bridge_get_model_mesh(int32_t model_id, SM64LevelMesh *out) {
+    if (out == NULL || model_id < 0 || model_id >= 256) {
+        return SM64_BRIDGE_ERR_INVALID_ARG;
+    }
+    memset(out, 0, sizeof(*out));
+    if (!has_state()) {
+        return SM64_BRIDGE_ERR_NOT_INITIALIZED;
+    }
+    if (gCurrentArea == NULL || gLoadedGraphNodes[model_id] == NULL) {
+        return SM64_BRIDGE_ERR_NOT_AVAILABLE;
+    }
+    out->level_num = gCurrLevelNum;
+    out->area_index = gCurrentArea->index;
+    out->generation = level_mesh_generation();
+    level_mesh_get_model(gLoadedGraphNodes[model_id], out);
     return SM64_BRIDGE_OK;
 }
 
@@ -444,4 +469,109 @@ int32_t sm64_bridge_get_objects(SM64ObjectSnapshot *out_buf, int32_t max_count) 
         count++;
     }
     return count;
+}
+
+int32_t sm64_bridge_get_water_boxes(SM64WaterBox *out_buf, int32_t max_count) {
+    if (max_count < 0) {
+        return SM64_BRIDGE_ERR_INVALID_ARG;
+    }
+    if (!has_state()) {
+        return SM64_BRIDGE_ERR_NOT_INITIALIZED;
+    }
+    if (gCurrentArea == NULL || gEnvironmentRegions == NULL) {
+        return 0;
+    }
+
+    // Same layout and rule as find_water_level() and find_poison_gas_level()
+    const s16 *p = gEnvironmentRegions;
+    const s32 count = *p++;
+    for (s32 i = 0; i < count && out_buf != NULL && i < max_count; i++, p += 6) {
+        out_buf[i].id = p[0];
+        out_buf[i].is_gas = p[0] >= 50;
+        out_buf[i].min_x = p[1];
+        out_buf[i].min_z = p[2];
+        out_buf[i].max_x = p[3];
+        out_buf[i].max_z = p[4];
+        out_buf[i].height = p[5];
+    }
+    return count;
+}
+
+// Interface
+
+int32_t sm64_bridge_get_ui_state(SM64UiState *out) {
+    if (out == NULL) {
+        return SM64_BRIDGE_ERR_INVALID_ARG;
+    }
+    out->dialog_id = -1;
+    out->menu_mode = -1;
+    if (!has_state()) {
+        return SM64_BRIDGE_ERR_NOT_INITIALIZED;
+    }
+    out->dialog_id = gDialogID;
+    out->menu_mode = gMenuMode;
+    return SM64_BRIDGE_OK;
+}
+
+// See charmap.txt
+static const char *decode_dialog_char(u8 c, char *buffer, size_t size) {
+    static const struct {
+        u8 code;
+        const char *text;
+    } symbols[] = {
+        { 0x3E, "'" },  { 0x3F, "." }, { 0x50, "\u2191" }, { 0x51, "\u2193" }, { 0x52, "\u2190" },
+        { 0x53, "\u2192" }, { 0x54, "[A]" }, { 0x55, "[B]" }, { 0x56, "[C]" }, { 0x57, "[Z]" },
+        { 0x58, "[R]" }, { 0x6F, "," }, { 0x9E, " " }, { 0x9F, "-" }, { 0xD0, " " }, { 0xD1, "the" },
+        { 0xD2, "you" }, { 0xE1, "(" }, { 0xE2, ")(" }, { 0xE3, ")" }, { 0xE4, "+" },
+        { 0xE5, "&" }, { 0xE6, ":" }, { 0xF2, "!" }, { 0xF3, "%" }, { 0xF4, "?" }, { 0xF5, "\"" },
+        { 0xF6, "\"" }, { 0xF7, "~" }, { 0xF9, "\u25CF" }, { 0xFA, "\u2605" }, { 0xFB, "\u00D7" },
+        { 0xFD, "\u2606" }, { 0xFE, "\n" },
+    };
+
+    if (c == 0xE0) { // Number that depends on the dialog, such as missing stars
+        snprintf(buffer, size, "%d", (int) gDialogVariable);
+        return buffer;
+    }
+    buffer[0] = c < 10 ? '0' + c : c < 36 ? 'A' + (c - 10) : 'a' + (c - 36);
+    buffer[1] = '\0';
+    if (c < 62) {
+        return buffer;
+    }
+    for (size_t i = 0; i < sizeof(symbols) / sizeof(symbols[0]); i++) {
+        if (symbols[i].code == c) {
+            return symbols[i].text;
+        }
+    }
+    return "";
+}
+
+int32_t sm64_bridge_get_dialog_text(char *out, int32_t size) {
+    if (out == NULL || size <= 0) {
+        return SM64_BRIDGE_ERR_INVALID_ARG;
+    }
+    out[0] = '\0';
+    if (!has_state()) {
+        return SM64_BRIDGE_ERR_NOT_INITIALIZED;
+    }
+    if (gDialogID < 0) {
+        return SM64_BRIDGE_ERR_NOT_AVAILABLE;
+    }
+    void **table = segmented_to_virtual(seg2_dialog_table);
+    const struct DialogEntry *dialog = segmented_to_virtual(table[gDialogID]);
+    if (dialog == NULL) {
+        return SM64_BRIDGE_ERR_NOT_AVAILABLE;
+    }
+
+    int32_t length = 0;
+    for (const u8 *str = segmented_to_virtual(dialog->str); *str != 0xFF; str++) {
+        char buffer[16];
+        const char *text = decode_dialog_char(*str, buffer, sizeof(buffer));
+        const int32_t textLength = strlen(text);
+        if (length + textLength >= size) {
+            break;
+        }
+        memcpy(out + length, text, textLength + 1);
+        length += textLength;
+    }
+    return length;
 }

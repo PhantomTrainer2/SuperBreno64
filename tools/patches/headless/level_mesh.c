@@ -14,6 +14,7 @@
 #include "game/area.h"
 #include "game/object_helpers.h"
 #include "game/object_list_processor.h"
+#include "game/paintings.h"
 
 #include "headless_internal.h"
 
@@ -447,6 +448,27 @@ static void queue_display_list(const struct GraphNode *node, void *displayList, 
     }
 }
 
+// Paintings are drawn by code, but at rest they are a plain display list
+static void queue_painting(struct GraphNodeGenerated *node, Mat4 parent, s16 room) {
+    extern struct Painting **sPaintingGroups[];
+    struct Painting *painting =
+        segmented_to_virtual(sPaintingGroups[(node->parameter >> 8) & 0xFF][node->parameter & 0xFF]);
+    const f32 scale = painting->size / PAINTING_SIZE;
+    const f32 pitch = painting->pitch * M_PI / 180.0f, yaw = painting->yaw * M_PI / 180.0f;
+    const f32 sx = sinf(pitch), cx = cosf(pitch), sy = sinf(yaw), cy = cosf(yaw);
+    // scale * rotY * rotX * translate, as in painting_model_view_transform()
+    Mat4 local = {
+        { scale * cy, scale * sy * sx, -scale * sy * cx, 0.0f },
+        { 0.0f, scale * cx, scale * sx, 0.0f },
+        { scale * sy, -scale * cy * sx, scale * cy * cx, 0.0f },
+        { painting->posX, painting->posY, painting->posZ, 1.0f },
+    };
+    Mat4 mtx;
+
+    mtxf_mul(mtx, local, parent);
+    queue_display_list(&node->fnNode.node, (void *) painting->normalDisplayList, mtx, room);
+}
+
 static void walk_nodes(struct GraphNode *first, Mat4 parent, s16 room);
 
 static void walk_node(struct GraphNode *node, Mat4 parent, s16 room) {
@@ -503,6 +525,14 @@ static void walk_node(struct GraphNode *node, Mat4 parent, s16 room) {
             queue_display_list(node, n->displayList, mtx, room);
             break;
         }
+        case GRAPH_NODE_TYPE_ANIMATED_PART: {
+            struct GraphNodeAnimatedPart *n = (struct GraphNodeAnimatedPart *) node;
+            vec3s_to_vec3f(translation, n->translation);
+            mtxf_rotate_zxy_and_translate(local, translation, gVec3sZero);
+            mtxf_mul(mtx, local, parent);
+            queue_display_list(node, n->displayList, mtx, room);
+            break;
+        }
         case GRAPH_NODE_TYPE_TRANSLATION: {
             struct GraphNodeTranslation *n = (struct GraphNodeTranslation *) node;
             vec3s_to_vec3f(translation, n->translation);
@@ -525,6 +555,11 @@ static void walk_node(struct GraphNode *node, Mat4 parent, s16 room) {
             queue_display_list(node, n->displayList, mtx, room);
             break;
         }
+        case GRAPH_NODE_TYPE_GENERATED_LIST:
+            if (((struct GraphNodeGenerated *) node)->fnNode.func == (GraphNodeFunc) geo_painting_draw) {
+                queue_painting((struct GraphNodeGenerated *) node, mtx, room);
+            }
+            break;
         case GRAPH_NODE_TYPE_DISPLAY_LIST:
             queue_display_list(node, ((struct GraphNodeDisplayList *) node)->displayList, mtx, room);
             break;
@@ -561,7 +596,7 @@ struct GraphNode *headless_find_node(struct GraphNode *first, s16 type) {
 
 // Building
 
-static void build_visual_mesh(void) {
+static void build_visual_mesh(struct GraphNode *root) {
     Mat4 identity;
 
     sVisual.count = 0;
@@ -569,11 +604,11 @@ static void build_visual_mesh(void) {
     sDrawList.count = 0;
     memset(&sState, 0, sizeof(sState));
 
-    if (gCurrentArea->unk04 == NULL) {
+    if (root == NULL) {
         return;
     }
     mtxf_identity(identity);
-    walk_nodes(&gCurrentArea->unk04->node, identity, 0);
+    walk_node(root, identity, 0);
 
     // Defaults set by my_rsp_init()/my_rdp_init()
     sState.geometryMode = G_SHADE | G_SHADING_SMOOTH | G_CULL_BACK | G_LIGHTING;
@@ -621,6 +656,42 @@ static void build_collision_mesh(void) {
     }
 }
 
+static const struct GraphNodeSwitchCase *find_room_switch(const struct GraphNode *first) {
+    const struct GraphNode *node = first;
+    if (node == NULL) {
+        return NULL;
+    }
+    do {
+        const struct GraphNodeSwitchCase *sw = (const struct GraphNodeSwitchCase *) node;
+        if (node->type == GRAPH_NODE_TYPE_SWITCH_CASE
+            && sw->fnNode.func == (GraphNodeFunc) geo_switch_area) {
+            return sw;
+        }
+        sw = find_room_switch(node->children);
+        if (sw != NULL) {
+            return sw;
+        }
+    } while ((node = node->next) != NULL && node != first);
+    return NULL;
+}
+
+void level_mesh_get_view(SM64LevelInfo *out) {
+    if (gCurrentArea == NULL || gCurrentArea->unk04 == NULL) {
+        return;
+    }
+    struct GraphNode *root = &gCurrentArea->unk04->node;
+    const struct GraphNodeSwitchCase *rooms = find_room_switch(root);
+    if (rooms != NULL) {
+        out->visible_room = rooms->selectedCase + 1;
+    }
+    const struct GraphNodeBackground *bg =
+        (struct GraphNodeBackground *) headless_find_node(root, GRAPH_NODE_TYPE_BACKGROUND);
+    if (bg != NULL) {
+        out->background_type = bg->fnNode.func != NULL ? SM64_BACKGROUND_SKYBOX : SM64_BACKGROUND_COLOR;
+        out->background = bg->background;
+    }
+}
+
 struct AreaKey {
     const struct Area *area;
     const void *root;
@@ -652,18 +723,29 @@ uint32_t level_mesh_generation(void) {
     return sGeneration;
 }
 
-void level_mesh_get(SM64LevelMesh *out) {
-    if (sDirty) {
-        build_collision_mesh();
-        build_visual_mesh();
-        sDirty = false;
-    }
-    out->collision = sCollision.data;
-    out->collision_count = sCollision.count;
+static void set_visual(SM64LevelMesh *out) {
     out->visual = sVisual.data;
     out->visual_count = sVisual.count;
     out->materials = sMaterials.data;
     out->material_count = sMaterials.count;
+}
+
+void level_mesh_get_model(struct GraphNode *model, SM64LevelMesh *out) {
+    // Shares the arrays with the area, which has to be extracted again if needed
+    sDirty = true;
+    build_visual_mesh(model);
+    set_visual(out);
+}
+
+void level_mesh_get(SM64LevelMesh *out) {
+    if (sDirty) {
+        build_collision_mesh();
+        build_visual_mesh(gCurrentArea->unk04 != NULL ? &gCurrentArea->unk04->node : NULL);
+        sDirty = false;
+    }
+    out->collision = sCollision.data;
+    out->collision_count = sCollision.count;
+    set_visual(out);
 }
 
 void level_mesh_free(void) {

@@ -34,6 +34,10 @@
     X(get_behavior_name)       \
     X(get_level_info)          \
     X(get_level_mesh)          \
+    X(get_water_boxes)         \
+    X(get_model_mesh)          \
+    X(get_ui_state)            \
+    X(get_dialog_text)         \
     X(get_audio_available)     \
     X(read_audio)
 
@@ -209,6 +213,44 @@ static void validate_objects(void) {
     check(named == count, "todos com behavior reconhecido");
     check(marios == 1, "exatamente um bhvMario");
     check(finite, "posicoes e escalas finitas");
+
+    int models = 0;
+    bool valid = true;
+    for (int i = 0; i < count; i++) {
+        SM64LevelMesh mesh;
+        if (objects[i].model_id > 0) {
+            valid = valid && api.get_model_mesh(objects[i].model_id, &mesh) == SM64_BRIDGE_OK;
+            models += mesh.visual_count > 0;
+            for (int j = 0; valid && j < mesh.visual_count; j++) {
+                valid = finite3(mesh.visual[j].v[0].pos) && unit3(mesh.visual[j].v[0].normal)
+                        && mesh.visual[j].material < mesh.material_count;
+            }
+        }
+    }
+    printf("  objetos com geometria propria: %d\n", models);
+    check(models > 0 && valid, "geometria dos modelos valida");
+}
+
+static void validate_scene_info(void) {
+    SM64LevelInfo info;
+    SM64WaterBox boxes[16];
+    SM64UiState ui;
+    char text[2048];
+
+    printf("\nCena\n");
+    api.get_level_info(&info);
+    const int water = api.get_water_boxes(boxes, 16);
+    for (int i = 0; i < water && i < 16; i++) {
+        printf("  agua %d: x %.0f a %.0f, z %.0f a %.0f, altura %.0f\n", boxes[i].id, boxes[i].min_x,
+               boxes[i].max_x, boxes[i].min_z, boxes[i].max_z, boxes[i].height);
+    }
+    check(water > 0, "o fosso do castelo tem agua");
+    check(info.background_type == SM64_BACKGROUND_SKYBOX && info.visible_room == 0,
+          "area externa: tem ceu e nao tem salas");
+    check(api.get_ui_state(&ui) == SM64_BRIDGE_OK && ui.menu_mode == -1, "nenhum menu aberto");
+    check(ui.dialog_id >= 0
+              || api.get_dialog_text(text, sizeof(text)) == SM64_BRIDGE_ERR_NOT_AVAILABLE,
+          "sem dialogo, sem texto");
 }
 
 static int fail_step(int frame, int result) {
@@ -288,6 +330,7 @@ static int test_direct_boot(void) {
 
     validate_objects();
     validate_mesh();
+    validate_scene_info();
 
     printf("\nAudio\n");
     printf("  %d quadros (%.2f s a %d Hz), pico %d\n", audio_frames,

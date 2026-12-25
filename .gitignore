@@ -5,6 +5,12 @@
 *.nsp
 *.xci
 raw_assets/
+godot_project/assets/smo/
+build/smo_extracted/
+*.szs
+*.sarc
+*.bfres
+*.glb
 
 # Dependencias clonadas (versoes em tools/patches/VERSIONS.txt)
 vendor/

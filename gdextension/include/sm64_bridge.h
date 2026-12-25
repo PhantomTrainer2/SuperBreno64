@@ -23,7 +23,7 @@
 # define SM64_BRIDGE_API
 #endif
 
-#define SM64_BRIDGE_API_VERSION 1
+#define SM64_BRIDGE_API_VERSION 2
 
 #ifdef __cplusplus
 extern "C" {
@@ -165,6 +165,32 @@ SM64_BRIDGE_API int32_t sm64_bridge_get_objects(SM64ObjectSnapshot *out_buf, int
 /* Nome do behavior (ex.: "bhvMario"), ou NULL se o hash nao existir. */
 SM64_BRIDGE_API const char *sm64_bridge_get_behavior_name(uint32_t behavior_hash);
 
+/* Agua e gas da area atual. A altura pode mudar durante o jogo. */
+typedef struct SM64WaterBox {
+    float min_x, min_z;
+    float max_x, max_z;
+    float height;
+    int32_t id;
+    int32_t is_gas;     /* gas toxico, nao agua */
+} SM64WaterBox;
+
+/* Mesmo contrato de sm64_bridge_get_objects(). */
+SM64_BRIDGE_API int32_t sm64_bridge_get_water_boxes(SM64WaterBox *out_buf, int32_t max_count);
+
+/* ---- Interface --------------------------------------------------------- */
+
+/* O core nao desenha menus nem dialogos, mas o jogo continua esperando que o
+ * jogador responda a eles. */
+typedef struct SM64UiState {
+    int32_t dialog_id;  /* -1 = nenhum dialogo aberto */
+    int32_t menu_mode;  /* -1 = nenhum; 0 = pausa; outros = tela de fim de fase */
+} SM64UiState;
+
+SM64_BRIDGE_API int32_t sm64_bridge_get_ui_state(SM64UiState *out);
+
+/* Texto do dialogo aberto, em UTF-8 e terminado em zero. Devolve o tamanho. */
+SM64_BRIDGE_API int32_t sm64_bridge_get_dialog_text(char *out, int32_t size);
+
 /* ---- Malha da fase ----------------------------------------------------- */
 
 /* Triangulo de colisao: exatamente a superficie estatica que a fisica usa.
@@ -232,19 +258,36 @@ typedef struct SM64LevelMesh {
     const SM64MeshMaterial *materials;
 } SM64LevelMesh;
 
+enum {
+    SM64_BACKGROUND_NONE   = 0, /* normalmente um interior */
+    SM64_BACKGROUND_COLOR  = 1, /* background = cor RGBA5551 */
+    SM64_BACKGROUND_SKYBOX = 2  /* background = BACKGROUND_* (0 oceano, 1 fogo, 4 neve...) */
+};
+
 typedef struct SM64LevelInfo {
     int32_t level_num;
     int32_t area_index;     /* -1 = nenhuma area carregada */
     uint32_t generation;
     uint32_t global_timer;
+    int32_t visible_room;   /* sala que o jogo desenha agora; 0 = area sem salas */
+    int32_t background_type;
+    int32_t background;
 } SM64LevelInfo;
 
 /* Barata: chame todo frame e so busque a malha quando generation mudar. */
 SM64_BRIDGE_API int32_t sm64_bridge_get_level_info(SM64LevelInfo *out);
 
-/* Os ponteiros valem ate o proximo sm64_bridge_step_frame(). A malha visual e
- * so a geometria estatica da area: agua, quadros, ceu e objetos ficam de fora. */
+/* Os ponteiros valem ate o proximo sm64_bridge_step_frame() ou
+ * sm64_bridge_get_model_mesh(). A malha visual e
+ * so a geometria estatica da area, incluindo os quadros (parados). Agua, ceu e
+ * objetos ficam de fora. */
 SM64_BRIDGE_API int32_t sm64_bridge_get_level_mesh(SM64LevelMesh *out);
+
+/* Geometria de um model_id da fase atual, em coordenadas locais do objeto e na
+ * pose de repouso, sem as partes que o jogo gera por codigo ou desenha como
+ * billboard. Vem sem colisao. Os ponteiros valem ate a proxima chamada a
+ * sm64_bridge_get_model_mesh() ou sm64_bridge_get_level_mesh(). */
+SM64_BRIDGE_API int32_t sm64_bridge_get_model_mesh(int32_t model_id, SM64LevelMesh *out);
 
 /* ---- Audio ------------------------------------------------------------- */
 
