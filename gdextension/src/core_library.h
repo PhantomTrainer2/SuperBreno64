@@ -15,10 +15,16 @@
 	X(get_camera_state)        \
 	X(get_objects)             \
 	X(get_behavior_name)       \
-	X(get_model_mesh)          \
+	X(get_draw_mesh)           \
+	X(get_object_draws)        \
+	X(get_object_shadows)      \
+	X(get_paintings)           \
 	X(get_water_boxes)         \
 	X(get_ui_state)            \
-	X(get_dialog_text)         \
+	X(get_text)                \
+	X(get_course_progress)     \
+	X(warp)                    \
+	X(place_mario)             \
 	X(get_level_info)          \
 	X(get_level_mesh)          \
 	X(read_audio)

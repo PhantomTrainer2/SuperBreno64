@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 
+#include "headless_hooks.h"
 #include "sm64_bridge.h"
 
 struct GraphNode;
@@ -34,7 +35,19 @@ void level_mesh_update(void);
 uint32_t level_mesh_generation(void);
 void level_mesh_get(SM64LevelMesh *out);
 void level_mesh_get_view(SM64LevelInfo *out);
-void level_mesh_get_model(struct GraphNode *model, SM64LevelMesh *out);
+/** Extracts lists[0]; the others are the ones drawn before it, most recent first. */
+void level_mesh_get_lists(const Gfx *const *lists, s32 count, s16 layer, SM64LevelMesh *out);
+int32_t level_mesh_get_paintings(SM64PaintingState *out, int32_t max);
 void level_mesh_free(void);
+
+// object_draws.c
+
+/** Call before every step. */
+void object_draws_begin_frame(void);
+/** Forgets the meshes, which belong to the previous area. */
+void object_draws_reset(void);
+int32_t object_draws_get(SM64ObjectDraw *out, int32_t max);
+int32_t object_shadows_get(SM64ObjectShadow *out, int32_t max);
+bool object_draws_get_mesh(int32_t mesh_id, SM64LevelMesh *out);
 
 #endif // HEADLESS_INTERNAL_H

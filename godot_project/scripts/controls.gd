@@ -34,14 +34,33 @@ const PAD_BUTTONS: Dictionary[JoyButton, int] = {
 	JOY_BUTTON_DPAD_RIGHT: SM64Runtime.BUTTON_C_RIGHT,
 }
 
+## Nomes mostrados na tela: [teclado, controle]
+const NAMES: Dictionary[int, Array] = {
+	SM64Runtime.BUTTON_A: ["Espaço", "A"],
+	SM64Runtime.BUTTON_B: ["Shift", "X"],
+	SM64Runtime.BUTTON_Z: ["Ctrl", "LT"],
+	SM64Runtime.BUTTON_R: ["E", "RB"],
+	SM64Runtime.BUTTON_START: ["Enter", "Start"],
+	SM64Runtime.BUTTON_C_UP: ["Setas", "Analógico D"],
+}
+
+## O jogador esta usando um controle, e nao o teclado
+static var using_pad := false
+
 ## Botoes apertados desde o ultimo tick: um toque mais curto que 1/30 s ainda conta.
 var _latched := 0
 
 
+static func get_button_name(button: int) -> String:
+	return NAMES[button][1 if using_pad else 0]
+
+
 func handle_event(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
+		using_pad = false
 		_latched |= KEYS.get(event.physical_keycode, 0)
 	elif event is InputEventJoypadButton and event.pressed:
+		using_pad = true
 		_latched |= PAD_BUTTONS.get(event.button_index, 0)
 
 

@@ -19,10 +19,11 @@ constexpr float ANGLE = static_cast<float>(Math::TAU) / 65536.0f;
 // Anything that moves more than this in a tick was teleported, not moved. The
 // fastest legitimate movement in the game is around 2 meters per tick.
 constexpr float TELEPORT_DISTANCE = 5.0f;
+// From the hands of the SM64 Mario to those of the Odyssey one
+const Vector3 HELD_OFFSET(0.0f, -0.3f, 0.12f);
 constexpr float CAMERA_CUT_DISTANCE = 8.0f;
 constexpr float CAMERA_CUT_COS = 0.5f; // 60 degrees
 
-constexpr int FLOATS_PER_INSTANCE = 12;
 
 Vector3 to_vector(const float *p_v) {
 	return Vector3(p_v[0], p_v[1], p_v[2]) * SCALE;
@@ -38,6 +39,34 @@ Quaternion to_rotation(const int16_t *p_angles) {
 std::wstring to_wide(const String &p_path) {
 	const Char16String utf16 = p_path.replace("/", "\\").utf16();
 	return std::wstring(reinterpret_cast<const wchar_t *>(utf16.get_data()));
+}
+
+Transform3D to_transform(const float p_matrix[4][3]) {
+	return Transform3D(Basis(Vector3(p_matrix[0][0], p_matrix[0][1], p_matrix[0][2]),
+							   Vector3(p_matrix[1][0], p_matrix[1][1], p_matrix[1][2]),
+							   Vector3(p_matrix[2][0], p_matrix[2][1], p_matrix[2][2])),
+			to_vector(p_matrix[3]));
+}
+
+float *write_transform(float *p_out, const Transform3D &p_transform) {
+	for (int row = 0; row < 3; row++) {
+		*p_out++ = p_transform.basis.rows[row].x;
+		*p_out++ = p_transform.basis.rows[row].y;
+		*p_out++ = p_transform.basis.rows[row].z;
+		*p_out++ = p_transform.origin[row];
+	}
+	return p_out;
+}
+
+// Parts may be sheared by their parents, so there is no rotation to slerp. The
+// angle between two ticks is small enough for this not to be visible.
+Transform3D blend_matrix(const Transform3D &p_from, const Transform3D &p_to, float p_fraction) {
+	Transform3D result;
+	for (int row = 0; row < 3; row++) {
+		result.basis.rows[row] = p_from.basis.rows[row].lerp(p_to.basis.rows[row], p_fraction);
+	}
+	result.origin = p_from.origin.lerp(p_to.origin, p_fraction);
+	return result;
 }
 
 } // namespace
@@ -61,6 +90,9 @@ void SM64Runtime::reset_state() {
 	level.area_index = -1;
 	objects.clear();
 	object_by_slot.clear();
+	parts.clear();
+	part_batches.clear();
+	shadows.clear();
 }
 
 // Lifecycle
@@ -129,6 +161,8 @@ bool SM64Runtime::step_frame() {
 		// Model ids mean something else in every level. The listeners must drop
 		// what they built from them before the objects are classified again.
 		batch_cache.clear();
+		part_batches.clear();
+		parts.clear();
 		emit_signal("area_changed", level.level_num, level.area_index);
 	}
 	read_tick(area_changed);
@@ -168,6 +202,8 @@ void SM64Runtime::read_tick(bool p_area_changed) {
 	}
 
 	read_objects(p_area_changed);
+	read_parts(p_area_changed);
+	read_shadows(p_area_changed);
 }
 
 int SM64Runtime::classify(const SM64ObjectSnapshot &p_object) {
@@ -180,7 +216,7 @@ int SM64Runtime::classify(const SM64ObjectSnapshot &p_object) {
 	const char *name = core.get_behavior_name(p_object.behavior_hash);
 	const int batch = classifier.is_valid()
 			? static_cast<int>(classifier.call(StringName(name ? name : ""), p_object.model_id, animated))
-			: -1;
+			: OBJECT_ORIGINAL;
 	batch_cache[key] = batch;
 	return batch;
 }
@@ -205,8 +241,11 @@ void SM64Runtime::read_objects(bool p_area_changed) {
 		object.behavior_hash = snapshot.behavior_hash;
 		object.model_id = snapshot.model_id;
 		object.action = snapshot.action;
+		object.anim_id = snapshot.anim_id;
+		object.anim_frame = snapshot.anim_frame;
+		object.params = snapshot.beh_params;
 		object.visible = snapshot.visible != 0 && snapshot.model_id > 0;
-		object.batch = object.visible ? classify(snapshot) : -1;
+		object.batch = object.visible ? classify(snapshot) : OBJECT_HIDDEN;
 		object.current.position = to_vector(snapshot.pos);
 		object.current.rotation = to_rotation(snapshot.rot);
 		object.current.scale = Vector3(snapshot.scale[0], snapshot.scale[1], snapshot.scale[2]);
@@ -219,6 +258,8 @@ void SM64Runtime::read_objects(bool p_area_changed) {
 			if (old.behavior_hash == object.behavior_hash && old.visible && object.visible &&
 					old.current.position.distance_to(object.current.position) < TELEPORT_DISTANCE) {
 				object.previous = old.current;
+				object.still = old.current.position == object.current.position &&
+						old.current.rotation == object.current.rotation && old.current.scale == object.current.scale;
 			}
 		}
 		if (object.slot >= slots.size()) {
@@ -228,6 +269,154 @@ void SM64Runtime::read_objects(bool p_area_changed) {
 		objects.push_back(object);
 	}
 	object_by_slot.swap(slots);
+}
+
+const SM64Runtime::ObjectState *SM64Runtime::find_object(uint32_t p_slot) const {
+	return p_slot < object_by_slot.size() && object_by_slot[p_slot] >= 0 ? &objects[object_by_slot[p_slot]] : nullptr;
+}
+
+int SM64Runtime::get_part_batch(const SM64ObjectDraw &p_draw, uint32_t p_behavior_hash) {
+	const size_t id = p_draw.mesh_id;
+	if (id >= part_batches.size()) {
+		part_batches.resize(id + 1, -2);
+	}
+	if (part_batches[id] == -2) {
+		const char *name = core.get_behavior_name(p_behavior_hash);
+		part_batches[id] = part_factory.is_valid()
+				? static_cast<int>(part_factory.call(p_draw.mesh_id, (p_draw.flags & SM64_DRAW_BILLBOARD) != 0,
+						  StringName(name ? name : "")))
+				: -1;
+	}
+	return part_batches[id];
+}
+
+// The object itself is hidden while Mario holds it; it shows up in his hands,
+// facing the way he does.
+void SM64Runtime::hold(ObjectState &r_object, const SM64ObjectSnapshot &p_snapshot, const Vector3 &p_hand) {
+	r_object.held = true;
+	r_object.batch = classify(p_snapshot);
+	r_object.current.rotation = mario[1].pose.rotation;
+	r_object.current.position = p_hand + Basis(mario[1].pose.rotation).xform(HELD_OFFSET);
+	r_object.hand = r_object.current.position;
+	const bool same = held_slot == static_cast<int>(r_object.slot) &&
+			held_pose.position.distance_to(r_object.current.position) < TELEPORT_DISTANCE;
+	r_object.previous = same ? held_pose : r_object.current;
+	held_pose = r_object.current;
+	held_slot = static_cast<int>(r_object.slot);
+}
+
+void SM64Runtime::read_parts(bool p_area_changed) {
+	int count = core.get_object_draws(draw_snapshots.data(), static_cast<int>(draw_snapshots.size()));
+	if (count > static_cast<int>(draw_snapshots.size())) {
+		draw_snapshots.resize(count);
+		count = core.get_object_draws(draw_snapshots.data(), count);
+	}
+	std::vector<Part> previous;
+	previous.swap(parts);
+	if (p_area_changed) {
+		previous.clear();
+		return; // Drawn before the change
+	}
+
+	// The parts of an object are together, in the same order every tick
+	std::vector<std::pair<int, int>> ranges(object_by_slot.size(), { 0, 0 });
+	for (int i = 0; i < static_cast<int>(previous.size()); i++) {
+		if (previous[i].slot < ranges.size()) {
+			auto &range = ranges[previous[i].slot];
+			if (range.second == 0) {
+				range.first = i;
+			}
+			range.second = i + 1;
+		}
+	}
+	std::vector<bool> drawn(object_by_slot.size(), false);
+	std::vector<bool> matched(previous.size(), false);
+
+	for (int i = 0; i < count; i++) {
+		const SM64ObjectDraw &draw = draw_snapshots[i];
+		const ObjectState *object = find_object(draw.object_id);
+		if (object == nullptr) {
+			continue;
+		}
+		if (draw.flags & SM64_DRAW_HELD) {
+			ObjectState &held = objects[object_by_slot[draw.object_id]];
+			if (!held.held) {
+				hold(held, object_snapshots[object_by_slot[draw.object_id]], to_vector(draw.matrix[3]));
+			}
+		}
+		// The game draws what it holds even if the object is hidden
+		if (object->batch >= 0 || (object->batch == OBJECT_HIDDEN && !(draw.flags & SM64_DRAW_HELD))) {
+			continue;
+		}
+		Part part;
+		part.slot = draw.object_id;
+		part.mesh_id = draw.mesh_id;
+		part.batch = get_part_batch(draw, object->behavior_hash);
+		part.alpha = draw.env_color[3] / 255.0f;
+		part.current = to_transform(draw.matrix);
+		if (draw.flags & SM64_DRAW_HELD) {
+			part.current.origin += Basis(mario[1].pose.rotation).xform(HELD_OFFSET);
+		}
+		part.previous = part.current;
+		part.drawn = true;
+		drawn[part.slot] = true;
+		for (int j = ranges[part.slot].first; j < ranges[part.slot].second; j++) {
+			if (!matched[j] && previous[j].mesh_id == part.mesh_id && previous[j].slot == part.slot) {
+				matched[j] = true;
+				if (previous[j].current.origin.distance_to(part.current.origin) < TELEPORT_DISTANCE) {
+					part.previous = previous[j].current;
+				}
+				break;
+			}
+		}
+		parts.push_back(part);
+	}
+
+	if (held_slot >= 0) {
+		const ObjectState *held = find_object(held_slot);
+		if (held == nullptr || !held->held) {
+			held_slot = -1;
+		}
+	}
+
+	// The game stops drawing what leaves its view. The camera on screen is up to
+	// a tick behind, and shadows reach further, so what did not move stays.
+	for (const Part &old : previous) {
+		const ObjectState *object = find_object(old.slot);
+		if (object != nullptr && !drawn[old.slot] && object->batch == OBJECT_ORIGINAL &&
+				(object->still || old.drawn)) {
+			Part part = old;
+			part.previous = part.current;
+			part.drawn = false;
+			parts.push_back(part);
+		}
+	}
+}
+
+void SM64Runtime::read_shadows(bool p_area_changed) {
+	static SM64ObjectShadow snapshots[1024];
+	const int count = std::clamp(core.get_object_shadows(snapshots, 1024), 0, 1024);
+	std::vector<Shadow> previous;
+	previous.swap(shadows);
+	if (p_area_changed) {
+		return;
+	}
+	for (int i = 0; i < count; i++) {
+		if (snapshots[i].opacity == 0 || find_object(snapshots[i].object_id) == nullptr) {
+			continue;
+		}
+		Shadow shadow;
+		shadow.state = snapshots[i];
+		shadow.previous = to_vector(snapshots[i].pos);
+		for (const Shadow &old : previous) {
+			if (old.state.object_id == shadow.state.object_id &&
+					to_vector(old.state.pos).distance_to(shadow.previous) < TELEPORT_DISTANCE * 0.2f) {
+				shadow.previous = to_vector(old.state.pos);
+				break;
+			}
+		}
+		shadows.push_back(shadow);
+	}
 }
 
 SM64Runtime::Pose SM64Runtime::blend(const Pose &p_from, const Pose &p_to, float p_fraction) {
@@ -370,6 +559,8 @@ Dictionary SM64Runtime::geometry_to_dictionary(const SM64LevelMesh &p_mesh) {
 		d["layer"] = m.layer;
 		d["wrap_s"] = m.wrap_s;
 		d["wrap_t"] = m.wrap_t;
+		d["painting"] = m.painting;
+		d["scroll"] = m.scroll * 30.0f; // Per second
 		d["image"] = (m.flags & SM64_MATERIAL_TEXTURED) ? decode_texture(m) : Ref<Image>();
 		material_list.push_back(d);
 	}
@@ -388,12 +579,32 @@ Dictionary SM64Runtime::get_area_geometry() {
 	return geometry_to_dictionary(mesh);
 }
 
-Dictionary SM64Runtime::get_model_geometry(int p_model_id) {
+Dictionary SM64Runtime::get_part_geometry(int p_mesh_id) {
 	SM64LevelMesh mesh = {};
 	if (core.is_loaded()) {
-		core.get_model_mesh(p_model_id, &mesh);
+		core.get_draw_mesh(p_mesh_id, &mesh);
 	}
 	return geometry_to_dictionary(mesh);
+}
+
+Array SM64Runtime::get_paintings() {
+	Array result;
+	SM64PaintingState paintings[64];
+	const int count = core.is_loaded() ? std::clamp(core.get_paintings(paintings, 64), 0, 64) : 0;
+	for (int i = 0; i < count; i++) {
+		const SM64PaintingState &p = paintings[i];
+		Dictionary d;
+		d["transform"] = Transform3D(Basis::from_euler(Vector3(Math::deg_to_rad(p.pitch), Math::deg_to_rad(p.yaw), 0)),
+				to_vector(p.pos));
+		d["size"] = p.size * SCALE;
+		d["magnitude"] = p.ripple_magnitude * SCALE;
+		d["rate"] = p.ripple_rate;
+		d["timer"] = p.ripple_timer;
+		d["dispersion"] = p.ripple_dispersion * SCALE; // Meters per tick
+		d["origin"] = Vector2(p.ripple_origin[0], p.ripple_origin[1]) * SCALE;
+		result.push_back(d);
+	}
+	return result;
 }
 
 Array SM64Runtime::get_water_boxes() {
@@ -410,7 +621,8 @@ Array SM64Runtime::get_water_boxes() {
 		const Rect2 rect = Rect2(box.min_x, box.min_z, box.max_x - box.min_x, box.max_z - box.min_z).abs();
 		d["rect"] = Rect2(rect.position * SCALE, rect.size * SCALE);
 		d["height"] = box.height * SCALE;
-		d["is_gas"] = box.is_gas != 0;
+		d["kind"] = box.kind;
+		d["visible"] = box.visible != 0;
 		result.push_back(d);
 	}
 	return result;
@@ -423,11 +635,24 @@ void SM64Runtime::set_object_classifier(const Callable &p_classifier) {
 	batch_cache.clear();
 }
 
+// Called once per mesh the game draws: (mesh_id, billboard, behavior) -> batch
+void SM64Runtime::set_part_factory(const Callable &p_factory) {
+	part_factory = p_factory;
+	part_batches.clear();
+}
+
+void SM64Runtime::set_shadow_multimesh(const RID &p_multimesh) {
+	shadow_batch = ObjectBatch();
+	shadow_batch.multimesh = p_multimesh;
+	shadow_batch.colors = true;
+}
+
 // With an invalid RID the batch is not drawn here; its objects are read with
 // get_batch_objects(). Used by the animated models, which cannot share a MultiMesh.
-int SM64Runtime::add_object_batch(const RID &p_multimesh) {
+int SM64Runtime::add_object_batch(const RID &p_multimesh, bool p_colors) {
 	ObjectBatch batch;
 	batch.multimesh = p_multimesh;
+	batch.colors = p_colors;
 	batches.push_back(batch);
 	return static_cast<int>(batches.size()) - 1;
 }
@@ -435,63 +660,103 @@ int SM64Runtime::add_object_batch(const RID &p_multimesh) {
 void SM64Runtime::clear_object_batches() {
 	batches.clear();
 	batch_cache.clear();
+	part_batches.clear();
+	parts.clear();
+}
+
+void SM64Runtime::reserve(ObjectBatch &p_batch, int p_count) {
+	if (p_count > p_batch.capacity) {
+		p_batch.capacity = std::max(16, p_count * 2);
+		p_batch.buffer.resize(p_batch.capacity * (p_batch.colors ? 16 : 12));
+		p_batch.buffer.fill(0.0f);
+		RenderingServer::get_singleton()->multimesh_allocate_data(p_batch.multimesh, p_batch.capacity,
+				RenderingServer::MULTIMESH_TRANSFORM_3D, p_batch.colors);
+	}
+}
+
+void SM64Runtime::upload(ObjectBatch &p_batch, int p_count) {
+	RenderingServer *rendering = RenderingServer::get_singleton();
+	if (p_count > 0) {
+		rendering->multimesh_set_buffer(p_batch.multimesh, p_batch.buffer);
+	}
+	if (p_count != p_batch.count) {
+		p_batch.count = p_count;
+		rendering->multimesh_set_visible_instances(p_batch.multimesh, p_count);
+	}
 }
 
 void SM64Runtime::update_object_batches(float p_fraction) {
-	RenderingServer *rendering = RenderingServer::get_singleton();
-	std::vector<int> counts(batches.size(), 0);
-
+	const int batch_count = static_cast<int>(batches.size());
+	const auto is_drawn = [&](int p_batch) {
+		return p_batch >= 0 && p_batch < batch_count && batches[p_batch].multimesh.is_valid();
+	};
+	std::vector<int> counts(batch_count, 0);
 	for (const ObjectState &object : objects) {
-		if (object.batch >= 0 && object.batch < static_cast<int>(batches.size())) {
+		if (is_drawn(object.batch)) {
 			counts[object.batch]++;
 		}
 	}
-	for (size_t i = 0; i < batches.size(); i++) {
-		ObjectBatch &batch = batches[i];
-		if (!batch.multimesh.is_valid()) {
-			counts[i] = 0;
-		}
-		if (counts[i] > batch.capacity) {
-			batch.capacity = std::max(16, counts[i] * 2);
-			batch.buffer.resize(batch.capacity * FLOATS_PER_INSTANCE);
-			batch.buffer.fill(0.0f);
-			rendering->multimesh_allocate_data(batch.multimesh, batch.capacity,
-					RenderingServer::MULTIMESH_TRANSFORM_3D);
+	for (const Part &part : parts) {
+		if (is_drawn(part.batch)) {
+			counts[part.batch]++;
 		}
 	}
-
-	std::vector<float *> cursors(batches.size());
-	for (size_t i = 0; i < batches.size(); i++) {
-		cursors[i] = counts[i] > 0 ? batches[i].buffer.ptrw() : nullptr;
-	}
-	for (const ObjectState &object : objects) {
-		if (object.batch < 0 || object.batch >= static_cast<int>(batches.size())) {
-			continue;
-		}
-		const Pose pose = blend(object.previous, object.current, p_fraction);
-		const Basis basis = Basis(pose.rotation).scaled_local(pose.scale);
-		float *&out = cursors[object.batch];
-		if (out == nullptr) {
-			continue;
-		}
-		for (int row = 0; row < 3; row++) {
-			*out++ = basis.rows[row].x;
-			*out++ = basis.rows[row].y;
-			*out++ = basis.rows[row].z;
-			*out++ = pose.position[row];
-		}
-	}
-
-	for (size_t i = 0; i < batches.size(); i++) {
-		ObjectBatch &batch = batches[i];
+	std::vector<float *> cursors(batch_count, nullptr);
+	for (int i = 0; i < batch_count; i++) {
 		if (counts[i] > 0) {
-			rendering->multimesh_set_buffer(batch.multimesh, batch.buffer);
-		}
-		if (counts[i] != batch.count) {
-			batch.count = counts[i];
-			rendering->multimesh_set_visible_instances(batch.multimesh, batch.count);
+			reserve(batches[i], counts[i]);
+			cursors[i] = batches[i].buffer.ptrw();
 		}
 	}
+
+	const auto write_color = [&](int p_batch, float p_alpha) {
+		if (batches[p_batch].colors) {
+			float *&out = cursors[p_batch];
+			*out++ = 1.0f;
+			*out++ = 1.0f;
+			*out++ = 1.0f;
+			*out++ = p_alpha;
+		}
+	};
+	for (const ObjectState &object : objects) {
+		if (is_drawn(object.batch)) {
+			const Pose pose = blend(object.previous, object.current, p_fraction);
+			const Transform3D transform(Basis(pose.rotation).scaled_local(pose.scale), pose.position);
+			cursors[object.batch] = write_transform(cursors[object.batch], transform);
+			write_color(object.batch, 1.0f);
+		}
+	}
+	for (const Part &part : parts) {
+		if (is_drawn(part.batch)) {
+			cursors[part.batch] =
+					write_transform(cursors[part.batch], blend_matrix(part.previous, part.current, p_fraction));
+			write_color(part.batch, part.alpha);
+		}
+	}
+	for (int i = 0; i < batch_count; i++) {
+		if (batches[i].multimesh.is_valid()) {
+			upload(batches[i], counts[i]);
+		}
+	}
+
+	if (!shadow_batch.multimesh.is_valid()) {
+		return;
+	}
+	const int shadow_count = static_cast<int>(shadows.size());
+	reserve(shadow_batch, shadow_count);
+	float *out = shadow_count > 0 ? shadow_batch.buffer.ptrw() : nullptr;
+	for (const Shadow &shadow : shadows) {
+		const SM64ObjectShadow &state = shadow.state;
+		const Vector3 normal(state.normal[0], state.normal[1], state.normal[2]);
+		const Vector3 position = shadow.previous.lerp(to_vector(state.pos), p_fraction);
+		const Basis basis = Basis(Quaternion(Vector3(0, 1, 0), normal)).scaled_local(Vector3(1, 1, 1) * (state.size * SCALE));
+		out = write_transform(out, Transform3D(basis, position));
+		*out++ = state.is_square ? 1.0f : 0.0f;
+		*out++ = 0.0f;
+		*out++ = 0.0f;
+		*out++ = state.opacity / 255.0f;
+	}
+	upload(shadow_batch, shadow_count);
 }
 
 Array SM64Runtime::get_batch_objects(int p_batch, float p_fraction) const {
@@ -508,6 +773,11 @@ Array SM64Runtime::get_batch_objects(int p_batch, float p_fraction) const {
 		d["transform"] = Transform3D(Basis(pose.rotation).scaled_local(pose.scale), pose.position);
 		d["speed"] = step.length() * 30.0f;
 		d["action"] = object.action;
+		d["anim_id"] = object.anim_id;
+		d["anim_frame"] = object.anim_frame;
+		d["model_id"] = object.model_id;
+		d["held"] = object.held;
+		d["hand"] = object.hand;
 		result.push_back(d);
 	}
 	return result;
@@ -527,6 +797,9 @@ Array SM64Runtime::get_objects() const {
 		d["position"] = object.current.position;
 		d["visible"] = object.visible;
 		d["batch"] = object.batch;
+		d["action"] = object.action;
+		d["anim_id"] = object.anim_id;
+		d["params"] = object.params;
 		result.push_back(d);
 	}
 	return result;
@@ -534,17 +807,59 @@ Array SM64Runtime::get_objects() const {
 
 // Interface
 
-int SM64Runtime::get_menu_mode() {
-	SM64UiState state;
-	return core.is_loaded() && core.get_ui_state(&state) == SM64_BRIDGE_OK ? state.menu_mode : -1;
+Dictionary SM64Runtime::get_ui_state() {
+	SM64UiState state = {};
+	state.dialog_id = -1;
+	if (core.is_loaded()) {
+		core.get_ui_state(&state);
+	}
+	Dictionary d;
+	d["dialog_id"] = state.dialog_id;
+	d["dialog_choice"] = state.dialog_choice;
+	d["dialog_has_more"] = state.dialog_has_more != 0;
+	d["menu"] = state.menu;
+	d["selection"] = state.selection;
+	d["option_count"] = state.option_count;
+	d["camera_option"] = state.camera_option;
+	d["course"] = state.course;
+	d["act"] = state.act;
+	d["star_count"] = state.star_count;
+	d["red_coins"] = state.red_coins;
+	d["hud_flags"] = state.hud_flags;
+	d["health"] = state.health;
+	d["coins"] = state.coins;
+	d["stars"] = state.stars;
+	d["lives"] = state.lives;
+	d["keys"] = state.keys;
+	d["timer"] = state.timer / 30.0f;
+	return d;
 }
 
-String SM64Runtime::get_dialog_text() {
+String SM64Runtime::get_text(int p_kind, int p_index) {
 	char text[2048];
-	if (!core.is_loaded() || core.get_dialog_text(text, sizeof(text)) < 0) {
+	if (!core.is_loaded() || core.get_text(p_kind, p_index, text, sizeof(text)) < 0) {
 		return String();
 	}
 	return String::utf8(text);
+}
+
+// x = star flags, y = best coin score
+Vector2i SM64Runtime::get_course_progress(int p_course) {
+	int32_t stars = 0, coins = 0;
+	if (core.is_loaded()) {
+		core.get_course_progress(p_course, &stars, &coins);
+	}
+	return Vector2i(stars, coins);
+}
+
+bool SM64Runtime::place_mario(const Vector3 &p_position) {
+	const Vector3 position = p_position / SCALE;
+	const float pos[3] = { static_cast<float>(position.x), static_cast<float>(position.y), static_cast<float>(position.z) };
+	return core.is_loaded() && core.place_mario(pos) == SM64_BRIDGE_OK;
+}
+
+bool SM64Runtime::warp(int p_level, int p_area, int p_node) {
+	return core.is_loaded() && core.warp(p_level, p_area, p_node) == SM64_BRIDGE_OK;
 }
 
 // Audio
@@ -598,19 +913,25 @@ void SM64Runtime::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_level_info"), &SM64Runtime::get_level_info);
 	ClassDB::bind_method(D_METHOD("get_visible_room"), &SM64Runtime::get_visible_room);
 	ClassDB::bind_method(D_METHOD("get_area_geometry"), &SM64Runtime::get_area_geometry);
-	ClassDB::bind_method(D_METHOD("get_model_geometry", "model_id"), &SM64Runtime::get_model_geometry);
+	ClassDB::bind_method(D_METHOD("get_part_geometry", "mesh_id"), &SM64Runtime::get_part_geometry);
+	ClassDB::bind_method(D_METHOD("get_paintings"), &SM64Runtime::get_paintings);
 	ClassDB::bind_method(D_METHOD("get_water_boxes"), &SM64Runtime::get_water_boxes);
 
 	ClassDB::bind_method(D_METHOD("set_object_classifier", "classifier"), &SM64Runtime::set_object_classifier);
-	ClassDB::bind_method(D_METHOD("add_object_batch", "multimesh"), &SM64Runtime::add_object_batch);
+	ClassDB::bind_method(D_METHOD("add_object_batch", "multimesh", "colors"), &SM64Runtime::add_object_batch, DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("set_part_factory", "factory"), &SM64Runtime::set_part_factory);
+	ClassDB::bind_method(D_METHOD("set_shadow_multimesh", "multimesh"), &SM64Runtime::set_shadow_multimesh);
 	ClassDB::bind_method(D_METHOD("clear_object_batches"), &SM64Runtime::clear_object_batches);
 	ClassDB::bind_method(D_METHOD("update_object_batches", "fraction"), &SM64Runtime::update_object_batches);
 	ClassDB::bind_method(D_METHOD("get_batch_objects", "batch", "fraction"), &SM64Runtime::get_batch_objects);
 	ClassDB::bind_method(D_METHOD("get_object_count"), &SM64Runtime::get_object_count);
 	ClassDB::bind_method(D_METHOD("get_objects"), &SM64Runtime::get_objects);
 
-	ClassDB::bind_method(D_METHOD("get_menu_mode"), &SM64Runtime::get_menu_mode);
-	ClassDB::bind_method(D_METHOD("get_dialog_text"), &SM64Runtime::get_dialog_text);
+	ClassDB::bind_method(D_METHOD("get_ui_state"), &SM64Runtime::get_ui_state);
+	ClassDB::bind_method(D_METHOD("get_text", "kind", "index"), &SM64Runtime::get_text, DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("get_course_progress", "course"), &SM64Runtime::get_course_progress);
+	ClassDB::bind_method(D_METHOD("place_mario", "position"), &SM64Runtime::place_mario);
+	ClassDB::bind_method(D_METHOD("warp", "level", "area", "node"), &SM64Runtime::warp);
 	ClassDB::bind_method(D_METHOD("push_audio", "playback"), &SM64Runtime::push_audio);
 	ClassDB::bind_method(D_METHOD("discard_audio"), &SM64Runtime::discard_audio);
 
@@ -637,4 +958,19 @@ void SM64Runtime::_bind_methods() {
 	BIND_ENUM_CONSTANT(BACKGROUND_NONE);
 	BIND_ENUM_CONSTANT(BACKGROUND_COLOR);
 	BIND_ENUM_CONSTANT(BACKGROUND_SKYBOX);
+
+	BIND_ENUM_CONSTANT(MENU_NONE);
+	BIND_ENUM_CONSTANT(MENU_PAUSE_COURSE);
+	BIND_ENUM_CONSTANT(MENU_PAUSE_CASTLE);
+	BIND_ENUM_CONSTANT(MENU_COURSE_COMPLETE);
+	BIND_ENUM_CONSTANT(MENU_SAVE);
+	BIND_ENUM_CONSTANT(MENU_STAR_SELECT);
+
+	BIND_ENUM_CONSTANT(TEXT_DIALOG_PAGE);
+	BIND_ENUM_CONSTANT(TEXT_COURSE);
+	BIND_ENUM_CONSTANT(TEXT_ACT);
+	BIND_ENUM_CONSTANT(TEXT_MENU);
+
+	BIND_CONSTANT(OBJECT_ORIGINAL);
+	BIND_CONSTANT(OBJECT_HIDDEN);
 }

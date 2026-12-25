@@ -1,132 +1,305 @@
 class_name ObjectView
 extends Node3D
-## Desenha gObjectPool com um MultiMesh por tipo de objeto. O core preenche as
-## instancias; aqui so se decide qual malha representa cada objeto.
-##
-## Os goombas usam o modelo animado do Odyssey (goomba_view.gd). Os outros
-## personagens e itens usam placeholders. O restante (plataformas, pontes,
-## partes do cenario) usa a geometria original do modelo.
+## Desenha gObjectPool. O core informa o que o jogo desenhou; aqui so se decide
+## como cada objeto aparece:
+##   - personagens do Odyssey: nos animados e reaproveitados (character_view.gd)
+##   - itens do Odyssey: um MultiMesh por modelo
+##   - todo o resto: as pecas originais do SM64, animadas pelo jogo, um MultiMesh
+##     por peca, com material PBR
+## Se um modelo do Odyssey nao foi convertido, o objeto usa as pecas originais.
 
-const HIDDEN := -1
+const ASSETS := "res://assets/smo/%s.glb"
 
-## Valores de include/model_ids.h que valem para todas as fases.
-const KIND_BY_MODEL: Dictionary[int, StringName] = {
-	0x17: &"tree", 0x18: &"pine", 0x19: &"snow_pine", 0x1A: &"pine", 0x1B: &"palm",
-	0x1C: &"door", 0x1D: &"door", 0x1E: &"door", 0x1F: &"metal_door", 0x20: &"metal_door", 0x21: &"door",
-	0x22: &"door", 0x23: &"door", 0x24: &"door", 0x25: &"door", 0x26: &"door", 0x27: &"door", 0x28: &"door",
-	0x29: &"metal_door", 0x2A: &"door", 0x2B: &"door",
-	0x74: &"yellow_coin", 0x75: &"yellow_coin", 0x76: &"blue_coin", 0x77: &"blue_coin",
-	0xD7: &"red_coin", 0xD8: &"red_coin",
-	0x78: &"heart", 0x79: &"star", 0x7A: &"star", 0x7C: &"sign",
-	0x83: &"exclamation_outline", 0x85: &"cap", 0x86: &"cap", 0x87: &"cap", 0x88: &"cap", 0x89: &"exclamation_box",
-	0x90: &"flame", 0x91: &"blue_flame", 0xB9: &"fish", 0xBB: &"butterfly",
-	0xBC: &"bobomb", 0xBE: &"shell", 0xBF: &"koopa", 0xC0: &"goomba", 0xC2: &"amp", 0xC3: &"bobomb_buddy",
-	0xC8: &"key", 0xCC: &"key", 0xD4: &"one_up", 0xDD: &"toad",
-	0xD0: &"star_door", 0xD1: &"star_door", 0xD5: &"star_door", 0xD6: &"star_door",
+## Itens do Odyssey por model_id (include/model_ids.h), so os que valem em todas
+## as fases. offset e em metros e scale no tamanho do objeto do SM64.
+const PROPS: Dictionary[int, Dictionary] = {
+	0x74: {model = "coin", scale = 0.78, offset = Vector3(0, 0.32, 0), coin = Color(1.0, 0.78, 0.2)},
+	0x75: {model = "coin", scale = 0.78, offset = Vector3(0, 0.32, 0), coin = Color(1.0, 0.78, 0.2)},
+	0x76: {model = "coin", scale = 0.78, offset = Vector3(0, 0.32, 0), coin = Color(0.12, 0.3, 1.0)},
+	0x77: {model = "coin", scale = 0.78, offset = Vector3(0, 0.32, 0), coin = Color(0.12, 0.3, 1.0)},
+	0xD7: {model = "coin", scale = 0.78, offset = Vector3(0, 0.32, 0), coin = Color(1.0, 0.06, 0.04)},
+	0xD8: {model = "coin", scale = 0.78, offset = Vector3(0, 0.32, 0), coin = Color(1.0, 0.06, 0.04)},
+	0x78: {model = "heart", scale = 0.9, offset = Vector3(0, 0.0, 0)},
+	0x79: {model = "star", scale = 0.8, ghost = Color(0.35, 0.6, 1.0)},
+	0x7A: {model = "star", scale = 0.8},
+	0x7C: {model = "sign", scale = 0.55, offset = Vector3(0.14, 0, 0)},
+	0x81: {model = "crate"},
+	0x82: {model = "crate"},
+	0x17: {model = "tree", scale = 0.66},
+	0xBE: {model = "koopa_shell"},
 }
 
-## Trechos do nome do behavior, em ordem de prioridade. Os model_ids destes
-## objetos mudam de significado de uma fase para outra.
-const KIND_BY_BEHAVIOR: Array[Array] = [
-	["ChainChomp", &"chain_chomp"], ["Goomba", &"goomba"], ["KingBobomb", &"bobomb"], ["Koopa", &"koopa"],
-	["Boo", &"boo"], ["PiranhaPlant", &"piranha_plant"], ["Whomp", &"whomp"], ["Thwomp", &"thwomp"],
-	["Grindel", &"thwomp"], ["Penguin", &"penguin"], ["TuxiesMother", &"penguin"], ["Bowser", &"bowser"],
-	["Fish", &"fish"], ["Bub", &"fish"], ["Sushi", &"fish"], ["Bird", &"bird"], ["Klepto", &"bird"],
-	["Hoot", &"bird"], ["Toad", &"toad"], ["Peach", &"toad"],
-]
+## Pelo behavior, onde o model_id muda de significado a cada fase.
+const PROPS_BY_BEHAVIOR: Dictionary[StringName, Dictionary] = {
+	&"bhvWarpPipe": {model = "pipe", scale = Vector3(1.5, 1.37, 1.5)},
+	&"bhvChainChompChainPart": {model = "chomp_chain", scale = 0.5},
+}
+
+const LEVEL_TTM := 36
+const MODEL_TREE := 0x17
+
+## Enfeites ao pe das arvores: [modelo, escala, distancia do tronco, quantos]
+const UNDERGROWTH: Array[Array] = [["bush", 0.32, 1.5, 2], ["flowers", 0.28, 1.25, 1]]
+
+var characters: Dictionary[StringName, CharacterView] = {}
 
 var _runtime: SM64Runtime
 var _materials: MaterialFactory
-var _batch_by_kind: Dictionary[StringName, int] = {}
-var _batch_by_model: Dictionary[int, int] = {}
-var goombas: GoombaView
+var _batches: Node3D
+var _batch_by_model: Dictionary[String, int] = {}
+var _meshes: Dictionary[String, Mesh] = {}
+var _shadows := MultiMesh.new()
+var _needs_undergrowth := false
+var _level := 0
 
 
 func setup(runtime: SM64Runtime, materials: MaterialFactory) -> void:
 	_runtime = runtime
 	_materials = materials
 	_runtime.set_object_classifier(_classify)
-	if GoombaView.is_available():
-		goombas = GoombaView.new()
-		goombas.name = "Goombas"
-		goombas.setup(runtime)
-		add_child(goombas)
+	_runtime.set_part_factory(_create_part)
+	for id: StringName in Characters.TABLE:
+		if CharacterView.is_available(Characters.TABLE[id].model):
+			var view := CharacterView.new()
+			view.name = String(id).to_pascal_case()
+			view.setup(runtime, id, Characters.TABLE[id])
+			add_child(view)
+			characters[id] = view
+	_add_shadows()
 
 
 ## Os model_ids mudam de significado a cada fase, entao os lotes recomecam.
 func rebuild() -> void:
-	for child in get_children():
-		if child != goombas:
-			child.queue_free()
-	if goombas:
-		goombas.batch = -1
-	_batch_by_kind.clear()
+	if _batches:
+		_batches.queue_free()
+	_batches = Node3D.new()
+	_batches.name = "Batches"
+	add_child(_batches)
+	for view: CharacterView in characters.values():
+		view.batch = -1
 	_batch_by_model.clear()
 	_runtime.clear_object_batches()
+	_level = _runtime.get_level_info().get("level_num", 0)
+	_needs_undergrowth = true
 
 
 func update(fraction: float, delta: float) -> void:
 	_runtime.update_object_batches(fraction)
-	if goombas:
-		goombas.update(fraction, delta)
+	for view: CharacterView in characters.values():
+		view.update(fraction, delta)
+	if _needs_undergrowth:
+		_needs_undergrowth = false
+		_plant_undergrowth()
 
 
-func _classify(behavior: StringName, model_id: int, animated: bool) -> int:
+func get_character_count(id: StringName) -> int:
+	return characters[id].get_count() if characters.has(id) else 0
+
+
+func get_batch_count() -> int:
+	return _batches.get_child_count() if _batches else 0
+
+
+func _classify(behavior: StringName, model_id: int, _animated: bool) -> int:
 	if behavior == &"bhvMario":
-		return HIDDEN
-
-	var kind: StringName = KIND_BY_MODEL.get(model_id, &"")
-	if kind == &"" and animated:
-		kind = &"enemy"
-		for entry in KIND_BY_BEHAVIOR:
-			if behavior.contains(entry[0]):
-				kind = entry[1]
-				break
-	if kind != &"":
-		return _get_kind_batch(kind)
-	return _get_model_batch(model_id)
-
-
-func _get_kind_batch(kind: StringName) -> int:
-	if not _batch_by_kind.has(kind) and kind == &"goomba" and goombas:
-		goombas.batch = _runtime.add_object_batch(RID())
-		_batch_by_kind[kind] = goombas.batch
-	if not _batch_by_kind.has(kind):
-		_batch_by_kind[kind] = _add_batch(PlaceholderMeshes.create(kind), String(kind))
-	return _batch_by_kind[kind]
+		return SM64Runtime.OBJECT_HIDDEN
+	var id := Characters.find(behavior, _level)
+	if id != &"":
+		if id == Characters.HIDDEN:
+			return SM64Runtime.OBJECT_HIDDEN
+		if characters.has(id):
+			var view := characters[id]
+			if view.batch < 0:
+				view.batch = _runtime.add_object_batch(RID())
+			return view.batch
+	var prop: Dictionary = PROPS_BY_BEHAVIOR.get(behavior, PROPS.get(model_id, {}))
+	if prop.is_empty() or not ResourceLoader.exists(ASSETS % prop.model):
+		return SM64Runtime.OBJECT_ORIGINAL
+	var key := "%s %s" % [prop.model, prop.get("coin", prop.get("ghost", ""))]
+	if not _batch_by_model.has(key):
+		_batch_by_model[key] = _add_batch(_get_prop_mesh(prop, key), key)
+	return _batch_by_model[key]
 
 
-func _get_model_batch(model_id: int) -> int:
-	if not _batch_by_model.has(model_id):
-		var geometry := _runtime.get_model_geometry(model_id)
-		if geometry.rooms.is_empty() or _is_sprite(geometry):
-			# So billboards: fumaca, brilhos, respingos
-			_batch_by_model[model_id] = _get_kind_batch(&"particle")
-		else:
-			var room: Dictionary = geometry.rooms[0]
-			_materials.apply(room.mesh, room.materials, geometry.materials)
-			_batch_by_model[model_id] = _add_batch(room.mesh, "Model%d" % model_id)
-	return _batch_by_model[model_id]
+## Uma peca do modelo original, na primeira vez em que o jogo a desenha.
+func _create_part(mesh_id: int, billboard: bool, behavior: StringName) -> int:
+	var geometry := _runtime.get_part_geometry(mesh_id)
+	if geometry.rooms.is_empty():
+		return -1
+	var room: Dictionary = geometry.rooms[0]
+	_materials.apply(room.mesh, room.materials, geometry.materials, billboard, billboard and String(behavior).contains("Flame"))
+	if String(behavior).contains("Door"):
+		room.mesh = _round_knobs(room.mesh)
+	var batch := _add_batch(room.mesh, "%s %d" % [String(behavior).trim_prefix("bhv"), mesh_id], true)
+	if geometry.materials.all(func(material: Dictionary) -> bool: return material.layer >= MaterialFactory.Layer.TRANSPARENT):
+		(_batches.get_child(-1) as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return batch
 
 
-## Um plano transparente de frente para Z: o jogo o vira para a camera pelo
-## behavior, e nao pela malha.
-func _is_sprite(geometry: Dictionary) -> bool:
-	const LAYER_ALPHA := 4
-	for room: Dictionary in geometry.rooms:
-		if room.mesh.get_aabb().size.z > 0.001:
-			return false
-	return geometry.materials.all(func(material: Dictionary) -> bool: return material.layer >= LAYER_ALPHA)
+## As macanetas do SM64 sao octaedros amarelos; aqui viram esferas de metal.
+func _round_knobs(mesh: ArrayMesh) -> ArrayMesh:
+	var result := ArrayMesh.new()
+	var knobs := {}
+	for i in mesh.get_surface_count():
+		var arrays := mesh.surface_get_arrays(i)
+		var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+		var is_knob := not colors.is_empty() and colors[0].r > 0.5 and colors[0].b < 0.3 and colors[0].g > 0.4
+		if not is_knob:
+			result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+			result.surface_set_material(result.get_surface_count() - 1, mesh.surface_get_material(i))
+			continue
+		# Uma de cada lado da porta
+		for vertex: Vector3 in arrays[Mesh.ARRAY_VERTEX]:
+			var side := vertex.z > 0.0
+			knobs[side] = (knobs[side] as AABB).expand(vertex) if knobs.has(side) else AABB(vertex, Vector3.ZERO)
+	if knobs.is_empty():
+		return mesh
+	var ball := SphereMesh.new()
+	ball.radius = 0.5
+	ball.height = 1.0
+	ball.radial_segments = 24
+	ball.rings = 12
+	var tool := SurfaceTool.new()
+	for knob: AABB in knobs.values():
+		tool.append_from(ball, 0, Transform3D(Basis.from_scale(knob.size), knob.get_center()))
+	tool.commit(result)
+	result.surface_set_material(result.get_surface_count() - 1, _get_brass())
+	return result
 
 
-func _add_batch(mesh: Mesh, batch_name: String) -> int:
+func _get_brass() -> StandardMaterial3D:
+	var brass := StandardMaterial3D.new()
+	brass.albedo_color = Color(0.95, 0.68, 0.2)
+	brass.metallic = 0.35
+	brass.metallic_specular = 0.9
+	brass.roughness = 0.28
+	brass.rim_enabled = true
+	brass.rim = 0.5
+	return brass
+
+
+func _add_batch(mesh: Mesh, batch_name: String, colors := false) -> int:
 	var multimesh := MultiMesh.new()
 	multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	multimesh.use_colors = colors
 	multimesh.mesh = mesh
 	var instance := MultiMeshInstance3D.new()
-	instance.name = batch_name.to_pascal_case()
+	instance.name = batch_name.validate_node_name()
 	instance.multimesh = multimesh
-	if mesh is QuadMesh:
+	_batches.add_child(instance)
+	return _runtime.add_object_batch(multimesh.get_rid(), colors)
+
+
+# Itens do Odyssey
+
+func _get_prop_mesh(prop: Dictionary, key: String) -> Mesh:
+	if _meshes.has(key):
+		return _meshes[key]
+	var size: Variant = prop.get("scale", 1.0)
+	var place := Transform3D(Basis.from_scale(size if size is Vector3 else Vector3.ONE * size),
+			prop.get("offset", Vector3.ZERO))
+	var mesh := _bake(prop.model, place)
+	for i in mesh.get_surface_count():
+		var material := mesh.surface_get_material(i) as BaseMaterial3D
+		if prop.has("coin"):
+			mesh.surface_set_material(i, _get_coin_material(material, prop.coin))
+		elif prop.has("ghost"):
+			mesh.surface_set_material(i, _get_ghost_material(prop.ghost))
+		elif prop.model == "star":
+			# Brilho proprio, para se destacar tambem na sombra
+			material.emission_enabled = true
+			material.emission = Color(1.0, 0.62, 0.1)
+			material.emission_energy_multiplier = 0.35
+	_meshes[key] = mesh
+	return mesh
+
+
+## Junta as malhas da cena numa so, ja na posicao e no tamanho certos.
+func _bake(model: String, place: Transform3D) -> ArrayMesh:
+	var scene := (load(ASSETS % model) as PackedScene).instantiate()
+	var result := ArrayMesh.new()
+	for instance: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
+		var local := place * instance.transform
+		for i in instance.mesh.get_surface_count():
+			var tool := SurfaceTool.new()
+			tool.append_from(instance.mesh, i, local)
+			tool.commit(result)
+			var material := instance.mesh.surface_get_material(i) as BaseMaterial3D
+			result.surface_set_material(result.get_surface_count() - 1, material)
+	scene.free()
+	return result
+
+
+func _get_coin_material(source: BaseMaterial3D, color: Color) -> ShaderMaterial:
+	var material := ShaderMaterial.new()
+	material.shader = preload("res://shaders/spinning.gdshader")
+	material.set_shader_parameter(&"normal_texture", source.normal_texture)
+	material.set_shader_parameter(&"color", color)
+	return material
+
+
+func _get_ghost_material(color: Color) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.albedo_color = Color(color, 0.45)
+	material.roughness = 0.1
+	material.rim_enabled = true
+	material.rim = 1.0
+	material.emission_enabled = true
+	material.emission = color
+	material.emission_energy_multiplier = 0.25
+	return material
+
+
+# Enfeites e sombras
+
+## Arbustos e flores ao pe das arvores do Odyssey. Sem colisao, como todo enfeite.
+func _plant_undergrowth() -> void:
+	var trunks: Array[Vector3] = []
+	for object: Dictionary in _runtime.get_objects():
+		if object.behavior == &"bhvTree" and object.model_id == MODEL_TREE and object.batch >= 0:
+			trunks.append(object.position)
+	if trunks.is_empty():
+		return
+	for plant: Array in UNDERGROWTH:
+		if not ResourceLoader.exists(ASSETS % plant[0]):
+			continue
+		if not _meshes.has(plant[0]):
+			_meshes[plant[0]] = _bake(plant[0], Transform3D(Basis.from_scale(Vector3.ONE * plant[1])))
+		var multimesh := MultiMesh.new()
+		multimesh.transform_format = MultiMesh.TRANSFORM_3D
+		multimesh.mesh = _meshes[plant[0]]
+		multimesh.instance_count = trunks.size() * plant[3]
+		for i in multimesh.instance_count:
+			# Sempre no mesmo lugar para a mesma arvore
+			var trunk: Vector3 = trunks[i / plant[3]]
+			var random := RandomNumberGenerator.new()
+			random.seed = hash([trunk, i, plant[0]])
+			var turn := random.randf() * TAU
+			var place: Vector3 = trunk + Vector3(cos(turn), 0, sin(turn)) * plant[2] + Vector3.DOWN * 0.12
+			var basis_now := Basis(Vector3.UP, random.randf() * TAU).scaled(Vector3.ONE * random.randf_range(0.8, 1.2))
+			multimesh.set_instance_transform(i, Transform3D(basis_now, place))
+		var instance := MultiMeshInstance3D.new()
+		instance.name = "Undergrowth " + plant[0]
+		instance.multimesh = multimesh
 		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_batches.add_child(instance)
+
+
+## As sombras redondas do SM64, no lugar e no tamanho que o jogo calculou.
+func _add_shadows() -> void:
+	var quad := PlaneMesh.new()
+	quad.size = Vector2.ONE
+	var material := ShaderMaterial.new()
+	material.shader = preload("res://shaders/blob_shadow.gdshader")
+	material.set_shader_parameter(&"opacity", 0.8)
+	quad.material = material
+	_shadows.transform_format = MultiMesh.TRANSFORM_3D
+	_shadows.use_colors = true
+	_shadows.mesh = quad
+	var instance := MultiMeshInstance3D.new()
+	instance.name = "Shadows"
+	instance.multimesh = _shadows
+	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(instance)
-	return _runtime.add_object_batch(multimesh.get_rid())
+	_runtime.set_shadow_multimesh(_shadows.get_rid())

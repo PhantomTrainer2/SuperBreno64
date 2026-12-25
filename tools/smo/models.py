@@ -1,0 +1,64 @@
+"""Modelos convertidos em lote: o conversor deduz os materiais pelos nomes das texturas.
+
+    archive   .szs do modelo
+    textures  .szs extras com texturas          anims_from  .szs com as animacoes
+    hide      regex das malhas que ficam de fora
+    anims     animacoes exportadas; sem elas o modelo e estatico (para MultiMesh)
+    materials ajustes por material: tint, roughness, metal, emission, alpha
+    size      lado maximo das texturas
+    cycles    animacoes criadas aqui; ver add_cycles() em convert.py
+"""
+
+# osso: amplitude, fase e deslocamento, em graus
+WALK = {"LegL1": (32, 0, 0), "LegR1": (32, 180, 0), "LegL2": (20, 90, 20), "LegR2": (20, 270, 20),
+        "ArmL1": (25, 180, 0), "ArmR1": (25, 0, 0), "Spine1": (3, 0, 4)}
+RUN = {"LegL1": (50, 0, -8), "LegR1": (50, 180, -8), "LegL2": (35, 90, 35), "LegR2": (35, 270, 35),
+       "ArmL1": (45, 180, 0), "ArmR1": (45, 0, 0), "Spine1": (4, 0, 12)}
+LEAVES = {"alpha": True, "roughness": 0.85, "metal": 0.0}
+
+MODELS = {
+    # Itens e cenario
+    "coin": {"archive": "Coin", "materials": {"BodyMT": {"metal": 0.7, "tint": (1.25, 0.88, 0.5)}}},
+    "star": {"archive": "PowerStar", "materials": {
+        "BodyMT": {"roughness": 0.22, "metal": 0.55, "tint": (4.2, 2.0, 0.1)}, "EyeMT": {"roughness": 0.15, "tint": (0.02, 0.02, 0.02)}}},
+    "pipe": {"archive": "Dokan", "size": 256},
+    "heart": {"archive": "LifeUpItem", "size": 256, "materials": {"LifeUpItemMat00": {"tint": (0.9, 0.03, 0.03), "roughness": 0.25}}},
+    "crate": {"archive": "FrailBox", "hide": "polySurface|BBox"},
+    "sign": {"archive": "SignBoardNormal", "hide": "^SignX|^SignY"},
+    "tree": {"archive": "PeachWorldHomeTree000", "textures": ["PeachWorldHomeStageTexture"], "materials": {"TreeLeaf00": LEAVES, "TreeLeaf01_rep": LEAVES}},
+    "tree_big": {"archive": "PeachWorldHomeTree002", "textures": ["PeachWorldHomeStageTexture"], "materials": {
+        name: LEAVES for name in ("TreeLeaf01", "TreeLeaf02", "TreeLeaf03", "GroundGrassCarpet02")}},
+    "bush": {"archive": "PeachWorldBushC", "hide": "Ivy", "size": 256, "materials": {
+        name: LEAVES for name in ("Flower00", "GrassPeachSet00", "Leaf00_SR1", "LeafSimple00", "ShrubberyPlants00")}},
+    "flowers": {"archive": "PeachWorldBushB", "size": 256, "materials": {
+        name: LEAVES for name in ("Flower01_SR", "LeafBase00_SR", "RoseLeaf00_SR")}},
+    "koopa_shell": {"archive": "NokonokoShell", "size": 256},
+    "chomp_chain": {"archive": "WanwanChain", "size": 256},
+    "chomp_post": {"archive": "WanwanPile", "size": 256},
+    # Inimigos
+    "koopa": {"archive": "NokonokoNpc", "hide": "EyeAngry|EyeClose|EyeHalf|EyeQuarter",
+              "anims": ["Wait", "Turn", "Reaction", "ReactionCap", "JumpStart", "JumpEnd", "Talk", "ResultWin", "ResultLose"],
+              "cycles": {"Walk": {"base": "Wait", "frames": 32, "swing": WALK}, "Run": {"base": "Wait", "frames": 20, "swing": RUN}}},
+    "chomp": {"archive": "Wanwan", "hide": "Mustache|eyeAO",
+              "anims": ["Wait", "Attack", "AttackSign", "AttackPull", "Return", "Turn"]},
+    "piranha": {"archive": "PackunPoison", "hide": "mustache|^Head2|^Head3",
+                "anims": ["Wait", "Attack", "AttackSign", "Swoon", "PressDown", "BlowDown"]},
+    "lakitu": {"archive": "Jugem", "hide": "Mustache|Blow|EyeAngry|EyeClose|EyeHalf|MarioEye|HandOpen|LensMT|Rod",
+               "anims": ["Wait", "Reaction", "HackMove"]},
+    "lakitu_cloud": {"archive": "JugemCloud", "anims": ["Wait", "Move", "Reaction"]},
+    "spiny": {"archive": "Togezo", "hide": "EyeClose|EyeHarf", "anims": ["Wait", "Walk", "Run", "Fall", "Land", "BlowDown"]},
+    "bullet_bill": {"archive": "Killer", "hide": "^Eye1|^Eye2", "anims": ["FlyWait", "Standby"]},
+    "cheep_cheep": {"archive": "Pukupuku", "hide": "^Eye1|Mustache", "anims": ["Swim", "SwimWait", "Attack"]},
+    "bowser": {"archive": "Koopa", "textures": ["KoopaTexture"], "anims_from": "KoopaAnimation", "size": 1024,
+               "hide": "^Cap__|FaceCapOn",
+               "anims": ["Angry", "AttackTail", "AttackTailSign", "DamageCollide", "DownLand", "DownLandEnd", "DownLandStart",
+                         "DownJump", "FireBeam", "FireBeamSign", "FireBeamStart", "FireBeamEnd", "GuardFirst", "Guard1",
+                         "HipDrop", "HipDropLand", "HipDropSign", "Jump", "JumpEnd", "Wait", "Move", "Swoon", "ThrowBallL"]},
+    # Amigos
+    "peach": {"archive": "Peach", "anims_from": "PeachAnimation", "hide": "EyeClose|EyeHalf|EyeSmile|Tiara",
+              "anims": ["Wait", "Reaction", "TestFace"]},
+    "toad": {"archive": "KinopioNpc", "hide": "^Eye0[1-9]|^Face0[1-9]", "anims": ["Wait", "Talk", "Reaction", "Surprise", "Scared"]},
+    "yoshi": {"archive": "Yoshi", "hide": "^Eye[12]|Hand[LR]0[12]|Mustache|ShellModel",
+              "anims": ["Wait", "Walk", "Run", "Jump", "Fall", "Land", "Turn"]},
+    "rabbit": {"archive": "Rabbit", "hide": "EyeLib", "anims": ["Wait", "Run", "JumpStart", "JumpLoop", "JumpEnd", "Catch", "Swoon"]},
+}

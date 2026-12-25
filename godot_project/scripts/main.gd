@@ -86,6 +86,8 @@ func _process(delta: float) -> void:
 	if runtime.has_camera():
 		camera.transform = runtime.get_camera_transform(fraction)
 		camera.fov = runtime.get_camera_fov(fraction)
+		var water := level.find_water(camera.position)
+		lighting.set_submerged(not water.is_empty(), water.get("kind", 0) == LevelView.Water.GAS)
 	if mario.visible:
 		mario.transform = runtime.get_mario_transform(fraction)
 		mario.animate(delta)

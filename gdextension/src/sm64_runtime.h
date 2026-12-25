@@ -44,6 +44,28 @@ public:
 		BACKGROUND_SKYBOX = SM64_BACKGROUND_SKYBOX,
 	};
 
+	enum Menu {
+		MENU_NONE = SM64_MENU_NONE,
+		MENU_PAUSE_COURSE = SM64_MENU_PAUSE_COURSE,
+		MENU_PAUSE_CASTLE = SM64_MENU_PAUSE_CASTLE,
+		MENU_COURSE_COMPLETE = SM64_MENU_COURSE_COMPLETE,
+		MENU_SAVE = SM64_MENU_SAVE,
+		MENU_STAR_SELECT = SM64_MENU_STAR_SELECT,
+	};
+
+	enum TextKind {
+		TEXT_DIALOG_PAGE = SM64_TEXT_DIALOG_PAGE,
+		TEXT_COURSE = SM64_TEXT_COURSE,
+		TEXT_ACT = SM64_TEXT_ACT,
+		TEXT_MENU = SM64_TEXT_MENU,
+	};
+
+	// What the object classifier may return besides a batch
+	enum {
+		OBJECT_ORIGINAL = -1, // Drawn with the parts the game draws
+		OBJECT_HIDDEN = -2,
+	};
+
 	~SM64Runtime() override;
 
 	bool init_core(bool p_skip_intro, const godot::String &p_save_dir, float p_aspect_ratio);
@@ -66,19 +88,25 @@ public:
 	godot::Dictionary get_level_info() const;
 	int get_visible_room() const { return level.visible_room; }
 	godot::Dictionary get_area_geometry();
-	godot::Dictionary get_model_geometry(int p_model_id);
+	godot::Dictionary get_part_geometry(int p_mesh_id);
+	godot::Array get_paintings();
 	godot::Array get_water_boxes();
 
 	void set_object_classifier(const godot::Callable &p_classifier);
-	int add_object_batch(const godot::RID &p_multimesh);
+	void set_part_factory(const godot::Callable &p_factory);
+	void set_shadow_multimesh(const godot::RID &p_multimesh);
+	int add_object_batch(const godot::RID &p_multimesh, bool p_colors);
 	void clear_object_batches();
 	void update_object_batches(float p_fraction);
 	godot::Array get_batch_objects(int p_batch, float p_fraction) const;
 	int get_object_count() const { return static_cast<int>(objects.size()); }
 	godot::Array get_objects() const;
 
-	int get_menu_mode();
-	godot::String get_dialog_text();
+	godot::Dictionary get_ui_state();
+	godot::String get_text(int p_kind, int p_index);
+	godot::Vector2i get_course_progress(int p_course);
+	bool warp(int p_level, int p_area, int p_node);
+	bool place_mario(const godot::Vector3 &p_position);
 
 	int push_audio(const godot::Ref<godot::AudioStreamGeneratorPlayback> &p_playback);
 	void discard_audio();
@@ -114,8 +142,30 @@ private:
 		uint32_t behavior_hash = 0;
 		int32_t model_id = -1;
 		int32_t action = 0;
-		int batch = -1;
+		int32_t anim_id = -1;
+		int32_t anim_frame = 0;
+		uint32_t params = 0;
+		int batch = OBJECT_HIDDEN;
 		bool visible = false;
+		bool held = false;
+		bool still = false; // Same pose as in the previous tick
+		godot::Vector3 hand; // Where it is held
+	};
+
+	// A part of an object, as the game drew it
+	struct Part {
+		godot::Transform3D previous;
+		godot::Transform3D current;
+		uint32_t slot = 0;
+		int32_t mesh_id = -1;
+		int batch = -1;
+		float alpha = 1.0f;
+		bool drawn = false; // False for parts kept on screen after the game culled them
+	};
+
+	struct Shadow {
+		godot::Vector3 previous;
+		SM64ObjectShadow state;
 	};
 
 	struct ObjectBatch {
@@ -123,6 +173,7 @@ private:
 		godot::PackedFloat32Array buffer;
 		int capacity = 0;
 		int count = 0;
+		bool colors = false;
 	};
 
 	CoreLibrary core;
@@ -138,13 +189,28 @@ private:
 	std::vector<ObjectState> objects;
 	std::vector<int> object_by_slot;
 	std::vector<ObjectBatch> batches;
+	std::vector<SM64ObjectDraw> draw_snapshots;
+	std::vector<Part> parts;
+	std::vector<int> part_batches; // By mesh id
+	std::vector<Shadow> shadows;
+	ObjectBatch shadow_batch;
 	godot::Callable classifier;
+	godot::Callable part_factory;
 	godot::HashMap<uint64_t, int> batch_cache;
 
 	bool fail(const godot::String &p_message);
 	void reset_state();
 	void read_tick(bool p_area_changed);
 	void read_objects(bool p_area_changed);
+	void hold(ObjectState &r_object, const SM64ObjectSnapshot &p_snapshot, const godot::Vector3 &p_hand);
+	void read_parts(bool p_area_changed);
+	int held_slot = -1; // What Mario holds, to interpolate it between ticks
+	Pose held_pose;
+	void read_shadows(bool p_area_changed);
+	int get_part_batch(const SM64ObjectDraw &p_draw, uint32_t p_behavior_hash);
+	const ObjectState *find_object(uint32_t p_slot) const;
+	static void upload(ObjectBatch &p_batch, int p_count);
+	static void reserve(ObjectBatch &p_batch, int p_count);
 	int classify(const SM64ObjectSnapshot &p_object);
 	static godot::Dictionary geometry_to_dictionary(const SM64LevelMesh &p_mesh);
 
@@ -155,3 +221,5 @@ private:
 VARIANT_ENUM_CAST(SM64Runtime::Button);
 VARIANT_ENUM_CAST(SM64Runtime::MaterialFlag);
 VARIANT_ENUM_CAST(SM64Runtime::Background);
+VARIANT_ENUM_CAST(SM64Runtime::Menu);
+VARIANT_ENUM_CAST(SM64Runtime::TextKind);

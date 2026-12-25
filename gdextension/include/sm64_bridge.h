@@ -23,7 +23,7 @@
 # define SM64_BRIDGE_API
 #endif
 
-#define SM64_BRIDGE_API_VERSION 3
+#define SM64_BRIDGE_API_VERSION 4
 
 #ifdef __cplusplus
 extern "C" {
@@ -167,13 +167,20 @@ SM64_BRIDGE_API int32_t sm64_bridge_get_objects(SM64ObjectSnapshot *out_buf, int
 /* Nome do behavior (ex.: "bhvMario"), ou NULL se o hash nao existir. */
 SM64_BRIDGE_API const char *sm64_bridge_get_behavior_name(uint32_t behavior_hash);
 
-/* Agua e gas da area atual. A altura pode mudar durante o jogo. */
+enum {
+    SM64_WATER_NORMAL = 0,
+    SM64_WATER_GAS    = 1, /* gas toxico */
+    SM64_WATER_MIST   = 2  /* so visual: nevoa rasteira */
+};
+
+/* Agua, gas e nevoa da area atual. A altura pode mudar durante o jogo. */
 typedef struct SM64WaterBox {
     float min_x, min_z;
     float max_x, max_z;
     float height;
     int32_t id;
-    int32_t is_gas;     /* gas toxico, nao agua */
+    int32_t kind;       /* SM64_WATER_* */
+    int32_t visible;    /* a nevoa de Jolly Roger Bay some com a primeira estrela */
 } SM64WaterBox;
 
 /* Mesmo contrato de sm64_bridge_get_objects(). */
@@ -181,17 +188,80 @@ SM64_BRIDGE_API int32_t sm64_bridge_get_water_boxes(SM64WaterBox *out_buf, int32
 
 /* ---- Interface --------------------------------------------------------- */
 
+enum {
+    SM64_MENU_NONE = 0,
+    SM64_MENU_PAUSE_COURSE = 1,  /* selection: 1 continuar, 2 sair da fase, 3 camera */
+    SM64_MENU_PAUSE_CASTLE = 2,  /* selection: indice da fase mostrada; 15 = estrelas secretas */
+    SM64_MENU_COURSE_COMPLETE = 3, /* contagem de moedas; ainda sem opcoes */
+    SM64_MENU_SAVE = 4,          /* selection: 1 a 4 */
+    SM64_MENU_STAR_SELECT = 5    /* selection: indice da estrela, a partir de 0 */
+};
+
 /* O core nao desenha menus nem dialogos, mas o jogo continua esperando que o
  * jogador responda a eles. */
 typedef struct SM64UiState {
-    int32_t dialog_id;  /* -1 = nenhum dialogo aberto */
-    int32_t menu_mode;  /* -1 = nenhum; 0 = pausa; outros = tela de fim de fase */
+    int32_t dialog_id;      /* -1 = nenhum dialogo aberto */
+    int32_t dialog_choice;  /* 0 = sem pergunta nesta pagina; 1 ou 2 = opcao marcada */
+    int32_t dialog_has_more; /* ha outra pagina */
+    int32_t menu;           /* SM64_MENU_* */
+    int32_t selection;
+    int32_t option_count;   /* 0 = o menu so pode ser fechado */
+    int32_t camera_option;  /* 1 ou 2, na linha da camera do menu de pausa */
+    int32_t course;         /* 1 a 25; 0 = nenhuma (castelo) */
+    int32_t act;            /* 1 a 6; 7 = 100 moedas */
+    int32_t star_count;     /* estrelas visiveis na selecao de estrela */
+    int32_t red_coins;
+    int32_t hud_flags;      /* HUD_DISPLAY_FLAG_*; 0 = o jogo escondeu o HUD */
+    int32_t health;         /* fatias, 0 a 8 */
+    int32_t coins;
+    int32_t stars;
+    int32_t lives;
+    int32_t keys;
+    int32_t timer;          /* em ticks de 30 Hz; so vale com a flag 0x40 */
 } SM64UiState;
 
 SM64_BRIDGE_API int32_t sm64_bridge_get_ui_state(SM64UiState *out);
 
-/* Texto do dialogo aberto, em UTF-8 e terminado em zero. Devolve o tamanho. */
-SM64_BRIDGE_API int32_t sm64_bridge_get_dialog_text(char *out, int32_t size);
+enum {
+    SM64_TEXT_DIALOG_PAGE = 0, /* pagina atual do dialogo aberto; index ignorado */
+    SM64_TEXT_COURSE = 1,      /* nome da fase 1 a 26 */
+    SM64_TEXT_ACT = 2,         /* (fase - 1) * 6 + ato - 1 */
+    SM64_TEXT_MENU = 3         /* SM64_MENU_TEXT_* */
+};
+
+enum {
+    SM64_MENU_TEXT_CONTINUE = 0,
+    SM64_MENU_TEXT_EXIT_COURSE,
+    SM64_MENU_TEXT_CAMERA_ANGLE,
+    SM64_MENU_TEXT_LAKITU_MARIO,
+    SM64_MENU_TEXT_LAKITU_STOP,
+    SM64_MENU_TEXT_SAVE_AND_CONTINUE,
+    SM64_MENU_TEXT_SAVE_AND_QUIT,
+    SM64_MENU_TEXT_SAVE_EXIT_GAME,
+    SM64_MENU_TEXT_CONTINUE_WITHOUT_SAVING,
+    SM64_MENU_TEXT_PAUSE,
+    SM64_MENU_TEXT_COURSE,
+    SM64_MENU_TEXT_MY_SCORE,
+    SM64_MENU_TEXT_COUNT
+};
+
+/* Texto do proprio jogo, em UTF-8 e terminado em zero. Devolve o tamanho, ou
+ * ERR_NOT_AVAILABLE se nao houver. */
+SM64_BRIDGE_API int32_t sm64_bridge_get_text(int32_t kind, int32_t index, char *out, int32_t size);
+
+/* Progresso salvo da fase 1 a 15: bits 0-5 = estrelas dos atos, 6 = 100 moedas. */
+SM64_BRIDGE_API int32_t sm64_bridge_get_course_progress(int32_t course, int32_t *star_flags,
+                                                        int32_t *coin_score);
+
+/* ---- Testes ------------------------------------------------------------ */
+
+/* Vai para uma fase pelo mesmo mecanismo dos warps do jogo. So tem efeito
+ * durante o jogo normal, sem menus nem transicoes. */
+SM64_BRIDGE_API int32_t sm64_bridge_warp(int32_t level_num, int32_t area_index, int32_t node);
+
+/* Solta o Mario neste ponto da area atual, no proximo tick. Ignorado se nao
+ * houver chao embaixo. */
+SM64_BRIDGE_API int32_t sm64_bridge_place_mario(const float pos[3]);
 
 /* ---- Malha da fase ----------------------------------------------------- */
 
@@ -230,9 +300,11 @@ typedef struct SM64MeshMaterial {
     uint32_t flags;         /* SM64_MATERIAL_* */
     uint32_t combine[2];    /* G_SETCOMBINE cru */
     uint8_t layer;          /* LAYER_*: 0-3 opaco, 4 alpha test, 5-7 translucido */
-    uint8_t reserved[3];
+    uint8_t painting;       /* 0 = nao e um quadro */
+    uint8_t reserved[2];
     uint8_t ambient[4];     /* so vale com SM64_MATERIAL_LIT */
     uint8_t env_color[4];
+    float scroll;           /* quanto uv[0] anda por tick */
 } SM64MeshMaterial;
 
 typedef struct SM64MeshVertex {
@@ -280,16 +352,61 @@ typedef struct SM64LevelInfo {
 SM64_BRIDGE_API int32_t sm64_bridge_get_level_info(SM64LevelInfo *out);
 
 /* Os ponteiros valem ate o proximo sm64_bridge_step_frame() ou
- * sm64_bridge_get_model_mesh(). A malha visual e
- * so a geometria estatica da area, incluindo os quadros (parados). Agua, ceu e
- * objetos ficam de fora. */
+ * sm64_bridge_get_draw_mesh(). A malha visual e
+ * so a geometria estatica da area, incluindo os quadros e as superficies que
+ * correm (cachoeiras, lava, areia movedica). Agua, ceu e objetos ficam de fora. */
 SM64_BRIDGE_API int32_t sm64_bridge_get_level_mesh(SM64LevelMesh *out);
 
-/* Geometria de um model_id da fase atual, em coordenadas locais do objeto e na
- * pose de repouso, sem as partes que o jogo gera por codigo ou desenha como
- * billboard. Vem sem colisao. Os ponteiros valem ate a proxima chamada a
- * sm64_bridge_get_model_mesh() ou sm64_bridge_get_level_mesh(). */
-SM64_BRIDGE_API int32_t sm64_bridge_get_model_mesh(int32_t model_id, SM64LevelMesh *out);
+/* Quadros da area, que ondulam. SM64MeshMaterial.painting e o indice nesta
+ * lista mais 1. A lista so existe depois de sm64_bridge_get_level_mesh(). */
+typedef struct SM64PaintingState {
+    float pos[3];           /* canto inferior esquerdo */
+    float pitch, yaw;       /* em graus */
+    float size;             /* lado, em unidades do SM64 */
+    float ripple_magnitude; /* 0 = parado */
+    float ripple_rate;      /* ondas por tick */
+    float ripple_timer;     /* ticks */
+    float ripple_dispersion; /* unidades por tick: velocidade da onda */
+    float ripple_origin[2]; /* no plano do quadro, a partir de pos */
+} SM64PaintingState;
+
+/* Mesmo contrato de sm64_bridge_get_objects(). */
+SM64_BRIDGE_API int32_t sm64_bridge_get_paintings(SM64PaintingState *out_buf, int32_t max_count);
+
+/* ---- Partes dos objetos ------------------------------------------------ */
+
+enum {
+    SM64_DRAW_BILLBOARD = 1, /* virada para a camera pelo jogo */
+    SM64_DRAW_HELD      = 2  /* o objeto esta nas maos de outro */
+};
+
+/* Uma parte (osso) de um objeto, como o jogo a desenhou no ultimo tick. So ha
+ * partes de objetos a vista da camera do jogo. O Mario fica de fora. */
+typedef struct SM64ObjectDraw {
+    uint32_t object_id;     /* SM64ObjectSnapshot.id */
+    int32_t mesh_id;        /* para sm64_bridge_get_draw_mesh(); vale ate generation mudar */
+    uint32_t flags;         /* SM64_DRAW_* */
+    uint8_t env_color[4];   /* o alfa e a opacidade do objeto */
+    float matrix[4][3];     /* mundo = x*m[0] + y*m[1] + z*m[2] + m[3] */
+} SM64ObjectDraw;
+
+typedef struct SM64ObjectShadow {
+    uint32_t object_id;
+    float pos[3];           /* no piso */
+    float normal[3];
+    float height;           /* do objeto acima do piso */
+    float size;             /* diametro */
+    int32_t opacity;        /* 0 a 255; 0 = sem piso */
+    int32_t is_square;
+} SM64ObjectShadow;
+
+/* Mesmo contrato de sm64_bridge_get_objects(). */
+SM64_BRIDGE_API int32_t sm64_bridge_get_object_draws(SM64ObjectDraw *out_buf, int32_t max_count);
+SM64_BRIDGE_API int32_t sm64_bridge_get_object_shadows(SM64ObjectShadow *out_buf, int32_t max_count);
+
+/* Geometria de uma parte, em coordenadas locais e sem colisao. Os ponteiros valem
+ * ate a proxima chamada a esta funcao ou a sm64_bridge_get_level_mesh(). */
+SM64_BRIDGE_API int32_t sm64_bridge_get_draw_mesh(int32_t mesh_id, SM64LevelMesh *out);
 
 /* ---- Audio ------------------------------------------------------------- */
 

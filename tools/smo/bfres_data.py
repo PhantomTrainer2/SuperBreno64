@@ -42,9 +42,10 @@ class Archive:
         self.model = next(iter(self.res.models.values()), None)
         self.anims = {anim.name: anim for anim in self.res.skeletal_anims.values()}
 
-    def textures(self) -> dict:
+    def textures(self, wanted=None) -> dict:
         """nome -> pixels float32 [altura, largura, 4], de cima para baixo, como gravados
-        (sRGB nas cores). Normais BC5 ja vem com o Z reconstruido, em 0..1."""
+        (sRGB nas cores). Normais BC5 ja vem com o Z reconstruido, em 0..1.
+        wanted: so estes nomes; None = todos."""
         result = {}
         bntx = addon_module("bntx")
         for entry in self.res.external_files:
@@ -52,6 +53,8 @@ class Archive:
             if not data or bytes(data[:4]) != b"BNTX":
                 continue
             for tex in bntx.BNTX(io.BytesIO(data)).nx.textures:
+                if wanted is not None and tex.name not in wanted:
+                    continue
                 raw = tex.pixels[: tex.width * tex.height * 4]
                 pixels = np.array(tex.format_.decodepixels(raw), dtype=np.float32)
                 pixels = pixels.reshape(tex.height, tex.width, 4)
@@ -216,6 +219,6 @@ class Shape:
         self.position = position
         self.normal = normal / np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-9)
         self.tangent = attributes.get("_t0")
-        self.uv = attributes["_u0"][:, :2].astype(float)
+        self.uv = (attributes["_u0"][:, :2] if "_u0" in attributes else np.zeros((len(position), 2))).astype(float)
         self.uv1 = attributes["_u1"][:, :2].astype(float) if "_u1" in attributes else None
         self.triangles = vars(importer)["_get_face_indices"](mesh).reshape(-1, 3).astype(int)

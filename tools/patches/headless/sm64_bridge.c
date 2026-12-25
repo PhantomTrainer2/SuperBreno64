@@ -11,6 +11,8 @@
 #include "audio/external.h"
 #include "engine/graph_node.h"
 #include "engine/surface_collision.h"
+#include "game/mario.h"
+#include "engine/math_util.h"
 #include "game/area.h"
 #include "game/camera.h"
 #include "game/game_init.h"
@@ -19,9 +21,15 @@
 #include "game/main.h"
 #include "game/memory.h"
 #include "game/object_list_processor.h"
+#include "game/save_file.h"
 #include "game/segment2.h"
 #include "game/thread6.h"
+#include "behavior_data.h"
+#include "course_table.h"
+#include "dialog_ids.h"
+#include "level_table.h"
 #include "object_fields.h"
+#include "text_strings.h"
 
 #include "../cliopts.h"
 #include "../configfile.h"
@@ -61,6 +69,17 @@ extern void create_next_audio_buffer(s16 *samples, u32 num_samples);
 extern s16 gDialogID;
 extern s16 gMenuMode;
 extern s32 gDialogVariable;
+extern s8 gDialogBoxState;
+// From ingame_menu.c
+enum { DIALOG_STATE_OPENING, DIALOG_STATE_VERTICAL, DIALOG_STATE_HORIZONTAL, DIALOG_STATE_CLOSING };
+extern s16 gDialogTextPos;
+extern s16 gLastDialogPageStrPos;
+extern s8 gDialogLineNum;
+extern s8 gLastDialogResponse;
+extern s8 gDialogCameraAngleIndex;
+extern s8 gDialogCourseActNum;
+extern s8 gRedCoinsCollected;
+extern s32 gCourseCompleteCoins;
 
 void dispatch_audio_sptask(UNUSED struct SPTask *spTask) {
 }
@@ -127,7 +146,34 @@ static void boot_game(void) {
     thread5_game_loop(NULL);
 }
 
+static f32 sPlacement[3];
+static bool sPendingPlacement = false;
+
+static void apply_placement(void) {
+    if (!sPendingPlacement) {
+        return;
+    }
+    sPendingPlacement = false;
+    if (gMarioObject == NULL || gCurrentArea == NULL) {
+        return;
+    }
+    // Out of the level there is no floor, and the game assumes one
+    struct Surface *floor;
+    find_floor(sPlacement[0], sPlacement[1], sPlacement[2], &floor);
+    if (floor == NULL) {
+        return;
+    }
+    vec3f_copy(gMarioState->pos, sPlacement);
+    vec3f_copy(gMarioObject->header.gfx.pos, sPlacement);
+    vec3f_copy(&gMarioObject->oPosX, sPlacement);
+    vec3f_set(gMarioState->vel, 0.0f, 0.0f, 0.0f);
+    gMarioState->forwardVel = 0.0f;
+    gMarioState->peakHeight = sPlacement[1];
+    set_mario_action(gMarioState, ACT_FREEFALL, 0);
+}
+
 static void step_game(void) {
+    apply_placement();
     const f32 master = (f32) configMasterVolume / 127.0f;
     set_sequence_player_volume(SEQ_PLAYER_LEVEL, (f32) configMusicVolume / 127.0f * master);
     set_sequence_player_volume(SEQ_PLAYER_SFX, (f32) configSfxVolume / 127.0f * master);
@@ -194,6 +240,7 @@ int32_t sm64_bridge_step_frame(void) {
     if (sState != BRIDGE_RUNNING) {
         return SM64_BRIDGE_ERR_NOT_INITIALIZED;
     }
+    object_draws_begin_frame();
     if (!headless_run_guarded(step_game)) {
         sState = BRIDGE_STOPPED;
         return headless_error_code();
@@ -316,7 +363,9 @@ int32_t sm64_bridge_get_camera_state(SM64CameraSnapshot *out) {
     memcpy(out->focus, cam->focus, sizeof(out->focus));
     out->fov = persp->fov;
     out->roll = cam->roll + cam->rollScreen;
-    if (gCurrentArea->camera != NULL) {
+    // Screens without a camera function, such as the star select one, leave
+    // something else in this pointer
+    if (cam->fnNode.func != NULL && gCurrentArea->camera != NULL) {
         out->yaw = gCurrentArea->camera->yaw;
         out->mode = gCurrentArea->camera->mode;
         out->cutscene = gCurrentArea->camera->cutscene;
@@ -362,22 +411,42 @@ int32_t sm64_bridge_get_level_mesh(SM64LevelMesh *out) {
     return SM64_BRIDGE_OK;
 }
 
-int32_t sm64_bridge_get_model_mesh(int32_t model_id, SM64LevelMesh *out) {
-    if (out == NULL || model_id < 0 || model_id >= 256) {
+int32_t sm64_bridge_get_paintings(SM64PaintingState *out_buf, int32_t max_count) {
+    if (max_count < 0) {
+        return SM64_BRIDGE_ERR_INVALID_ARG;
+    }
+    return has_state() ? level_mesh_get_paintings(out_buf, max_count) : SM64_BRIDGE_ERR_NOT_INITIALIZED;
+}
+
+int32_t sm64_bridge_get_object_draws(SM64ObjectDraw *out_buf, int32_t max_count) {
+    if (max_count < 0) {
+        return SM64_BRIDGE_ERR_INVALID_ARG;
+    }
+    return has_state() ? object_draws_get(out_buf, max_count) : SM64_BRIDGE_ERR_NOT_INITIALIZED;
+}
+
+int32_t sm64_bridge_get_object_shadows(SM64ObjectShadow *out_buf, int32_t max_count) {
+    if (max_count < 0) {
+        return SM64_BRIDGE_ERR_INVALID_ARG;
+    }
+    if (!has_state()) {
+        return SM64_BRIDGE_ERR_NOT_INITIALIZED;
+    }
+    return gCurrentArea != NULL ? object_shadows_get(out_buf, max_count) : 0;
+}
+
+int32_t sm64_bridge_get_draw_mesh(int32_t mesh_id, SM64LevelMesh *out) {
+    if (out == NULL) {
         return SM64_BRIDGE_ERR_INVALID_ARG;
     }
     memset(out, 0, sizeof(*out));
     if (!has_state()) {
         return SM64_BRIDGE_ERR_NOT_INITIALIZED;
     }
-    if (gCurrentArea == NULL || gLoadedGraphNodes[model_id] == NULL) {
-        return SM64_BRIDGE_ERR_NOT_AVAILABLE;
-    }
     out->level_num = gCurrLevelNum;
-    out->area_index = gCurrentArea->index;
+    out->area_index = gCurrentArea != NULL ? gCurrentArea->index : -1;
     out->generation = level_mesh_generation();
-    level_mesh_get_model(gLoadedGraphNodes[model_id], out);
-    return SM64_BRIDGE_OK;
+    return object_draws_get_mesh(mesh_id, out) ? SM64_BRIDGE_OK : SM64_BRIDGE_ERR_NOT_AVAILABLE;
 }
 
 // Objects
@@ -499,7 +568,10 @@ int32_t sm64_bridge_get_water_boxes(SM64WaterBox *out_buf, int32_t max_count) {
     const s32 count = *p++;
     for (s32 i = 0; i < count && out_buf != NULL && i < max_count; i++, p += 6) {
         out_buf[i].id = p[0];
-        out_buf[i].is_gas = p[0] >= 50;
+        out_buf[i].kind = p[0] < 50 ? SM64_WATER_NORMAL : p[0] % 10 == 0 ? SM64_WATER_GAS : SM64_WATER_MIST;
+        // Same rule as geo_movtex_draw_water_regions()
+        out_buf[i].visible = gCurrLevelNum != LEVEL_JRB || out_buf[i].kind != SM64_WATER_MIST
+                             || !(save_file_get_star_flags(gCurrSaveFileNum - 1, COURSE_JRB - 1) & 1);
         out_buf[i].min_x = p[1];
         out_buf[i].min_z = p[2];
         out_buf[i].max_x = p[3];
@@ -511,17 +583,67 @@ int32_t sm64_bridge_get_water_boxes(SM64WaterBox *out_buf, int32_t max_count) {
 
 // Interface
 
+static bool has_object(const BehaviorScript *behavior) {
+    for (s32 i = 0; i < OBJECT_POOL_CAPACITY; i++) {
+        if ((gObjectPool[i].activeFlags & ACTIVE_FLAG_ACTIVE) && gObjectPool[i].behavior == behavior) {
+            return true;
+        }
+    }
+    return false;
+}
+
 int32_t sm64_bridge_get_ui_state(SM64UiState *out) {
     if (out == NULL) {
         return SM64_BRIDGE_ERR_INVALID_ARG;
     }
+    memset(out, 0, sizeof(*out));
     out->dialog_id = -1;
-    out->menu_mode = -1;
     if (!has_state()) {
         return SM64_BRIDGE_ERR_NOT_INITIALIZED;
     }
-    out->dialog_id = gDialogID;
-    out->menu_mode = gMenuMode;
+    out->hud_flags = gHudDisplay.flags;
+    out->health = gHudDisplay.wedges;
+    out->coins = gHudDisplay.coins;
+    out->stars = gHudDisplay.stars;
+    out->lives = gHudDisplay.lives;
+    out->keys = gHudDisplay.keys;
+    out->timer = gHudDisplay.timer;
+    out->red_coins = gRedCoinsCollected;
+    out->course = gCurrCourseNum;
+    out->act = gDialogCourseActNum;
+
+    if (gCurrentArea != NULL && gMarioObject == NULL && has_object(bhvActSelector)) {
+        s32 visible, selected;
+        headless_get_star_select(&visible, &selected);
+        out->menu = SM64_MENU_STAR_SELECT;
+        out->selection = selected;
+        out->option_count = out->star_count = visible;
+        return SM64_BRIDGE_OK;
+    }
+    // Same cases as render_menus_and_dialogs()
+    if (gMenuMode == 0 || gMenuMode == 1) {
+        out->selection = gDialogLineNum;
+        out->camera_option = gDialogCameraAngleIndex;
+        if (gDialogBoxState == DIALOG_STATE_VERTICAL) {
+            out->menu = SM64_MENU_PAUSE_COURSE;
+            out->option_count = (gMarioStates[0].action & ACT_FLAG_PAUSE_EXIT) ? 3 : 0;
+        } else if (gDialogBoxState == DIALOG_STATE_HORIZONTAL) {
+            out->menu = SM64_MENU_PAUSE_CASTLE;
+        }
+    } else if (gMenuMode == 2 || gMenuMode == 3) {
+        const bool choosing = gDialogBoxState == DIALOG_STATE_VERTICAL;
+        out->menu = choosing ? SM64_MENU_SAVE : SM64_MENU_COURSE_COMPLETE;
+        out->selection = gDialogLineNum;
+        out->option_count = choosing ? 4 : 0;
+        out->course = gLastCompletedCourseNum;
+        out->act = gLastCompletedStarNum;
+        out->coins = gCourseCompleteCoins;
+    } else if (gDialogID >= 0 && gDialogBoxState != DIALOG_STATE_CLOSING) {
+        const bool lastPage = gLastDialogPageStrPos == -1;
+        out->dialog_id = gDialogID;
+        out->dialog_choice = lastPage && gLastDialogResponse == 1 ? gDialogLineNum : 0;
+        out->dialog_has_more = !lastPage;
+    }
     return SM64_BRIDGE_OK;
 }
 
@@ -557,26 +679,15 @@ static const char *decode_dialog_char(u8 c, char *buffer, size_t size) {
     return "";
 }
 
-int32_t sm64_bridge_get_dialog_text(char *out, int32_t size) {
-    if (out == NULL || size <= 0) {
-        return SM64_BRIDGE_ERR_INVALID_ARG;
-    }
-    out[0] = '\0';
-    if (!has_state()) {
-        return SM64_BRIDGE_ERR_NOT_INITIALIZED;
-    }
-    if (gDialogID < 0) {
-        return SM64_BRIDGE_ERR_NOT_AVAILABLE;
-    }
-    void **table = segmented_to_virtual(seg2_dialog_table);
-    const struct DialogEntry *dialog = segmented_to_virtual(table[gDialogID]);
-    if (dialog == NULL) {
-        return SM64_BRIDGE_ERR_NOT_AVAILABLE;
-    }
-
+// Decodes up to maxLines lines
+static int32_t decode_text(const u8 *str, s32 maxLines, char *out, int32_t size) {
     int32_t length = 0;
-    for (const u8 *str = segmented_to_virtual(dialog->str); *str != 0xFF; str++) {
+    out[0] = '\0';
+    for (; *str != DIALOG_CHAR_TERMINATOR; str++) {
         char buffer[16];
+        if (*str == DIALOG_CHAR_NEWLINE && --maxLines == 0) {
+            break;
+        }
         const char *text = decode_dialog_char(*str, buffer, sizeof(buffer));
         const int32_t textLength = strlen(text);
         if (length + textLength >= size) {
@@ -586,4 +697,108 @@ int32_t sm64_bridge_get_dialog_text(char *out, int32_t size) {
         length += textLength;
     }
     return length;
+}
+
+static const u8 *table_text(const void *table, s32 index) {
+    return segmented_to_virtual(((void **) segmented_to_virtual(table))[index]);
+}
+
+int32_t sm64_bridge_get_text(int32_t kind, int32_t index, char *out, int32_t size) {
+    static const u8 menuTexts[SM64_MENU_TEXT_COUNT][32] = {
+        { TEXT_CONTINUE },       { TEXT_EXIT_COURSE },   { TEXT_CAMERA_ANGLE_R },
+        { TEXT_LAKITU_MARIO },   { TEXT_LAKITU_STOP },   { TEXT_SAVE_AND_CONTINUE },
+        { TEXT_SAVE_AND_QUIT },  { TEXT_SAVE_EXIT_GAME }, { TEXT_CONTINUE_WITHOUT_SAVING },
+        { TEXT_PAUSE },          { TEXT_COURSE },        { TEXT_MY_SCORE },
+    };
+    const s32 anyLines = 1000;
+
+    if (out == NULL || size <= 0) {
+        return SM64_BRIDGE_ERR_INVALID_ARG;
+    }
+    out[0] = '\0';
+    if (!has_state()) {
+        return SM64_BRIDGE_ERR_NOT_INITIALIZED;
+    }
+    switch (kind) {
+        case SM64_TEXT_DIALOG_PAGE: {
+            if (gDialogID < 0) {
+                return SM64_BRIDGE_ERR_NOT_AVAILABLE;
+            }
+            const struct DialogEntry *dialog =
+                (const struct DialogEntry *) table_text(seg2_dialog_table, gDialogID);
+            if (dialog == NULL) {
+                return SM64_BRIDGE_ERR_NOT_AVAILABLE;
+            }
+            // Peach's letter is shown whole, by code of its own
+            const bool letter = gDialogID == 20;
+            return decode_text((const u8 *) segmented_to_virtual(dialog->str) + (letter ? 0 : gDialogTextPos),
+                               letter ? anyLines : dialog->linesPerBox, out, size);
+        }
+        case SM64_TEXT_COURSE:
+            if (index >= 1 && index <= COURSE_MAX + 1) {
+                return decode_text(table_text(seg2_course_name_table, index - 1), anyLines, out, size);
+            }
+            break;
+        case SM64_TEXT_ACT:
+            if (index >= 0 && index < COURSE_STAGES_MAX * 6 + 2) {
+                return decode_text(table_text(seg2_act_name_table, index), anyLines, out, size);
+            }
+            break;
+        case SM64_TEXT_MENU:
+            if (index >= 0 && index < SM64_MENU_TEXT_COUNT) {
+                return decode_text(menuTexts[index], anyLines, out, size);
+            }
+            break;
+    }
+    return SM64_BRIDGE_ERR_INVALID_ARG;
+}
+
+int32_t sm64_bridge_get_course_progress(int32_t course, int32_t *star_flags, int32_t *coin_score) {
+    if (course < COURSE_MIN || course > COURSE_STAGES_MAX || star_flags == NULL || coin_score == NULL) {
+        return SM64_BRIDGE_ERR_INVALID_ARG;
+    }
+    if (!has_state()) {
+        return SM64_BRIDGE_ERR_NOT_INITIALIZED;
+    }
+    *star_flags = save_file_get_star_flags(gCurrSaveFileNum - 1, course - 1);
+    *coin_score = save_file_get_course_coin_score(gCurrSaveFileNum - 1, course - 1);
+    return SM64_BRIDGE_OK;
+}
+
+// Tests
+
+static s16 sPendingWarp[3];
+
+s32 headless_take_warp(s16 warp[3]) {
+    memcpy(warp, sPendingWarp, sizeof(sPendingWarp));
+    sPendingWarp[0] = 0;
+    return warp[0] != 0;
+}
+
+int32_t sm64_bridge_place_mario(const float pos[3]) {
+    if (pos == NULL) {
+        return SM64_BRIDGE_ERR_INVALID_ARG;
+    }
+    if (sState != BRIDGE_RUNNING) {
+        return SM64_BRIDGE_ERR_NOT_INITIALIZED;
+    }
+    memcpy(sPlacement, pos, sizeof(sPlacement));
+    sPendingPlacement = true;
+    return SM64_BRIDGE_OK;
+}
+
+int32_t sm64_bridge_warp(int32_t level_num, int32_t area_index, int32_t node) {
+    if (level_num < 1 || level_num >= LEVEL_COUNT) {
+        return SM64_BRIDGE_ERR_INVALID_ARG;
+    }
+    if (sState != BRIDGE_RUNNING) {
+        return SM64_BRIDGE_ERR_NOT_INITIALIZED;
+    }
+    if (gCurrentArea == NULL || gMarioObject == NULL) {
+        return SM64_BRIDGE_ERR_NOT_AVAILABLE;
+    }
+    sPendingWarp[0] = level_num;
+    sPendingWarp[1] = area_index;
+    sPendingWarp[2] = node;
+    return SM64_BRIDGE_OK;
 }

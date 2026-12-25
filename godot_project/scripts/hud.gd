@@ -1,58 +1,123 @@
 class_name HUD
 extends CanvasLayer
-## Contadores, dialogos, fade entre areas e, com F3, o painel de debug.
+## Contadores, energia, dialogos, menus, fade entre areas e, com F3, o painel de
+## debug. Tudo mostra o estado do core, que tambem decide o que aparece.
 
-const HELP := "WASD mover   Espaço pular   Shift atacar   Ctrl agachar   Setas câmera   Enter pausa   F3 debug   F5 reiniciar   F11 tela cheia"
 const FADE_TIME := 0.35
-const HELP_TIME := 12.0
+const HINT_TIME := 12.0
+const BANNER_TIME := 3.5
+const MARGIN := 40
+
+# HUD_DISPLAY_FLAG_* (src/game/level_update.h)
+const FLAG_LIVES := 0x01
+const FLAG_COINS := 0x02
+const FLAG_STARS := 0x04
+const FLAG_POWER := 0x08
+const FLAG_KEYS := 0x10
+const FLAG_TIMER := 0x40
+
+## Um icone e um numero, que salta quando muda.
+class Counter extends HBoxContainer:
+	var _label: Label
+	var _value := -1
+	var _format := ""
+
+	func _init(texture: Texture2D, icon_size: float, font_size: int, format: String) -> void:
+		_format = format
+		add_theme_constant_override("separation", 14)
+		add_child(UiStyle.icon(texture, icon_size))
+		_label = UiStyle.label("", font_size)
+		add_child(_label)
+
+	func show_value(value: int) -> void:
+		if value == _value:
+			return
+		if value > _value and _value >= 0:
+			var icon: Control = get_child(0)
+			icon.pivot_offset = icon.size / 2.0
+			icon.scale = Vector2.ONE * 1.35
+			create_tween().tween_property(icon, "scale", Vector2.ONE, 0.25)
+		_value = value
+		_label.text = _format % value
+
 
 var _fade := ColorRect.new()
-var _counters := Label.new()
-var _message := Label.new()
-var _message_panel := PanelContainer.new()
-var _help := Label.new()
-var _debug := Label.new()
-var _debug_panel := PanelContainer.new()
+var _play := Control.new()
+var _coins := Counter.new(UiStyle.COIN, 62, 50, "%03d")
+var _stars := Counter.new(UiStyle.STAR, 62, 42, "× %d")
+var _lives := Counter.new(UiStyle.CAP, 58, 42, "× %d")
+var _red_coins := Counter.new(UiStyle.RED_COIN, 48, 36, "%d / 8")
+var _keys := Counter.new(UiStyle.KEY, 48, 36, "× %d")
+var _power := PowerMeter.new()
+var _timer := UiStyle.label("", 56)
+var _banner := UiStyle.column(4)
+var _banner_tween: Tween
+var _dialog := DialogBox.new()
+var _pause := PauseMenu.new()
+var _star_select := StarSelect.new()
+var _notice := UiStyle.label("", 32)
+var _notice_panel := UiStyle.panel(UiStyle.DARK, 24, 40, 28)
+var _hints: HBoxContainer
+var _debug := UiStyle.label("", 18)
+var _debug_panel := UiStyle.panel(Color(0, 0, 0, 0.6), 8, 16, 14)
 var _mario := {}
 var _info := {}
+var _place := Vector2i.ZERO
 
 
 func _ready() -> void:
+	var root := UiStyle.fill(Control.new())
+	root.theme = UiStyle.get_theme()
+	add_child(root)
+
+	root.add_child(UiStyle.fill(_play))
+	var counters := UiStyle.column(6)
+	counters.position = Vector2(MARGIN, MARGIN - 8)
+	_play.add_child(counters)
+	for counter: Counter in [_coins, _stars, _lives, _red_coins, _keys]:
+		counters.add_child(counter)
+	_power.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, MARGIN)
+	_play.add_child(_power)
+	_timer.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, MARGIN)
+	_timer.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_play.add_child(_timer)
+	_banner.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 90)
+	_banner.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_banner.modulate.a = 0.0
+	_play.add_child(_banner)
+
+	for screen: Control in [_star_select, _pause, _dialog]:
+		root.add_child(screen)
 	_fade.color = Color.BLACK
-	_fade.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_fade)
+	root.add_child(UiStyle.fill(_fade))
 
-	_style(_counters, 26)
-	_counters.position = Vector2(24, 16)
-	add_child(_counters)
+	_notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_notice_panel.add_child(_notice)
+	_notice_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
+	_notice_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_notice_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_notice_panel.hide()
+	root.add_child(_notice_panel)
 
-	_style(_message, 24)
-	_message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_message_panel.add_theme_stylebox_override("panel", _panel_style())
-	_message_panel.add_child(_message)
-	_message_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 70)
-	_message_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_message_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	_message_panel.hide()
-	add_child(_message_panel)
-
-	_style(_help, 16)
-	_help.text = HELP
-	_help.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 20)
-	_help.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	add_child(_help)
+	_hints = UiStyle.hints([
+		["WASD", "Mover"], [SM64Runtime.BUTTON_A, "Pular"], [SM64Runtime.BUTTON_B, "Atacar"],
+		[SM64Runtime.BUTTON_Z, "Agachar"], [SM64Runtime.BUTTON_C_UP, "Câmera"], [SM64Runtime.BUTTON_START, "Pausa"],
+		["F11", "Tela cheia"]])
+	_hints.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 30)
+	_hints.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_hints.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_play.add_child(_hints)
 	var tween := create_tween()
-	tween.tween_interval(HELP_TIME)
-	tween.tween_property(_help, "modulate:a", 0.0, 1.0)
+	tween.tween_interval(HINT_TIME)
+	tween.tween_property(_hints, "modulate:a", 0.0, 1.0)
+	tween.tween_callback(_hints.queue_free)
 
-	_style(_debug, 15)
-	_debug_panel.add_theme_stylebox_override("panel", _panel_style())
 	_debug_panel.add_child(_debug)
-	_debug_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 16)
+	_debug_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT, Control.PRESET_MODE_MINSIZE, 16)
 	_debug_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_debug_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 	_debug_panel.hide()
-	add_child(_debug_panel)
+	root.add_child(_debug_panel)
 
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 
@@ -70,31 +135,73 @@ func black_out() -> void:
 	_fade.modulate.a = 1.0
 
 
+## Aviso do programa, como uma falha do core; vazio para esconder.
 func show_message(text: String) -> void:
-	_message.text = text
-	_message_panel.visible = text != ""
+	_notice.text = text
+	_notice_panel.visible = text != ""
 
 
 func tick(runtime: SM64Runtime) -> void:
 	_mario = runtime.get_mario()
 	_info = runtime.get_level_info()
+	var ui := runtime.get_ui_state()
 
-	_counters.visible = _mario.valid
-	_counters.text = "Vida %d/8     Moedas %d     Estrelas %d     Vidas %d" % [
-		_mario.health, _mario.coins, _mario.stars, _mario.lives]
+	_dialog.tick(runtime, ui)
+	_pause.tick(runtime, ui)
+	_star_select.tick(runtime, ui)
 
-	# O jogo espera uma resposta a estas telas, que o core nao desenha
-	var dialog := runtime.get_dialog_text()
-	if dialog != "":
-		show_message(dialog.strip_edges() + "\n\n[Espaço / A] continuar")
-	elif runtime.get_menu_mode() == 0:
-		show_message("PAUSA\n\n[Enter / Start] continuar")
-	elif runtime.get_menu_mode() > 0:
-		show_message("Estrela conquistada!\n\n[Espaço / A] salvar e continuar")
-	elif not _mario.valid and _info.area_index >= 0:
-		show_message("Escolha da estrela\n\n[A / D] mudar     [Espaço / A] entrar")
-	else:
-		show_message("")
+	var flags: int = ui.hud_flags
+	_play.visible = _mario.valid and flags != 0 and ui.menu == SM64Runtime.MENU_NONE
+	if not _play.visible:
+		return
+	_banner.visible = ui.dialog_id < 0
+	if is_instance_valid(_hints):
+		_hints.visible = ui.dialog_id < 0
+	_coins.visible = flags & FLAG_COINS != 0
+	_coins.show_value(ui.coins)
+	_stars.visible = flags & FLAG_STARS != 0
+	_stars.show_value(ui.stars)
+	_lives.visible = flags & FLAG_LIVES != 0
+	_lives.show_value(ui.lives)
+	_red_coins.visible = ui.red_coins > 0
+	_red_coins.show_value(ui.red_coins)
+	_keys.visible = flags & FLAG_KEYS != 0 and ui.keys > 0
+	_keys.show_value(ui.keys)
+	const GROUP_MASK := 0x1C0
+	const GROUP_SUBMERGED := 0x0C0
+	if flags & FLAG_POWER:
+		_power.set_health(ui.health, _mario.action & GROUP_MASK == GROUP_SUBMERGED)
+	_timer.visible = flags & FLAG_TIMER != 0
+	if _timer.visible:
+		_timer.text = "%d' %04.1f\"" % [int(ui.timer / 60.0), fmod(ui.timer, 60.0)]
+
+	var place := Vector2i(ui.course, ui.act)
+	if place != _place:
+		_place = place
+		_show_banner(runtime)
+
+
+## Nome da fase e da estrela, na chegada.
+func _show_banner(runtime: SM64Runtime) -> void:
+	if _banner_tween != null:
+		_banner_tween.kill()
+	_banner.modulate.a = 0.0
+	if _place.x == 0:
+		return
+	UiStyle.clear(_banner)
+	_banner.add_child(UiStyle.label(UiStyle.course_name(runtime, _place.x), 54))
+	var act := UiStyle.act_name(runtime, _place.x, _place.y)
+	if act != "":
+		var line := UiStyle.row(12)
+		line.alignment = BoxContainer.ALIGNMENT_BEGIN
+		line.add_child(UiStyle.icon(UiStyle.STAR, 44))
+		line.add_child(UiStyle.label(act, 32, UiStyle.GOLD))
+		_banner.add_child(line)
+	_banner_tween = create_tween()
+	_banner_tween.tween_interval(0.5)
+	_banner_tween.tween_property(_banner, "modulate:a", 1.0, 0.4)
+	_banner_tween.tween_interval(BANNER_TIME)
+	_banner_tween.tween_property(_banner, "modulate:a", 0.0, 0.6)
 
 
 func update_debug(runtime: SM64Runtime, audio: CoreAudio) -> void:
@@ -123,17 +230,3 @@ func update_debug(runtime: SM64Runtime, audio: CoreAudio) -> void:
 		"",
 		"Áudio: buffer %.0f ms, %d falhas" % [audio.get_latency_ms(), audio.get_underruns()],
 	])
-
-
-func _style(label: Label, size: int) -> void:
-	label.add_theme_font_size_override("font_size", size)
-	label.add_theme_constant_override("outline_size", size / 4)
-	label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
-
-
-func _panel_style() -> StyleBoxFlat:
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0, 0, 0, 0.6)
-	style.set_corner_radius_all(8)
-	style.set_content_margin_all(14)
-	return style

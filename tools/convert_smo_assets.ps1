@@ -3,16 +3,17 @@
     Gera godot_project\assets\smo\*.glb a partir do RomFS local do Super Mario Odyssey.
 .DESCRIPTION
     1. Extrai os .szs necessarios para build\smo_extracted
-    2. Monta e converte os personagens no Blender (precisa do addon io_scene_bfres)
-    3. Importa os modelos no projeto do Godot
+    2. Monta e converte os modelos no Blender (precisa do addon io_scene_bfres)
+    3. Gera as texturas de detalhe do terreno e da agua (so na conversao completa)
+    4. Importa os modelos no projeto do Godot, com as texturas comprimidas na VRAM
     Os arquivos gerados nao sao versionados.
 .EXAMPLE
     .\tools\convert_smo_assets.ps1
-    .\tools\convert_smo_assets.ps1 -Characters goomba
+    .\tools\convert_smo_assets.ps1 -Models goomba,coin
 #>
 param(
-    [ValidateSet('mario', 'goomba')]
-    [string[]]$Characters = @('mario', 'goomba'),
+    # Nomes de tools\smo\characters.py e models.py; vazio = todos
+    [string[]]$Models = @(),
     [string]$Blender = 'C:\Program Files\Blender Foundation\Blender 4.5\blender.exe',
     [string]$Godot = 'D:\SteamLibrary\steamapps\common\Godot Engine\godot.windows.opt.tools.64.exe'
 )
@@ -36,13 +37,32 @@ function Invoke-Tool([string]$Name, [string]$Exe, [string[]]$Arguments) {
     Get-Content $log | Where-Object { $_ -match '\.glb: |^\S+: \d+ arquivos' }
 }
 
-$archives = @{
-    mario  = 'Mario', 'MarioHead', 'MarioHeadTexture', 'MarioFace', 'MarioEye', 'MarioHandL', 'MarioHandR', 'MarioHandTexture',
-             'PlayerAnimation', 'PlayerAnimationHead', 'PlayerAnimationFace', 'PlayerAnimationEye', 'PlayerAnimationHandL', 'PlayerAnimationHandR'
-    goomba = , 'Kuribo'
+# "nome arquivo arquivo..." por linha
+$archives = @{}
+& $python -I (Join-Path $PSScriptRoot 'smo\list_models.py') | ForEach-Object {
+    $name, $files = $_ -split ' '
+    $archives[$name] = $files
 }
-$names = $Characters | ForEach-Object { $archives[$_] }
+$everything = -not $Models
+if ($everything) { $Models = $archives.Keys | Sort-Object }
+$unknown = $Models | Where-Object { -not $archives.ContainsKey($_) }
+if ($unknown) { throw "Modelos desconhecidos: $unknown" }
+
+$names = $Models | ForEach-Object { $archives[$_] } | Sort-Object -Unique
+if ($everything) {
+    # As usadas por tools\smo\detail.py
+    $names = @($names) + ('Peach', 'Sea', 'Waterfall', 'Cap', 'Snow', 'Lake' | ForEach-Object { "${_}WorldHomeStageTexture" }) + 'PeachWorldCastleTexture' |
+        Sort-Object -Unique
+}
 Invoke-Tool 'extracao' $python (@('-I', (Join-Path $PSScriptRoot 'smo\extract_szs.py')) + $names)
-Invoke-Tool 'conversao' $Blender (@('-b', '--python-exit-code', '1', '--python', (Join-Path $PSScriptRoot 'smo\convert.py'), '--') + $Characters)
-Invoke-Tool 'importacao' $Godot @('--headless', '--path', (Join-Path $root 'godot_project'), '--import')
+Invoke-Tool 'conversao' $Blender (@('-b', '--python-exit-code', '1', '--python', (Join-Path $PSScriptRoot 'smo\convert.py'), '--') + $Models)
+if ($everything) {
+    Invoke-Tool 'detalhe' $Blender @('-b', '--python-exit-code', '1', '--python', (Join-Path $PSScriptRoot 'smo\detail.py'))
+}
+
+# A primeira importacao cria os .import; a segunda usa as texturas comprimidas na VRAM
+$project = Join-Path $root 'godot_project'
+Invoke-Tool 'importacao' $Godot @('--headless', '--path', $project, '--import')
+& $python -I (Join-Path $PSScriptRoot 'smo\compress_textures.py') (Join-Path $project 'assets\smo')
+Invoke-Tool 'compressao' $Godot @('--headless', '--path', $project, '--import')
 Write-Host 'Modelos prontos em godot_project\assets\smo.'

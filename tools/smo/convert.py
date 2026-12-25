@@ -1,11 +1,13 @@
 """Converte personagens do Odyssey para .glb. Roda dentro do Blender:
 
-    blender -b --python tools/smo/convert.py -- mario|goomba
+    blender -b --python tools/smo/convert.py -- mario goomba coin ...
 
 Junta as partes (corpo, cabeca, rosto, olhos, maos) num esqueleto so, encaixadas
 como nos InitPartsFixInfo*.byml do jogo, e funde as animacoes de mesmo nome.
+mario e goomba vem de characters.py, montados a mao; os demais, de models.py.
 """
 
+import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -18,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bfres_data import Archive, Shape, Skeleton, enable_addon, euler_to_matrix  # noqa: E402
 from characters import CHARACTERS  # noqa: E402
 from glb import Glb  # noqa: E402
+from models import MODELS  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 EXTRACTED = ROOT / "build" / "smo_extracted"
@@ -144,6 +147,8 @@ def build_mesh(name, shapes, bones, material, armature, uv_scale):
 
     obj = bpy.data.objects.new(name, mesh)
     bpy.context.scene.collection.objects.link(obj)
+    if armature is None:
+        return obj
     obj.parent = armature
     obj.modifiers.new("Armature", "ARMATURE").object = armature
     groups = {}
@@ -201,6 +206,13 @@ def make_image(name, pixels, is_data, cache):
     return image
 
 
+def limit_size(pixels, size):
+    while max(pixels.shape[:2]) > size and min(pixels.shape[:2]) > 1:
+        height, width = pixels.shape[0] // 2 * 2, pixels.shape[1] // 2 * 2
+        pixels = pixels[:height, :width].reshape(height // 2, 2, width // 2, 2, -1).mean((1, 3))
+    return pixels.astype(np.float32)
+
+
 def build_material(name, config, textures, images):
     if "mirror" in config:
         textures = {**textures, **{key: mirror(textures[key], axes) for key, axes in config["mirror"].items()}}
@@ -215,7 +227,12 @@ def build_material(name, config, textures, images):
         node.image = make_image(f"{name}_{suffix}", pixels, is_data, images)
         return node
 
-    albedo = textures[config["albedo"]]
+    albedo = textures.get(config["albedo"], np.ones((4, 4, 4), np.float32))
+    if "alpha_from" in config:
+        mask = textures[config["alpha_from"]]
+        height, width = np.maximum(albedo.shape[:2], mask.shape[:2])
+        albedo = resize(albedo, height, width).copy()
+        albedo[..., 3] = resize(mask, height, width)[..., 0]
     if "multiply" in config:
         other = textures[config["multiply"]]
         height, width = np.maximum(albedo.shape[:2], other.shape[:2])
@@ -230,7 +247,8 @@ def build_material(name, config, textures, images):
         links.new(node.outputs["Alpha"], shader.inputs["Alpha"])
 
     # R livre (1 = sem oclusao), G rugosidade, B metal: o arranjo do glTF
-    roughness = textures[config["roughness"]][..., 0]
+    roughness = config["roughness"]
+    roughness = textures[roughness][..., 0] if isinstance(roughness, str) else np.full((4, 4), roughness)
     metal = config.get("metal", 0.0)
     if isinstance(metal, str):
         metal = textures[metal][..., 0]
@@ -303,6 +321,27 @@ def add_animations(glb, parts, bones, character):
         glb.add_animation(name + ("-loop" if anim.loop else ""), frames / FPS, tracks)
 
 
+def add_cycles(glb, parts, bones, character):
+    """Ciclos que o arquivo do jogo nao traz (o Koopa Troopa do Odyssey nunca anda):
+    balanca ossos em torno do eixo lateral, sobre o primeiro quadro de outra animacao."""
+    part = parts[0]
+    skeleton = part.skeleton
+    for name, cycle in character.get("cycles", {}).items():
+        frames = np.arange(0, cycle["frames"] + 1, FRAME_STEP).astype(float)
+        locals_ = skeleton.sample(part.anims[cycle["base"]], np.zeros(len(frames)))
+        worlds = skeleton.worlds(locals_)
+        phase = 2 * np.pi * frames / cycle["frames"]
+        for bone, (amplitude, shift, offset) in cycle["swing"].items():
+            i = skeleton.names.index(bone)
+            angles = np.zeros((len(frames), 3))
+            angles[:, 0] = np.radians(offset + amplitude * np.sin(phase + np.radians(shift)))
+            rotation = np.linalg.qr(worlds[i, :, :3, :3])[0]
+            swing = np.swapaxes(rotation, 1, 2) @ euler_to_matrix(angles) @ rotation
+            locals_[i, :, :3, :3] = locals_[i, :, :3, :3] @ swing
+        tracks = {bones[index].name: decompose(locals_[i]) for i, index in enumerate(part.bones) if bones[index].used}
+        glb.add_animation(name + "-loop", frames / FPS, tracks)
+
+
 def check_rest_pose(glb, bones):
     """O Blender nao pode ter alterado a pose de descanso."""
     for bone in bones:
@@ -315,13 +354,87 @@ def check_rest_pose(glb, bones):
                 raise SystemExit(f"pose de descanso de {bone.name} mudou: {node}")
 
 
+# --- Conversao automatica ---------------------------------------------------
+
+
+def auto_material(archive, material, textures, override, shapes):
+    refs = [ref if isinstance(ref, str) else ref.name for ref in material.texture_refs]
+    refs = [ref for ref in refs if ref in textures]
+
+    def find(*suffixes):
+        return next((ref for suffix in suffixes for ref in refs if suffix in ref), None)
+
+    config = {"albedo": find("_alb") or "", "roughness": find("_rgh") or 0.7, "metal": find("_mtl") or 0.0}
+    if find("_nrm"):
+        config["normal"] = find("_nrm")
+    if override.get("emission") and find("_emm"):
+        config["emission"] = find("_emm")
+    if "tint" in override:
+        config["tint"] = override["tint"]
+    for key in ("roughness", "metal"):
+        config[key] = override.get(key, config[key])
+    if override.get("alpha"):
+        config["alpha_mask"] = True
+        opaque = config["albedo"] and textures[config["albedo"]][..., 3].min() > 0.9
+        mask = find("_alpha", "_mask", "_msk")
+        if opaque and mask:
+            config["alpha_from"] = mask
+
+    # Espelhamento, quando a malha sai do quadrado da textura
+    sampler = next(iter(material.samplers.values()), None)
+    sampler = getattr(sampler, "tex_sampler", sampler)
+    uv = np.concatenate([s.uv for s in shapes])
+    axes = ""
+    for axis, attribute, column in (("x", "clamp_x", 0), ("y", "clamp_y", 1)):
+        mode = str(getattr(sampler, attribute, ""))
+        if "MIRROR" in mode.upper() and (uv[:, column].min() < -0.01 or uv[:, column].max() > 1.01):
+            axes += axis
+    if axes:
+        used = {v for k, v in config.items() if k in ("albedo", "roughness", "metal", "normal", "emission", "alpha_from") and v in textures}
+        config["mirror"] = {texture: axes for texture in used}
+    return config
+
+
+def auto_character(name):
+    """Descreve um item de models.py no formato de characters.py."""
+    config = MODELS[name]
+    archive = Archive(EXTRACTED, config["archive"])
+    textures = archive.textures()
+    for extra in config.get("textures", []):
+        textures.update(Archive(EXTRACTED, extra).textures())
+    hide = re.compile(config.get("hide", "$^"))
+    skeleton = Skeleton(archive.model.skeleton)
+    shapes, by_material = {}, {}
+    for fshp in archive.model.shapes.values():
+        if not hide.search(fshp.name):
+            shape = Shape(archive.model, skeleton, fshp)
+            shapes[fshp.name] = shape.material.name
+            by_material.setdefault(shape.material.name, (shape.material, []))[1].append(shape)
+    materials = {
+        key: auto_material(archive, material, textures, config.get("materials", {}).get(key, {}), used)
+        for key, (material, used) in by_material.items()
+    }
+    part = {"archive": config["archive"], "textures": config.get("textures", []), "shapes": shapes}
+    available = archive.anims
+    if "anims_from" in config:
+        part["anims"] = config["anims_from"]
+        available = Archive(EXTRACTED, config["anims_from"]).anims
+    missing = [a for a in config.get("anims", []) if a not in available]
+    if missing:
+        print(f"{name}.glb: animacoes ausentes: {missing}")
+    return {"parts": [part], "materials": materials, "size": config.get("size", 512), "cycles": config.get("cycles", {}),
+            "anims": [a for a in config.get("anims", []) if a in available]}
+
+
 def convert(name):
-    character = CHARACTERS[name]
+    character = CHARACTERS[name] if name in CHARACTERS else auto_character(name)
     for collection in (bpy.data.objects, bpy.data.meshes, bpy.data.armatures, bpy.data.materials, bpy.data.images):
         bpy.data.batch_remove(list(collection))
     parts, bones, textures = load_parts(character)
+    if "size" in character:
+        textures = {key: limit_size(pixels, character["size"]) for key, pixels in textures.items()}
     groups = collect_meshes(parts, bones)
-    armature = build_armature(name.capitalize(), bones)
+    armature = build_armature(name.capitalize(), bones) if character["anims"] else None
     images = {}
     for group, shapes in groups.items():
         config = character["materials"][group]
@@ -336,12 +449,15 @@ def convert(name):
         export_skins=True, export_def_bones=False, export_tangents=False, export_image_format="AUTO")
 
     glb = Glb(path)
-    check_rest_pose(glb, bones)
+    if armature is not None:
+        check_rest_pose(glb, bones)
     for material in glb.json["materials"]:
         config = character["materials"][material["name"]]
         if config.get("alpha_mask"):
             material["alphaMode"], material["alphaCutoff"] = "MASK", 0.5
-    add_animations(glb, parts, bones, character)
+    if armature is not None:
+        add_animations(glb, parts, bones, character)
+        add_cycles(glb, parts, bones, character)
     glb.save(path)
     vertices = sum(len(s.position) for shapes in groups.values() for s in shapes)
     triangles = sum(len(s.triangles) for shapes in groups.values() for s in shapes)

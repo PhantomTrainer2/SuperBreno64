@@ -100,7 +100,7 @@ GOOMBA = {
     },
     # O SM64 ja move o goomba para cima nestas; aqui fica so a pose
     "grounded": ["Find", "BlowDown"],
-    "anims": ["Wait", "Walk", "Run", "Dash", "Find", "Attack", "Jump", "Fall", "Land", "Turn", "BlowDown", "PressDown", "Swoon"],
+    "anims": ["Wait", "Walk", "Run", "Dash", "Find", "Attack", "Jump", "Fall", "Land", "Turn", "BlowDown", "PressDown"],
 }
 
 CHARACTERS = {"mario": MARIO, "goomba": GOOMBA}

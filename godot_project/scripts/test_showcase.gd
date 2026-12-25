@@ -47,7 +47,7 @@ func _check_assets() -> void:
 		if not MarioAnimations.BY_ANIM.has(id):
 			unmapped.append(id)
 	_test.check(unmapped.is_empty(), "as 209 animacoes do SM64 estao na tabela %s" % [unmapped])
-	_test.check(_main.objects.goombas != null, "goomba.glb carregado")
+	_test.check(_main.objects.characters.has(&"goomba"), "goomba.glb carregado")
 
 
 func _frame(from: Vector3, look: Vector3, fov: float) -> void:
@@ -110,7 +110,7 @@ func _shoot_goomba() -> void:
 		var goomba := _find_goomba()
 		if goomba.is_empty():
 			break
-		clips[_main.objects.goombas.get_clip(goomba.slot)] = true
+		clips[_main.objects.characters[&"goomba"].get_clip(goomba.slot)] = true
 		var here: Vector3 = runtime.get_mario().position
 		if here.distance_to(goomba.position) < 4.5:
 			break
@@ -118,7 +118,7 @@ func _shoot_goomba() -> void:
 		await get_tree().physics_frame
 	_pilot.set_target(Vector2.INF)
 	var found := _find_goomba()
-	if not _test.check(not found.is_empty(), "%d goombas do Odyssey em cena" % _main.objects.goombas.get_count()):
+	if not _test.check(not found.is_empty(), "%d goombas do Odyssey em cena" % _main.objects.characters[&"goomba"].get_count()):
 		return
 	await _test.wait(0.25)
 	# De lado, com os dois no quadro
@@ -132,8 +132,8 @@ func _shoot_goomba() -> void:
 	await _test.capture(_shot("3_bob"))
 	for i in 20:
 		await _test.wait(0.05)
-		for slot: int in _main.objects.goombas.get_slots():
-			clips[_main.objects.goombas.get_clip(slot)] = true
+		for slot: int in _main.objects.characters[&"goomba"].get_slots():
+			clips[_main.objects.characters[&"goomba"].get_clip(slot)] = true
 	print("  animacoes dos goombas: %s" % [clips.keys()])
 	_test.check(clips.has(&"Find") or clips.has(&"Run"), "goomba reagiu ao Mario")
 	_test.start_measuring()

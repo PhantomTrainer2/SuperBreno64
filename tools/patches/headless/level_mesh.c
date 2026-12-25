@@ -12,6 +12,7 @@
 #include "engine/math_util.h"
 #include "engine/surface_load.h"
 #include "game/area.h"
+#include "game/moving_texture.h"
 #include "game/object_helpers.h"
 #include "game/object_list_processor.h"
 #include "game/paintings.h"
@@ -56,6 +57,10 @@ static struct Array sVisual;    // SM64VisualTriangle
 static struct Array sMaterials; // SM64MeshMaterial
 static struct Array sDrawList;  // struct DrawEntry
 static struct Array sTextures;  // struct TextureHash
+extern s16 gMovtexCounter;
+extern s16 gMovtexCounterPrev;
+
+static struct Array sPaintings; // struct Painting *
 
 // Hashing
 
@@ -100,6 +105,8 @@ struct DrawEntry {
     Mat4 mtx;
     s16 layer;
     s16 room;
+    u8 painting; // Index in sPaintings + 1
+    f32 scroll;
 };
 
 struct LoadedVertex {
@@ -136,6 +143,9 @@ static struct {
     // Current draw entry
     s16 layer;
     s16 room;
+    u8 painting;
+    f32 scroll;
+    bool silent; // Only track the state, without adding triangles
 } sState;
 
 #define C0(pos, width) ((u32) (cmd->words.w0 >> (pos)) & ((1U << (width)) - 1))
@@ -194,6 +204,33 @@ static bool combiner_uses_texture_alpha(void) {
            || ((w0 >> 9) & 7) == G_ACMUX_TEXEL0 || ((w1 >> 9) & 7) == G_ACMUX_TEXEL0;
 }
 
+// What the combiner multiplies the texture by, when that is not the vertex color:
+// the environment color, set by the display list itself, or nothing
+static void apply_combiner_color(u8 color[4]) {
+    const u32 w0 = sState.combine[0], w1 = sState.combine[1];
+    const u32 rgb[4] = { (w0 >> 20) & 15, (w1 >> 28) & 15, (w0 >> 15) & 31, (w1 >> 15) & 7 };
+    const u32 alpha[4] = { (w0 >> 12) & 7, (w1 >> 12) & 7, (w0 >> 9) & 7, (w1 >> 9) & 7 };
+    bool shade = false, env = false;
+    for (s32 i = 0; i < 4; i++) {
+        shade |= rgb[i] == G_CCMUX_SHADE;
+        env |= rgb[i] == G_CCMUX_ENVIRONMENT;
+    }
+    if (!shade) {
+        memset(color, 255, 3);
+        if (env) {
+            memcpy(color, sState.envColor, 3);
+        }
+    }
+    shade = env = false;
+    for (s32 i = 0; i < 4; i++) {
+        shade |= alpha[i] == G_ACMUX_SHADE;
+        env |= alpha[i] == G_ACMUX_ENVIRONMENT;
+    }
+    if (!shade) {
+        color[3] = env ? sState.envColor[3] : 255;
+    }
+}
+
 static s32 find_or_add_material(bool lit) {
     SM64MeshMaterial mat;
     const bool texColor = combiner_uses_texture_color();
@@ -201,6 +238,8 @@ static s32 find_or_add_material(bool lit) {
 
     memset(&mat, 0, sizeof(mat));
     mat.layer = sState.layer;
+    mat.painting = sState.painting;
+    mat.scroll = sState.scroll;
     mat.combine[0] = sState.combine[0];
     mat.combine[1] = sState.combine[1];
     memcpy(mat.env_color, sState.envColor, sizeof(mat.env_color));
@@ -254,7 +293,7 @@ static s32 find_or_add_material(bool lit) {
 }
 
 static void add_triangle(u32 i0, u32 i1, u32 i2) {
-    if (i0 >= MAX_VERTICES || i1 >= MAX_VERTICES || i2 >= MAX_VERTICES) {
+    if (sState.silent || i0 >= MAX_VERTICES || i1 >= MAX_VERTICES || i2 >= MAX_VERTICES) {
         return;
     }
     const struct LoadedVertex *src[3] = { &sState.vertices[i0], &sState.vertices[i1],
@@ -291,6 +330,7 @@ static void add_triangle(u32 i0, u32 i1, u32 i2) {
             memcpy(v->normal, faceNormal, sizeof(v->normal));
         }
         memcpy(v->color, src[i]->color, sizeof(v->color));
+        apply_combiner_color(v->color);
         if ((mat->flags & SM64_MATERIAL_TEXTURED) && !(mat->flags & SM64_MATERIAL_TEXTURE_GEN)) {
             v->uv[0] = (src[i]->uv[0] - sState.uls * 8) / 32.0f / mat->texture_width;
             v->uv[1] = (src[i]->uv[1] - sState.ult * 8) / 32.0f / mat->texture_height;
@@ -435,9 +475,10 @@ static void run_display_list(const Gfx *cmd, s32 depth) {
 
 // Scene graph
 
-static void queue_display_list(const struct GraphNode *node, void *displayList, Mat4 mtx, s16 room) {
+static struct DrawEntry *queue_display_list(const struct GraphNode *node, void *displayList, Mat4 mtx,
+                                            s16 room) {
     if (displayList == NULL) {
-        return;
+        return NULL;
     }
     struct DrawEntry *entry = array_push(&sDrawList, sizeof(*entry));
     if (entry != NULL) {
@@ -446,6 +487,7 @@ static void queue_display_list(const struct GraphNode *node, void *displayList, 
         entry->room = room;
         mtxf_copy(entry->mtx, mtx);
     }
+    return entry;
 }
 
 // Paintings are drawn by code, but at rest they are a plain display list
@@ -466,7 +508,34 @@ static void queue_painting(struct GraphNodeGenerated *node, Mat4 parent, s16 roo
     Mat4 mtx;
 
     mtxf_mul(mtx, local, parent);
-    queue_display_list(&node->fnNode.node, (void *) painting->normalDisplayList, mtx, room);
+    struct DrawEntry *entry =
+        queue_display_list(&node->fnNode.node, (void *) painting->normalDisplayList, mtx, room);
+    struct Painting **added = array_push(&sPaintings, sizeof(*added));
+    if (entry != NULL && added != NULL) {
+        *added = painting;
+        entry->painting = sPaintings.count;
+    }
+}
+
+// Waterfalls, lava and quicksand: the game rebuilds their vertices every frame to
+// scroll the texture. Water is described by the water boxes instead.
+static void queue_moving_texture(struct GraphNodeGenerated *node, Mat4 mtx, s16 room) {
+    const GraphNodeFunc func = node->fnNode.func;
+    if (func != (GraphNodeFunc) geo_movtex_draw_nocolor && func != (GraphNodeFunc) geo_movtex_draw_colored
+        && func != (GraphNodeFunc) geo_movtex_draw_colored_no_update
+        && func != (GraphNodeFunc) geo_movtex_draw_colored_2_no_update) {
+        return;
+    }
+    // Equal counters keep the textures where they are
+    const s16 counter = gMovtexCounterPrev;
+    gMovtexCounterPrev = gMovtexCounter;
+    Gfx *list = func(GEO_CONTEXT_RENDER, &node->fnNode.node, mtx);
+    gMovtexCounterPrev = counter;
+
+    struct DrawEntry *entry = queue_display_list(&node->fnNode.node, list, mtx, room);
+    if (entry != NULL) {
+        entry->scroll = headless_moving_texture_speed(node->parameter, func) / 1024.0f;
+    }
 }
 
 static void walk_nodes(struct GraphNode *first, Mat4 parent, s16 room);
@@ -558,6 +627,8 @@ static void walk_node(struct GraphNode *node, Mat4 parent, s16 room) {
         case GRAPH_NODE_TYPE_GENERATED_LIST:
             if (((struct GraphNodeGenerated *) node)->fnNode.func == (GraphNodeFunc) geo_painting_draw) {
                 queue_painting((struct GraphNodeGenerated *) node, mtx, room);
+            } else {
+                queue_moving_texture((struct GraphNodeGenerated *) node, mtx, room);
             }
             break;
         case GRAPH_NODE_TYPE_DISPLAY_LIST:
@@ -596,23 +667,30 @@ struct GraphNode *headless_find_node(struct GraphNode *first, s16 type) {
 
 // Building
 
-static void build_visual_mesh(struct GraphNode *root) {
-    Mat4 identity;
-
+static void begin_visual_mesh(void) {
     sVisual.count = 0;
     sMaterials.count = 0;
     sDrawList.count = 0;
     memset(&sState, 0, sizeof(sState));
+    memset(sState.envColor, 255, sizeof(sState.envColor));
 
+    // Defaults set by my_rsp_init()/my_rdp_init()
+    sState.geometryMode = G_SHADE | G_SHADING_SMOOTH | G_CULL_BACK | G_LIGHTING;
+    sState.numLights = 1;
+    memset(sState.lights[0].col, 255, 3);
+    memset(sState.lights[1].col, 127, 3);
+}
+
+static void build_visual_mesh(struct GraphNode *root) {
+    Mat4 identity;
+
+    begin_visual_mesh();
+    sPaintings.count = 0;
     if (root == NULL) {
         return;
     }
     mtxf_identity(identity);
     walk_node(root, identity, 0);
-
-    // Defaults set by my_rsp_init()/my_rdp_init()
-    sState.geometryMode = G_SHADE | G_SHADING_SMOOTH | G_CULL_BACK | G_LIGHTING;
-    sState.numLights = 1;
 
     // State leaks from one display list into the next, so keep the drawing order
     const struct DrawEntry *entries = sDrawList.data;
@@ -623,6 +701,8 @@ static void build_visual_mesh(struct GraphNode *root) {
                 memcpy(sState.mtx[0], entries[i].mtx, sizeof(Mat4));
                 sState.layer = layer;
                 sState.room = entries[i].room;
+                sState.painting = entries[i].painting;
+                sState.scroll = entries[i].scroll;
                 run_display_list(entries[i].displayList, 0);
             }
         }
@@ -688,7 +768,8 @@ void level_mesh_get_view(SM64LevelInfo *out) {
         (struct GraphNodeBackground *) headless_find_node(root, GRAPH_NODE_TYPE_BACKGROUND);
     if (bg != NULL) {
         out->background_type = bg->fnNode.func != NULL ? SM64_BACKGROUND_SKYBOX : SM64_BACKGROUND_COLOR;
-        out->background = bg->background;
+        // The node repeats the 16-bit value in the upper half, ready for a fill command
+        out->background = bg->background & 0xFFFF;
     }
 }
 
@@ -716,6 +797,8 @@ void level_mesh_update(void) {
         sAreaKey = key;
         sGeneration++;
         sDirty = true;
+        sPaintings.count = 0;
+        object_draws_reset();
     }
 }
 
@@ -730,11 +813,56 @@ static void set_visual(SM64LevelMesh *out) {
     out->material_count = sMaterials.count;
 }
 
-void level_mesh_get_model(struct GraphNode *model, SM64LevelMesh *out) {
+static bool sets_own_state(const Gfx *cmd) {
+    for (;; cmd++) {
+        switch ((u8) (cmd->words.w0 >> 24)) {
+            case (u8) G_SETCOMBINE:
+            case (u8) G_ENDDL:
+                return true;
+            case (u8) G_DL:
+                return true; // Every nested list seen in the game sets its state
+            case (u8) G_TRI1:
+            case (u8) G_TRI2:
+                return false;
+        }
+    }
+}
+
+void level_mesh_get_lists(const Gfx *const *lists, s32 count, s16 layer, SM64LevelMesh *out) {
     // Shares the arrays with the area, which has to be extracted again if needed
     sDirty = true;
-    build_visual_mesh(model);
+    begin_visual_mesh();
+    s32 first = 0;
+    while (first < count - 1 && !sets_own_state(lists[first])) {
+        first++;
+    }
+    for (s32 i = first; i >= 0; i--) {
+        sState.silent = i > 0;
+        sState.layer = layer;
+        sState.mtxDepth = 0;
+        mtxf_identity(sState.mtx[0]);
+        run_display_list(lists[i], 0);
+    }
     set_visual(out);
+}
+
+int32_t level_mesh_get_paintings(SM64PaintingState *out, int32_t max) {
+    for (s32 i = 0; out != NULL && i < sPaintings.count && i < max; i++) {
+        const struct Painting *painting = ((struct Painting **) sPaintings.data)[i];
+        const bool rippling = painting->state != 0;
+        out[i] = (SM64PaintingState){
+            .pos = { painting->posX, painting->posY, painting->posZ },
+            .pitch = painting->pitch,
+            .yaw = painting->yaw,
+            .size = painting->size,
+            .ripple_magnitude = rippling ? painting->currRippleMag : 0.0f,
+            .ripple_rate = painting->currRippleRate,
+            .ripple_timer = painting->rippleTimer,
+            .ripple_dispersion = painting->dispersionFactor,
+            .ripple_origin = { painting->rippleX, painting->rippleY },
+        };
+    }
+    return sPaintings.count;
 }
 
 void level_mesh_get(SM64LevelMesh *out) {
@@ -754,4 +882,5 @@ void level_mesh_free(void) {
     array_free(&sMaterials);
     array_free(&sDrawList);
     array_free(&sTextures);
+    array_free(&sPaintings);
 }

@@ -38,3 +38,6 @@ godot_project/bin/*
 
 # Capturas de teste (contem texturas do jogo)
 tools/last_frame*.png
+
+# Configuracao local de MCP (caminho do Godot desta maquina)
+.mcp.json

@@ -10,18 +10,23 @@ const MODEL_SCALE := 1.05
 # Bits de m->flags (include/sm64.h)
 const FLAG_VANISH_CAP := 1 << 1
 const FLAG_METAL_CAP := 1 << 2
+const FLAG_WING_CAP := 1 << 3
 const FLAG_CAP_ON_HEAD := 1 << 4
 
 ## Pontos do BlendSpace1D de andar: [animacao, m/s em que o pe nao desliza]
 const GAITS: Array[Array] = [[&"Walk", 1.15], [&"Run", 9.9], [&"DashFast", 14.7]]
+const ACTION_FLYING := 0x10880899
 const MIN_MOVE_SPEED := 0.4
+
+## Ossos que seguram o que o Mario carrega; o resto continua andando
+const CARRY_BONES: Array[String] = ["Shoulder", "Arm", "Hand", "Spine2"]
 
 const BLINK_SECONDS := 0.1
 
 var model: Node3D
 
 var _shadow := BlobShadow.new()
-var _placeholder: PlaceholderMario
+var _wings := CapWings.new()
 var _player: AnimationPlayer
 var _tree: AnimationTree
 var _transition: AnimationNodeTransition
@@ -34,6 +39,8 @@ var _clip := &""
 var _offset := Vector3.ZERO
 var _turn := 0.0
 var _speed := 0.0
+var _action := 0
+var _carry := 0.0
 var _invincible := 0
 var _flags := -1
 var _blink_timer := 2.0
@@ -44,8 +51,6 @@ func _ready() -> void:
 	add_child(_shadow)
 	if not ResourceLoader.exists(MODEL_PATH):
 		push_warning("mario.glb nao existe; rode tools/convert_smo_assets.ps1")
-		_placeholder = PlaceholderMario.new()
-		add_child(_placeholder)
 		return
 	model = (load(MODEL_PATH) as PackedScene).instantiate()
 	model.scale = Vector3.ONE * MODEL_SCALE
@@ -54,6 +59,7 @@ func _ready() -> void:
 		_meshes[mesh.name] = mesh
 		CharacterMaterials.prepare(mesh)
 	_player = model.find_children("*", "AnimationPlayer")[0]
+	_wings.attach(model.find_children("*", "Skeleton3D")[0], _meshes[&"Cap"])
 	_build_tree()
 	_update_eyes(false)
 
@@ -69,9 +75,9 @@ func get_clip() -> StringName:
 ## Le o estado do tick atual.
 func tick(mario: Dictionary) -> void:
 	_shadow.tick(mario)
-	if _placeholder:
-		_placeholder.tick(mario)
+	if model == null:
 		return
+	_action = mario.action
 	_speed = absf(mario.forward_velocity)
 	_invincible = mario.invincibility_timer
 	if _flags != mario.flags:
@@ -87,8 +93,7 @@ func tick(mario: Dictionary) -> void:
 
 func animate(delta: float) -> void:
 	_shadow.follow(global_position)
-	if _placeholder:
-		_placeholder.animate(delta)
+	if model == null:
 		return
 	_entry_time += delta
 	# Pisca enquanto esta invencivel, como no jogo
@@ -109,7 +114,10 @@ func animate(delta: float) -> void:
 	model.position = _offset
 	model.rotation.y = _turn
 
+	_carry = move_toward(_carry, 1.0 if _entry.get("carry", false) else 0.0, delta * 8.0)
+	_tree["parameters/carry/blend_amount"] = _carry
 	_update_move(speed)
+	_wings.animate(delta, _action == ACTION_FLYING)
 	_blink_timer -= delta
 	if _blink_timer < -BLINK_SECONDS:
 		_blink_timer = randf_range(2.0, 5.0)
@@ -118,8 +126,8 @@ func animate(delta: float) -> void:
 
 # Animacao
 
-## move ─┐
-## clipes ┴─ state (cross-fade) ─ speed ─ saida
+## move ─ carry (bracos) ─┐
+## clipes ────────────────┴─ state (cross-fade) ─ speed ─ saida
 func _build_tree() -> void:
 	var root := AnimationNodeBlendTree.new()
 	var gaits := AnimationNodeBlendSpace1D.new()
@@ -145,8 +153,20 @@ func _build_tree() -> void:
 	root.add_node(&"state", _transition)
 	root.add_node(&"speed", AnimationNodeTimeScale.new())
 	root.connect_node(&"move", 0, &"gaits")
+	var carry := AnimationNodeBlend2.new()
+	carry.filter_enabled = true
+	var pose := _player.get_animation(&"CarryFront")
+	for track in pose.get_track_count():
+		var path := pose.track_get_path(track)
+		var bone := path.get_concatenated_subnames()
+		if CARRY_BONES.any(func(prefix: String) -> bool: return bone.begins_with(prefix)):
+			carry.set_filter_path(path, true)
+	root.add_node(&"carry", carry)
+	root.add_node(&"carry_pose", _animation_node(&"CarryFront"))
+	root.connect_node(&"carry", 0, &"move")
+	root.connect_node(&"carry", 1, &"carry_pose")
 	_transition.set_input_name(0, String(MarioAnimations.MOVE))
-	root.connect_node(&"state", 0, &"move")
+	root.connect_node(&"state", 0, &"carry")
 	for i in clips.size():
 		if not _player.has_animation(clips[i]):
 			push_error("animacao %s nao existe em mario.glb" % clips[i])
@@ -207,6 +227,7 @@ func _update_cap() -> void:
 	_meshes[&"Cap"].visible = on_head
 	_meshes[&"Hair"].visible = on_head
 	_meshes[&"HairNoCap"].visible = not on_head
+	_wings.visible = on_head and _flags & FLAG_WING_CAP != 0
 	var metal := _flags & FLAG_METAL_CAP != 0
 	for mesh: MeshInstance3D in _meshes.values():
 		mesh.material_override = CharacterMaterials.get_metal() if metal else null

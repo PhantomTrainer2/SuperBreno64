@@ -19,7 +19,7 @@ func get_input(runtime: SM64Runtime) -> Dictionary:
 	_tick += 1
 	var buttons := press
 	press = 0
-	if runtime.get_dialog_text() != "":
+	if runtime.get_ui_state().dialog_id >= 0:
 		return {stick = Vector2.ZERO, buttons = SM64Runtime.BUTTON_A if _tick % 12 == 0 else 0}
 	if not runtime.has_mario() or _target == Vector2.INF:
 		return {stick = Vector2.ZERO, buttons = buttons}

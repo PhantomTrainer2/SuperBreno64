@@ -1,0 +1,203 @@
+class_name Characters
+## Personagens do Odyssey que substituem os do SM64: modelo, tamanho e qual
+## animacao tocar em cada estado. O core continua dono da acao, da posicao e da escala.
+##
+## Campos de TABLE:
+##   model       arquivo em assets/smo
+##   scale       ajuste ao tamanho do original, alem da escala do objeto
+##   offset      em metros do modelo, antes da escala
+##   clips       funcao (objeto) -> [animacao, velocidade]
+##   bodies      malhas so visiveis com certos model_ids: {malha: [model_id, ...]}
+##   attached    outro modelo desenhado junto: [modelo, deslocamento, animacao]
+
+const HIDDEN := &"@hidden"
+const LEVEL_TTM := 36
+
+const MODEL_KOOPA_WITHOUT_SHELL := 0xBF
+
+const BEHAVIORS: Dictionary[StringName, StringName] = {
+	&"bhvGoomba": &"goomba",
+	&"bhvKoopa": &"koopa",
+	&"bhvChainChomp": &"chomp",
+	&"bhvPiranhaPlant": &"piranha",
+	&"bhvFirePiranhaPlant": &"fire_piranha",
+	&"bhvEnemyLakitu": &"lakitu",
+	&"bhvCameraLakitu": &"lakitu",
+	&"bhvBeginningLakitu": &"lakitu",
+	&"bhvSpiny": &"spiny",
+	&"bhvBulletBill": &"bullet_bill",
+	&"bhvBub": &"cheep_cheep",
+	&"bhvBowser": &"bowser",
+	&"bhvEndPeach": &"peach",
+	&"bhvBeginningPeach": &"peach",
+	&"bhvToadMessage": &"toad",
+	&"bhvEndToad": &"toad",
+	&"bhvYoshi": &"yoshi",
+	&"bhvMips": &"rabbit",
+}
+
+static var TABLE: Dictionary[StringName, Dictionary] = {
+	&"goomba": {model = "goomba", scale = 0.5, clips = _goomba},
+	&"koopa": {model = "koopa", scale = 0.55, clips = _koopa, bodies = {&"ShellMT": [0x68]}},
+	&"chomp": {model = "chomp", scale = 0.5, clips = _chomp},
+	&"piranha": {model = "piranha", scale = 0.9, clips = _piranha},
+	&"fire_piranha": {model = "piranha", scale = 0.8, clips = _fire_piranha},
+	&"lakitu": {model = "lakitu", scale = 0.62, clips = _lakitu, attached = ["lakitu_cloud", Vector3(0, -0.75, 0), &"Wait"]},
+	&"spiny": {model = "spiny", scale = 0.55, clips = _spiny},
+	&"bullet_bill": {model = "bullet_bill", scale = 3.4, clips = _bullet_bill},
+	&"cheep_cheep": {model = "cheep_cheep", scale = 0.85, clips = _cheep_cheep},
+	&"bowser": {model = "bowser", scale = 0.86, clips = _bowser},
+	&"peach": {model = "peach", scale = 1.0, clips = _peach},
+	&"toad": {model = "toad", scale = 0.84, clips = _toad},
+	&"yoshi": {model = "yoshi", scale = 1.0, clips = _yoshi},
+	&"rabbit": {model = "rabbit", scale = 0.62, clips = _rabbit},
+}
+
+
+## O personagem de um behavior, HIDDEN para o que ele ja traz junto, ou vazio.
+static func find(behavior: StringName, level: int) -> StringName:
+	# A nuvem do Lakitu vem com o modelo; a de Tall, Tall Mountain e outra
+	if (behavior == &"bhvCloud" or behavior == &"bhvCloudPart") and level != LEVEL_TTM \
+			and CharacterView.is_available("lakitu"):
+		return HIDDEN
+	return BEHAVIORS.get(behavior, &"")
+
+
+## Passo cuja velocidade acompanha o chao. speeds: [animacao, m/s com o modelo em escala 1]
+static func _stride(object: Dictionary, walk: Array, run: Array, run_from: float) -> Array:
+	var gait := run if object.speed > run_from * object.size else walk
+	return [gait[0], clampf(object.speed / (gait[1] * object.size), 0.5, 3.0)]
+
+
+# oAction: include/object_constants.h. anim_id: a ordem em actors/*/anims/table.inc.c.
+
+static func _goomba(object: Dictionary) -> Array:
+	match object.action:
+		100, 101: # Arremessado
+			return [&"BlowDown", 1.0]
+		102: # Esmagado
+			return [&"PressDown", 1.0]
+		2: # O pulinho de quando ele ve o Mario
+			return [&"Find", 1.0]
+	if object.speed < 0.05:
+		return [&"Wait", 1.0]
+	return _stride(object, [&"Walk", 1.0], [&"Run", 5.4], 2.0)
+
+
+static func _koopa(object: Dictionary) -> Array:
+	match object.anim_id:
+		12:
+			return [&"JumpStart", 1.0]
+		13:
+			return [&"JumpEnd", 1.0]
+		0, 2, 5, 6: # Fora do casco, no chao
+			return [&"ResultLose", 1.0]
+	if object.speed < 0.05:
+		return [&"Wait", 1.0]
+	return _stride(object, [&"Walk", 1.3], [&"Run", 4.0], 2.5)
+
+
+static func _chomp(object: Dictionary) -> Array:
+	return [&"Attack", 1.0] if object.speed > 7.0 else [&"Wait", 1.0]
+
+
+static func _piranha(object: Dictionary) -> Array:
+	match object.action:
+		2:
+			return [&"Attack", 1.0]
+		3, 4:
+			return [&"AttackSign", 1.0]
+		5, 6:
+			return [&"BlowDown", 1.0]
+	return [&"Wait", 0.4] # Dormindo
+
+
+static func _fire_piranha(object: Dictionary) -> Array:
+	match object.anim_id:
+		0:
+			return [&"AttackSign", 1.0]
+		2:
+			return [&"BlowDown", 1.0]
+	return [&"Wait", 1.0]
+
+
+static func _lakitu(object: Dictionary) -> Array:
+	return [&"Reaction", 1.0] if object.anim_id == 2 else [&"Wait", 1.0]
+
+
+static func _spiny(object: Dictionary) -> Array:
+	match object.action:
+		1:
+			return [&"Wait", 1.0]
+		2:
+			return [&"Fall", 1.0]
+		100, 101, 102:
+			return [&"BlowDown", 1.0]
+	return _stride(object, [&"Walk", 0.8], [&"Run", 3.0], 2.0)
+
+
+static func _bullet_bill(_object: Dictionary) -> Array:
+	return [&"FlyWait", 1.0]
+
+
+static func _cheep_cheep(object: Dictionary) -> Array:
+	return [&"Swim", 1.0] if object.speed > 0.5 else [&"SwimWait", 1.0]
+
+
+static func _bowser(object: Dictionary) -> Array:
+	match object.anim_id:
+		13, 14, 15:
+			return [&"Move", 1.0]
+		19: # Investida
+			return [&"Move", 2.6]
+		18:
+			return [&"AttackTailSign", 1.0]
+		20, 21:
+			return [&"JumpEnd", 1.0]
+		6, 22:
+			return [&"FireBeam", 1.0]
+		11:
+			return [&"FireBeamSign", 1.0]
+		9:
+			return [&"Jump", 1.0]
+		8:
+			return [&"JumpEnd", 1.0]
+		23, 24: # Na beira da plataforma
+			return [&"GuardFirst", 1.0]
+		25:
+			return [&"DamageCollide", 1.0]
+		1, 2, 16: # Pela cauda, ou voando
+			return [&"DownJump", 1.0]
+		17:
+			return [&"DownLand", 1.0]
+		0, 26: # Levantando
+			return [&"DownLandEnd", 1.0]
+		10:
+			return [&"Angry", 1.0]
+	return [&"Wait", 1.0]
+
+
+static func _peach(_object: Dictionary) -> Array:
+	return [&"Wait", 1.0]
+
+
+static func _toad(object: Dictionary) -> Array:
+	return [&"Talk", 1.0] if object.action == 4 else [&"Wait", 1.0]
+
+
+static func _yoshi(object: Dictionary) -> Array:
+	match object.action:
+		3, 4:
+			return [&"Jump", 1.0]
+	return [&"Walk", 1.0] if object.speed > 0.1 else [&"Wait", 1.0]
+
+
+static func _rabbit(object: Dictionary) -> Array:
+	if object.held:
+		return [&"Catch", 1.0]
+	match object.anim_id:
+		1:
+			return [&"Run", 1.6]
+		2, 3:
+			return [&"JumpLoop", 1.0]
+	return [&"Wait", 1.0]

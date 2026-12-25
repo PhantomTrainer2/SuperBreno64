@@ -3,6 +3,7 @@
  * fara, e valida a simulacao. Sai com 0 se tudo passar.
  *
  *   test_bridge.exe              boot direto no Jardim do Castelo, 180 frames
+ *   test_bridge.exe --warps      visita varias fases
  *   test_bridge.exe --original   boot original: logo, titulo e selecao de arquivo
  */
 
@@ -35,9 +36,14 @@
     X(get_level_info)          \
     X(get_level_mesh)          \
     X(get_water_boxes)         \
-    X(get_model_mesh)          \
+    X(get_draw_mesh)           \
+    X(get_object_draws)        \
+    X(get_object_shadows)      \
+    X(get_paintings)           \
     X(get_ui_state)            \
-    X(get_dialog_text)         \
+    X(get_text)                \
+    X(get_course_progress)     \
+    X(warp)                    \
     X(get_audio_available)     \
     X(read_audio)
 
@@ -214,21 +220,33 @@ static void validate_objects(void) {
     check(marios == 1, "exatamente um bhvMario");
     check(finite, "posicoes e escalas finitas");
 
-    int models = 0;
-    bool valid = true;
-    for (int i = 0; i < count; i++) {
+    static SM64ObjectDraw draws[4096];
+    static SM64ObjectShadow shadows[MAX_OBJECTS];
+    const int draw_count = api.get_object_draws(draws, 4096);
+    const int shadow_count = api.get_object_shadows(shadows, MAX_OBJECTS);
+    int triangles = 0;
+    bool meshes = true, matrices = true, nearby = true;
+    for (int i = 0; i < draw_count && i < 4096; i++) {
         SM64LevelMesh mesh;
-        if (objects[i].model_id > 0) {
-            valid = valid && api.get_model_mesh(objects[i].model_id, &mesh) == SM64_BRIDGE_OK;
-            models += mesh.visual_count > 0;
-            for (int j = 0; valid && j < mesh.visual_count; j++) {
-                valid = finite3(mesh.visual[j].v[0].pos) && unit3(mesh.visual[j].v[0].normal)
-                        && mesh.visual[j].material < mesh.material_count;
+        meshes = meshes && api.get_draw_mesh(draws[i].mesh_id, &mesh) == SM64_BRIDGE_OK;
+        triangles += mesh.visual_count;
+        for (int j = 0; meshes && j < mesh.visual_count; j++) {
+            meshes = finite3(mesh.visual[j].v[0].pos) && unit3(mesh.visual[j].v[0].normal)
+                     && mesh.visual[j].material < mesh.material_count;
+        }
+        for (int j = 0; j < 4; j++) {
+            matrices = matrices && finite3(draws[i].matrix[j]);
+        }
+        for (int j = 0; j < count; j++) {
+            if (objects[j].id == draws[i].object_id) {
+                nearby = nearby && distance3(objects[j].pos, draws[i].matrix[3]) < 2000.0f;
             }
         }
     }
-    printf("  objetos com geometria propria: %d\n", models);
-    check(models > 0 && valid, "geometria dos modelos valida");
+    printf("  partes desenhadas: %d, com %d triangulos | sombras: %d\n", draw_count, triangles,
+           shadow_count);
+    check(draw_count > 0 && triangles > 0 && meshes, "geometria das partes valida");
+    check(matrices && nearby, "matrizes finitas e perto dos objetos");
 }
 
 static void validate_scene_info(void) {
@@ -247,10 +265,19 @@ static void validate_scene_info(void) {
     check(water > 0, "o fosso do castelo tem agua");
     check(info.background_type == SM64_BACKGROUND_SKYBOX && info.visible_room == 0,
           "area externa: tem ceu e nao tem salas");
-    check(api.get_ui_state(&ui) == SM64_BRIDGE_OK && ui.menu_mode == -1, "nenhum menu aberto");
+    check(api.get_ui_state(&ui) == SM64_BRIDGE_OK && ui.menu == SM64_MENU_NONE, "nenhum menu aberto");
     check(ui.dialog_id >= 0
-              || api.get_dialog_text(text, sizeof(text)) == SM64_BRIDGE_ERR_NOT_AVAILABLE,
+              || api.get_text(SM64_TEXT_DIALOG_PAGE, 0, text, sizeof(text))
+                     == SM64_BRIDGE_ERR_NOT_AVAILABLE,
           "sem dialogo, sem texto");
+    check(ui.health == 8 && ui.lives == 4 && ui.hud_flags != 0, "HUD: vida cheia e 4 vidas");
+    check(api.get_text(SM64_TEXT_COURSE, 1, text, sizeof(text)) > 0 && strstr(text, "BOB-OMB") != NULL,
+          "nome da fase 1");
+    check(api.get_text(SM64_TEXT_ACT, 0, text, sizeof(text)) > 0 && strstr(text, "BIG BOB-OMB") != NULL,
+          "nome da estrela 1");
+    check(api.get_text(SM64_TEXT_MENU, SM64_MENU_TEXT_CONTINUE, text, sizeof(text)) > 0
+              && strcmp(text, "CONTINUE") == 0,
+          "texto do menu de pausa");
 }
 
 static int fail_step(int frame, int result) {
@@ -350,6 +377,89 @@ static int test_direct_boot(void) {
     return 0;
 }
 
+/* Percorre fases pelo warp e confere a malha, as partes e as superficies animadas. */
+static int test_warps(void) {
+    static const struct { int level, area, node; const char *name; } levels[] = {
+        { 6, 1, 0x00, "Castelo" },
+        { 6, 2, 0x00, "Castelo, andar de cima" },
+        { 6, 3, 0x00, "Castelo, porao" },
+        { 9, 1, 0x0A, "Bob-omb Battlefield" },
+        { 24, 1, 0x0A, "Whomp's Fortress" },
+        { 12, 1, 0x0A, "Jolly Roger Bay" },
+        { 5, 1, 0x0A, "Cool Cool Mountain" },
+        { 4, 1, 0x0A, "Big Boo's Haunt" },
+        { 7, 1, 0x0A, "Hazy Maze Cave" },
+        { 22, 1, 0x0A, "Lethal Lava Land" },
+        { 8, 1, 0x0A, "Shifting Sand Land" },
+        { 23, 1, 0x0A, "Dire Dire Docks" },
+        { 10, 1, 0x0A, "Snowman's Land" },
+        { 11, 1, 0x0A, "Wet-Dry World" },
+        { 36, 1, 0x0A, "Tall Tall Mountain" },
+        { 13, 1, 0x0A, "Tiny-Huge Island" },
+        { 14, 1, 0x0A, "Tick Tock Clock" },
+        { 15, 1, 0x0A, "Rainbow Ride" },
+        { 17, 1, 0x0A, "Bowser in the Dark World" },
+        { 19, 1, 0x0A, "Bowser in the Fire Sea" },
+        { 21, 1, 0x0A, "Bowser in the Sky" },
+        { 27, 1, 0x0A, "Princess's Secret Slide" },
+        { 20, 1, 0x0A, "Secret Aquarium" },
+        { 28, 1, 0x0A, "Cavern of the Metal Cap" },
+        { 29, 1, 0x0A, "Tower of the Wing Cap" },
+        { 18, 1, 0x0A, "Vanish Cap" },
+        { 31, 1, 0x0A, "Wing Mario" },
+        { 30, 1, 0x0A, "Bowser 1" },
+        { 26, 1, 0x01, "Patio do castelo" },
+        { 16, 1, 0x00, "Jardim" },
+    };
+    const SM64Input idle = { 0, 0, 0 };
+    for (int i = 0; i < 60; i++) {
+        api.set_input(&idle);
+        if (api.step_frame() != SM64_BRIDGE_OK) {
+            return fail_step(i, -1);
+        }
+    }
+    for (int i = 0; i < (int) (sizeof(levels) / sizeof(levels[0])); i++) {
+        SM64LevelInfo info;
+        SM64MarioSnapshot mario;
+        SM64UiState ui;
+        printf("\n%s\n", levels[i].name);
+        check(api.warp(levels[i].level, levels[i].area, levels[i].node) == SM64_BRIDGE_OK, "warp aceito");
+        bool arrived = false, selected = false;
+        int frame = 0, after = 0;
+        for (; frame < 900 && after < 90; frame++) {
+            api.get_ui_state(&ui);
+            const bool menu = ui.menu == SM64_MENU_STAR_SELECT || ui.dialog_id >= 0;
+            selected = selected || ui.menu == SM64_MENU_STAR_SELECT;
+            const SM64Input input = { 0, 0, menu && frame % 20 < 3 ? SM64_BUTTON_A : 0 };
+            api.set_input(&input);
+            const int result = api.step_frame();
+            if (result != SM64_BRIDGE_OK) {
+                return fail_step(frame, result);
+            }
+            api.get_level_info(&info);
+            arrived = info.level_num == levels[i].level && info.area_index == levels[i].area
+                      && api.get_mario_state(&mario) == SM64_BRIDGE_OK;
+            after += arrived;
+        }
+        if (!check(arrived, "chegou")) {
+            printf("  parou na fase %d\n", info.level_num);
+            return 1;
+        }
+        SM64LevelMesh mesh;
+        check(api.get_level_mesh(&mesh) == SM64_BRIDGE_OK && mesh.visual_count > 0, "malha");
+        int scrolling = 0, painted = 0;
+        for (int j = 0; j < mesh.material_count; j++) {
+            scrolling += mesh.materials[j].scroll != 0.0f;
+            painted += mesh.materials[j].painting != 0;
+        }
+        printf("  %d triangulos, %d materiais, %d correndo, %d de quadros, %d quadros%s\n",
+               mesh.visual_count, mesh.material_count, scrolling, painted, api.get_paintings(NULL, 0),
+               selected ? ", com selecao de estrela" : "");
+        validate_objects();
+    }
+    return 0;
+}
+
 static int test_original_boot(void) {
     SM64LevelInfo info, last = { 0 };
     SM64MarioSnapshot mario;
@@ -386,6 +496,7 @@ static int test_original_boot(void) {
 }
 
 int main(int argc, char **argv) {
+    const bool warps = argc > 1 && strcmp(argv[1], "--warps") == 0;
     const bool original = argc > 1 && strcmp(argv[1], "--original") == 0;
     char save_dir[MAX_PATH];
 
@@ -411,7 +522,7 @@ int main(int argc, char **argv) {
     check(api.init(&config) == SM64_BRIDGE_ERR_ALREADY_USED && api.get_last_error()[0] != '\0',
           "segundo init e recusado, com mensagem");
 
-    if ((original ? test_original_boot() : test_direct_boot()) != 0) {
+    if ((original ? test_original_boot() : warps ? test_warps() : test_direct_boot()) != 0) {
         failures++;
     }
 

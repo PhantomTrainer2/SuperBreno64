@@ -1,11 +1,23 @@
 extends Node
 ## Validacao automatica, usada por tools/run_godot_test.ps1:
-##   godot --path godot_project -- --test [--scenario=garden|tour|restart|controls|showcase|moves] [--shot=arquivo.png]
+##   godot --path godot_project -- --test [--scenario=garden|tour|restart|controls|showcase|moves|levels|doors|actions|hud] [--shot=arquivo.png]
 ## Imprime as metricas, salva uma captura e sai com 0 se tudo passar.
 
 const WARMUP_SECONDS := 2.0
 const MIN_FPS_1_PERCENT_LOW := 60.0
 const LEVEL_CASTLE_GROUNDS := 16
+
+
+## Um erro de script interrompe a funcao em que ocorre, e com ela o resto das
+## verificacoes; sem isto o teste passaria por nao ter verificado nada.
+class ScriptErrors extends Logger:
+	var count := 0
+
+	func _log_error(_function: String, _file: String, _line: int, _code: String, _rationale: String,
+			_editor_notify: bool, error_type: int, _script_backtraces: Array[ScriptBacktrace]) -> void:
+		if error_type == ERROR_TYPE_SCRIPT:
+			count += 1
+
 
 var main: Main
 var failures := 0
@@ -16,9 +28,12 @@ var _measuring := false
 var _last_frame := 0
 var _worst_frame := 0.0
 var _marked_underruns := 0
+var _checks := 0
+var _script_errors := ScriptErrors.new()
 
 
 func _enter_tree() -> void:
+	OS.add_logger(_script_errors)
 	main = get_parent()
 	main.save_dir = "user://sm64_save_test"
 
@@ -34,13 +49,15 @@ func _ready() -> void:
 	await get_tree().process_frame
 	match scenario:
 		"garden": await _run_garden()
-		"tour", "showcase", "moves":
+		"tour", "showcase", "moves", "levels", "doors", "actions", "hud":
 			var bot: Node = load("res://scripts/test_%s.gd" % scenario).new()
 			add_child(bot)
 			await bot.run(self)
 		"restart": await _run_restart()
 		"controls": await _run_controls()
 		_: check(false, "cenario desconhecido")
+	if _checks == 0 or _script_errors.count > 0:
+		check(false, "%d verificacoes, %d erros de script" % [_checks, _script_errors.count])
 	print("RESULTADO: %s" % ("PASSOU" if failures == 0 else "FALHOU (%d)" % failures))
 	get_tree().quit(0 if failures == 0 else 1)
 
@@ -54,6 +71,7 @@ func _process(_delta: float) -> void:
 
 
 func check(ok: bool, what: String) -> bool:
+	_checks += 1
 	print("  [%s] %s" % [" OK " if ok else "FALHOU", what])
 	if not ok:
 		failures += 1
@@ -112,7 +130,7 @@ func get_shot_path() -> String:
 
 func get_option(option: String, default: String) -> String:
 	for argument in OS.get_cmdline_user_args():
-		if argument.begins_with("--%s=" % option):
+		if argument.begins_with("--%s=" % option) and argument.get_slice("=", 1) != "":
 			return argument.get_slice("=", 1)
 	return default
 
@@ -183,12 +201,12 @@ func _run_controls() -> void:
 	await wait(0.2)
 	_send_key(KEY_ENTER, false)
 	await wait(0.5)
-	check(runtime.get_menu_mode() >= 0, "Enter pausa")
+	check(runtime.get_ui_state().menu != SM64Runtime.MENU_NONE, "Enter pausa")
 	_send_key(KEY_ENTER, true)
 	await wait(0.2)
 	_send_key(KEY_ENTER, false)
 	await wait(0.5)
-	check(runtime.get_menu_mode() < 0, "Enter despausa")
+	check(runtime.get_ui_state().menu == SM64Runtime.MENU_NONE, "Enter despausa")
 
 	# A agua, vista da margem do fosso
 	main.input_override = pilot.get_input

@@ -9,13 +9,18 @@
     showcase: confere os modelos do Odyssey e fotografa Mario parado, em movimento e com um Goomba
               (-Only garden pula Bob-omb Battlefield)
     moves:   executa os golpes do Mario e confere a animacao de cada um (-Only world: arvore e agua)
+    levels:  visita 6 fases, fotografa e mede cada uma (-Only 9,24 escolhe as fases;
+             -Only 9:bhvChainChomp@6 fotografa um objeto a 6 m)
+    doors:   Castelo por dentro: porta, ondulacao do quadro e selecao de estrela
+    actions: dano, pisao, carregar, beirada, chute na parede e voo (-Only hurt,carry,ledge,wall,fly)
+    hud:     contadores, dialogo, energia, pausas, selecao de estrela e fim de fase (-Only grounds,course)
     Abre em tela cheia e com V-Sync desligado. Nao use o PC durante o teste.
 .EXAMPLE
     .\tools\run_godot_test.ps1
     .\tools\run_godot_test.ps1 -Scenario tour
 #>
 param(
-    [ValidateSet('garden', 'tour', 'restart', 'controls', 'showcase', 'moves')]
+    [ValidateSet('garden', 'tour', 'restart', 'controls', 'showcase', 'moves', 'levels', 'doors', 'actions', 'hud')]
     [string]$Scenario = 'garden',
     [string]$Godot = 'D:\SteamLibrary\steamapps\common\Godot Engine\godot.windows.opt.tools.64.exe',
     [int]$TimeoutSeconds = 240,

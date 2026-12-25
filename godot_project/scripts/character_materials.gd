@@ -12,7 +12,7 @@ const RIM_BY_MESH: Dictionary[StringName, Vector2] = {
 	&"Eyeball": Vector2.ZERO, &"Pupil": Vector2.ZERO,
 }
 
-static var _metal: StandardMaterial3D
+static var _metal: ShaderMaterial
 
 
 static func prepare(mesh: MeshInstance3D) -> void:
@@ -24,10 +24,8 @@ static func prepare(mesh: MeshInstance3D) -> void:
 		material.rim_tint = rim.y
 
 
-static func get_metal() -> StandardMaterial3D:
+static func get_metal() -> ShaderMaterial:
 	if _metal == null:
-		_metal = StandardMaterial3D.new()
-		_metal.albedo_color = Color(0.75, 0.78, 0.82)
-		_metal.metallic = 1.0
-		_metal.roughness = 0.18
+		_metal = ShaderMaterial.new()
+		_metal.shader = preload("res://shaders/metal_cap.gdshader")
 	return _metal

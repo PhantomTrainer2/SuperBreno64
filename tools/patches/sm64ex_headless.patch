@@ -1,5 +1,5 @@
 diff --git a/Makefile b/Makefile
-index 9012456..f7eb2a9 100644
+index 9012456..311c0e5 100644
 --- a/Makefile
 +++ b/Makefile
 @@ -52,6 +52,11 @@ EXTERNAL_DATA ?= 0
@@ -80,8 +80,8 @@ index 9012456..f7eb2a9 100644
  endif
  
 +ifeq ($(HEADLESS_DLL),1)
-+  CC_CHECK += -DSM64_BRIDGE_BUILD -I $(BRIDGE_INCLUDE_DIR)
-+  CFLAGS += -DSM64_BRIDGE_BUILD -I $(BRIDGE_INCLUDE_DIR)
++  CC_CHECK += -DHEADLESS_DLL -DSM64_BRIDGE_BUILD -I $(BRIDGE_INCLUDE_DIR)
++  CFLAGS += -DHEADLESS_DLL -DSM64_BRIDGE_BUILD -I $(BRIDGE_INCLUDE_DIR)
 +endif
 +
  ASFLAGS := -I include -I $(BUILD_DIR) $(VERSION_ASFLAGS)
@@ -113,3 +113,123 @@ index 9012456..f7eb2a9 100644
  # Source code
  $(BUILD_DIR)/levels/%/leveldata.o: OPT_FLAGS := -g
  $(BUILD_DIR)/actors/%.o: OPT_FLAGS := -g
+diff --git a/src/game/level_update.c b/src/game/level_update.c
+index 72a6a60..f836754 100644
+--- a/src/game/level_update.c
++++ b/src/game/level_update.c
+@@ -34,6 +34,9 @@
+ #include "pc/pc_main.h"
+ #include "pc/cliopts.h"
+ #include "pc/configfile.h"
++#ifdef HEADLESS_DLL
++#include "pc/headless/headless_hooks.h"
++#endif
+ 
+ #define PLAY_MODE_NORMAL 0
+ #define PLAY_MODE_PAUSED 2
+@@ -989,6 +992,14 @@ s32 play_mode_normal(void) {
+ 
+     initiate_painting_warp();
+     initiate_delayed_warp();
++#ifdef HEADLESS_DLL
++    s16 warp[3];
++    if (sWarpDest.type == WARP_TYPE_NOT_WARPING && headless_take_warp(warp)) {
++        initiate_warp(warp[0], warp[1], warp[2], 0);
++        play_transition(WARP_TRANSITION_FADE_INTO_COLOR, 8, 0, 0, 0);
++        level_set_transition(10, basic_update);
++    }
++#endif
+ 
+     // If either initiate_painting_warp or initiate_delayed_warp initiated a
+     // warp, change play mode accordingly.
+diff --git a/src/game/moving_texture.c b/src/game/moving_texture.c
+index 4946508..517ef6d 100644
+--- a/src/game/moving_texture.c
++++ b/src/game/moving_texture.c
+@@ -975,3 +975,18 @@ Gfx *geo_movtex_update_horizontal(s32 callContext, struct GraphNode *node, UNUSE
+     }
+     return NULL;
+ }
++
++#ifdef HEADLESS_DLL
++s32 headless_moving_texture_speed(u32 id, GraphNodeFunc func) {
++    const struct MovtexObject *list = func == (GraphNodeFunc) geo_movtex_draw_nocolor ? gMovtexNonColored
++                                      : func == (GraphNodeFunc) geo_movtex_draw_colored_2_no_update
++                                          ? gMovtexColored2
++                                          : gMovtexColored;
++    for (; list->movtexVerts != 0; list++) {
++        if (list->geoId == id) {
++            return ((s16 *) segmented_to_virtual(list->movtexVerts))[MOVTEX_ATTR_SPEED];
++        }
++    }
++    return 0;
++}
++#endif
+diff --git a/src/game/rendering_graph_node.c b/src/game/rendering_graph_node.c
+index d5bf577..9931b17 100644
+--- a/src/game/rendering_graph_node.c
++++ b/src/game/rendering_graph_node.c
+@@ -10,6 +10,9 @@
+ #include "rendering_graph_node.h"
+ #include "shadow.h"
+ #include "sm64.h"
++#ifdef HEADLESS_DLL
++#include "pc/headless/headless_hooks.h"
++#endif
+ 
+ /**
+  * This file contains the code that processes the scene graph for rendering.
+@@ -175,6 +178,9 @@ static void geo_process_master_list_sub(struct GraphNodeMasterList *node) {
+  * render modes of layers.
+  */
+ static void geo_append_display_list(void *displayList, s16 layer) {
++#ifdef HEADLESS_DLL
++    headless_on_display_list(displayList, layer, gMatStack[gMatStackIndex]);
++#endif
+ 
+ #ifdef F3DEX_GBI_2
+     gSPLookAt(gDisplayListHead++, &lookAt);
+@@ -448,12 +454,18 @@ static void geo_process_billboard(struct GraphNodeBillboard *node) {
+ 
+     mtxf_to_mtx(mtx, gMatStack[gMatStackIndex]);
+     gMatStackFixed[gMatStackIndex] = mtx;
++#ifdef HEADLESS_DLL
++    headless_set_billboard(TRUE);
++#endif
+     if (node->displayList != NULL) {
+         geo_append_display_list(node->displayList, node->node.flags >> 8);
+     }
+     if (node->node.children != NULL) {
+         geo_process_node_and_siblings(node->node.children);
+     }
++#ifdef HEADLESS_DLL
++    headless_set_billboard(FALSE);
++#endif
+     gMatStackIndex--;
+ }
+ 
+@@ -678,6 +690,9 @@ static void geo_process_shadow(struct GraphNodeShadow *node) {
+             }
+         }
+ 
++#ifdef HEADLESS_DLL
++        headless_on_shadow(shadowPos, shadowScale, node->shadowSolidity, node->shadowType);
++#endif
+         shadowList = create_shadow_below_xyz(shadowPos[0], shadowPos[1], shadowPos[2], shadowScale,
+                                              node->shadowSolidity, node->shadowType);
+         if (shadowList != NULL) {
+diff --git a/src/menu/star_select.c b/src/menu/star_select.c
+index 08b988e..5669787 100644
+--- a/src/menu/star_select.c
++++ b/src/menu/star_select.c
+@@ -441,3 +441,10 @@ s32 lvl_update_obj_and_load_act_button_actions(UNUSED s32 arg, UNUSED s32 unused
+     sActSelectorMenuTimer++;
+     return sLoadedActNum;
+ }
++
++#ifdef HEADLESS_DLL
++void headless_get_star_select(s32 *visible, s32 *selected) {
++    *visible = sVisibleStars;
++    *selected = sSelectedActIndex;
++}
++#endif

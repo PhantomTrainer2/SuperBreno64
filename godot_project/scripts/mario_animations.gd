@@ -9,6 +9,7 @@ class_name MarioAnimations
 ##   offset   deslocamento do modelo, em metros, onde a origem das animacoes difere
 ##   path     [de, ate, segundos]: percurso que o SM64 guarda na animacao, nao na posicao
 ##   turn     giro do modelo, em graus
+##   carry    os bracos seguram algo, com as pernas livres
 ##   eyes     &"closed" para os olhos fechados
 
 const MOVE := &"@move"
@@ -96,11 +97,11 @@ const BY_ANIM := {
 	113: {clip = &"SpinGroundL", fade = 0.08},
 
 	# Carregar e arremessar
-	22: &"Carry", 23: &"Carry", 24: &"Carry", 63: &"CarryFront", 64: &"CarryFront", 65: &"CarryFront",
+	22: {clip = MOVE, carry = true}, 23: {clip = MOVE, carry = true}, 24: {clip = MOVE, carry = true}, 63: &"CarryFront", 64: &"CarryFront", 65: &"CarryFront",
 	66: &"CarryFront", 67: &"CarryFront", 68: &"CarryFront", 69: &"SlopeSlide", 70: &"CarryFront", 139: &"CarryFront",
 	82: {clip = &"CarryFrontThrow", fade = 0.05}, 101: {clip = &"CarryFrontThrow", fade = 0.05},
 	185: {clip = &"CarryFrontThrow", fade = 0.05}, 107: &"CarryFrontStart", 110: {clip = &"CarryFrontStart", speed = -1.0},
-	89: &"CarryFrontStart", 125: &"CarryFront", 187: &"Carry",
+	89: &"CarryFrontStart", 125: &"CarryFront", 187: {clip = MOVE, carry = true},
 	181: &"CarryFrontStart", 182: &"CarryFront", 184: &"CarryFront", 183: &"CarryFrontThrow",
 
 	# Beirada: nos dois jogos a origem e o alto da beirada
