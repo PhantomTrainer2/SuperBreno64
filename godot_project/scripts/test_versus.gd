@@ -106,6 +106,8 @@ func _finish_match(shot: String) -> void:
 		await _press_until(A, func() -> bool: return _versus.phase == Versus.Phase.LOBBY, 3.0)
 	_test.check(await _until(func() -> bool: return _main.menu.visible and not _main.runtime.is_running(), 5.0)
 			and _main.menu.page == StartMenu.Page.LOBBY and _session.players.size() == 4, "todos de volta ao lobby")
+	await _test.wait(0.2)
+	_test.check(MenuSounds._current.is_music_playing(), "com a musica do menu")
 	await _barrier("lobby " + shot)
 
 
@@ -122,6 +124,11 @@ func _run_race() -> void:
 		await _test.wait(0.4)
 		_test.check(runtime.get_mario().position.distance_to(before) < 0.3 or _versus.phase == Versus.Phase.RUNNING,
 				"parados ate a largada")
+	var before := await _measure_volume(0.4)
+	if _versus.phase == Versus.Phase.COUNTDOWN:
+		await _wait_phase(Versus.Phase.RUNNING)
+		var after := await _measure_volume(0.4)
+		_test.check(after > before + 6.0, "o tiro de largada soa (de %.0f para %.0f dB)" % [before, after])
 	await _wait_phase(Versus.Phase.RUNNING)
 	_test.check(runtime.get_ui_state().stars == 0, "cada um comeca sem estrelas")
 	await _barrier("largada")
@@ -143,6 +150,16 @@ func _run_race() -> void:
 	_test.check(not DirAccess.dir_exists_absolute(_main.save_dir), "o save de verdade nao foi tocado")
 	if _slot == 0:
 		_test.check(not _main.menu._detail_row.visible, "a proxima corrida tambem comeca do zero")
+
+
+## O volume mais alto que sai para as caixas de som neste tempo, em dB.
+func _measure_volume(seconds: float) -> float:
+	var loudest := -80.0
+	var end := Time.get_ticks_msec() + int(seconds * 1000.0)
+	while Time.get_ticks_msec() < end:
+		await get_tree().process_frame
+		loudest = maxf(loudest, AudioServer.get_bus_peak_volume_left_db(0, 0))
+	return loudest
 
 
 ## Breno ataca Luisa: soco, pulo na cabeca e bundada.

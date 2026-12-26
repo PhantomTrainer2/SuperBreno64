@@ -23,7 +23,7 @@
 # define SM64_BRIDGE_API
 #endif
 
-#define SM64_BRIDGE_API_VERSION 8
+#define SM64_BRIDGE_API_VERSION 9
 
 #ifdef __cplusplus
 extern "C" {
@@ -551,6 +551,10 @@ SM64_BRIDGE_API int32_t sm64_bridge_add_model_meshes(void);
  * media, 1066,67 quadros. Sem consumidor, os mais antigos sao descartados. */
 SM64_BRIDGE_API int32_t sm64_bridge_get_audio_available(void);
 SM64_BRIDGE_API int32_t sm64_bridge_read_audio(int16_t *out, int32_t max_frames);
+
+/* Toca um efeito do jogo, sem posicao na fase. sound: um dos SOUND_* de
+ * audio_defines.h, com todos os bits. */
+SM64_BRIDGE_API int32_t sm64_bridge_play_sound(uint32_t sound);
 
 #ifdef __cplusplus
 }

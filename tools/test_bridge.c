@@ -19,6 +19,7 @@
 #include "sm64_bridge.h"
 
 #define TEST_FRAMES 180
+#define RACE_GUN_SHOT 0x314D4081u /* SOUND_GENERAL_RACE_GUN_SHOT */
 #define ORIGINAL_BOOT_MAX_FRAMES 3000
 #define LEVEL_CASTLE_GROUNDS 16
 #define ACT_FLAG_AIR 0x00000800u
@@ -56,7 +57,8 @@
     X(take_hits)               \
     X(receive_hit)             \
     X(get_audio_available)     \
-    X(read_audio)
+    X(read_audio)              \
+    X(play_sound)
 
 static struct {
 #define DECLARE(name) __typeof__(&sm64_bridge_##name) name;
@@ -296,6 +298,25 @@ static int fail_step(int frame, int result) {
     return 1;
 }
 
+/* Volume medio (RMS) dos proximos frames, com o Mario parado. */
+static double measure_audio(int frames) {
+    static int16_t audio[4096 * SM64_BRIDGE_AUDIO_CHANNELS];
+    const SM64Input idle = { 0 };
+    double sum = 0.0;
+    int count = 0;
+
+    for (int frame = 0; frame < frames; frame++) {
+        api.set_input(&idle);
+        api.step_frame();
+        const int got = api.read_audio(audio, 4096) * SM64_BRIDGE_AUDIO_CHANNELS;
+        for (int i = 0; i < got; i++) {
+            sum += (double) audio[i] * audio[i];
+        }
+        count += got;
+    }
+    return count > 0 ? sqrt(sum / count) : 0.0;
+}
+
 static int test_direct_boot(void) {
     SM64MarioSnapshot mario, first;
     SM64CameraSnapshot camera;
@@ -380,6 +401,13 @@ static int test_direct_boot(void) {
            audio_peak);
     check(audio_frames == TEST_FRAMES * SM64_BRIDGE_AUDIO_SAMPLE_RATE / 30, "6 s de PCM em 180 frames");
     check(audio_peak > 0, "nao esta mudo");
+    measure_audio(60); /* O Mario ainda corria, e os passos contam */
+    const double before = measure_audio(15);
+    check(api.play_sound(RACE_GUN_SHOT) == SM64_BRIDGE_OK, "play_sound");
+    const double after = measure_audio(15);
+    printf("  volume medio: %.0f antes do tiro de largada, %.0f depois\n", before, after);
+    check(after > before * 1.5, "o tiro de largada soa");
+    check(api.play_sound(0xF0000000u) == SM64_BRIDGE_ERR_INVALID_ARG, "som de um banco que nao existe e recusado");
 
     printf("\nDesempenho\n");
     printf("  media %.3f ms, pior %.3f ms por frame (limite: 33,3 ms)\n", total_ms / TEST_FRAMES,

@@ -51,6 +51,7 @@ func open(field: LineEdit, characters: String, behind: Control) -> void:
 
 
 func close() -> void:
+	MenuSounds.play(MenuSounds.Effect.BACK)
 	hide()
 	_behind.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
 	_field.grab_focus()

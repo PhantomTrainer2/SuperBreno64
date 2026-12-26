@@ -92,6 +92,7 @@ static func _bind_pad_button(action: StringName, button: JoyButton) -> void:
 
 func open(message := "") -> void:
 	show()
+	MenuSounds.set_music(true)
 	_show_page(Page.TITLE)
 	_message.text = message
 	if not Updater.is_supported():
@@ -108,11 +109,13 @@ func open(message := "") -> void:
 ## A partida acabou e a sala continua aberta.
 func open_lobby() -> void:
 	show()
+	MenuSounds.set_music(true)
 	_show_page(Page.LOBBY)
 
 
 func close() -> void:
 	hide()
+	MenuSounds.set_music(false)
 	_text_pad.hide()
 	if _body != null:
 		# Os bonecos do menu nao podem custar nada durante o jogo
@@ -142,6 +145,7 @@ func back() -> void:
 	if _text_pad.visible:
 		_text_pad.close()
 	elif page != Page.TITLE and _updater.state != Updater.State.DOWNLOADING:
+		MenuSounds.play(MenuSounds.Effect.BACK)
 		_session.leave()
 		_show_page(Page.TITLE)
 

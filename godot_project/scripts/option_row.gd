@@ -69,6 +69,7 @@ func _gui_input(event: InputEvent) -> void:
 
 
 func _step(direction: int) -> void:
+	MenuSounds.play(MenuSounds.Effect.SELECT)
 	picked.emit(posmod(index + direction, _values.size()))
 
 

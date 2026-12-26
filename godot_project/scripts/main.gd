@@ -70,6 +70,7 @@ func _ready() -> void:
 	remotes.setup(session)
 	versus.setup(session, remotes)
 	versus.phase_changed.connect(_on_phase_changed)
+	add_child(MenuSounds.new())
 	menu.setup(session, versus)
 	menu.solo_chosen.connect(play_solo)
 	menu.has_save = func() -> bool: return has_progress(save_dir)

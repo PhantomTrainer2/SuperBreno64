@@ -109,6 +109,7 @@ static func option(text: String, selected: bool, size := 34) -> PanelContainer:
 ## Botao de verdade, para os menus do programa, com a aparencia de option().
 static func button(text: String, size := 34) -> Button:
 	var node := Button.new()
+	MenuSounds.attach(node)
 	node.text = text
 	node.add_theme_font_size_override("font_size", size)
 	for state: String in ["normal", "hover", "pressed", "focus", "disabled"]:

@@ -41,7 +41,8 @@
 	X(place_mario)             \
 	X(get_level_info)          \
 	X(get_level_mesh)          \
-	X(read_audio)
+	X(read_audio)              \
+	X(play_sound)
 
 // libsm64_core.dll, loaded at runtime. The core keeps all of its state in
 // globals, so unloading the library is the only way to restart it from scratch.

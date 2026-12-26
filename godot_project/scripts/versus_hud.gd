@@ -5,6 +5,8 @@ extends Control
 
 const NOTICE_TIME := 4.0
 const GO_TIME := 1.0
+## O tiro que comeca as corridas do Koopa the Quick (SOUND_GENERAL_RACE_GUN_SHOT)
+const SOUND_RACE_GUN_SHOT := 0x314D4081
 
 var _black := ColorRect.new()
 var _top := UiStyle.panel(Color(0.035, 0.04, 0.06, 0.72), 20, 30, 8)
@@ -75,6 +77,8 @@ func tick(runtime: SM64Runtime, session: Session, versus: Versus, in_menu: bool)
 		_notice.modulate.a = 0.0
 		return
 	if versus.phase != _last_phase:
+		if versus.phase == Versus.Phase.RUNNING and _last_phase == Versus.Phase.COUNTDOWN:
+			runtime.play_sound(SOUND_RACE_GUN_SHOT)
 		if versus.phase == Versus.Phase.RUNNING:
 			_go_until = Time.get_ticks_msec() + int(GO_TIME * 1000.0)
 			if versus.mode == Versus.Mode.HIDE and versus.is_seeker():

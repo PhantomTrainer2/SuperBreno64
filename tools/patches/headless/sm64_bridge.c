@@ -110,6 +110,7 @@ static void *sMainPool = NULL;
 // Audio
 
 #define AUDIO_RING_FRAMES 16384
+#define SOUND_BANKS 10
 
 static s16 sAudioRing[AUDIO_RING_FRAMES][SM64_BRIDGE_AUDIO_CHANNELS];
 static u32 sAudioRead = 0;
@@ -344,6 +345,17 @@ int32_t sm64_bridge_set_input(const SM64Input *input) {
     s8 x = input->stick_x > 80 ? 80 : input->stick_x < -80 ? -80 : input->stick_x;
     s8 y = input->stick_y > 80 ? 80 : input->stick_y < -80 ? -80 : input->stick_y;
     headless_set_pad(x, y, input->buttons);
+    return SM64_BRIDGE_OK;
+}
+
+int32_t sm64_bridge_play_sound(uint32_t sound) {
+    if (sState != BRIDGE_RUNNING) {
+        return SM64_BRIDGE_ERR_NOT_INITIALIZED;
+    }
+    if ((sound & SOUNDARGS_MASK_BANK) >> SOUNDARGS_SHIFT_BANK >= SOUND_BANKS) {
+        return SM64_BRIDGE_ERR_INVALID_ARG;
+    }
+    play_sound(sound, gDefaultSoundArgs);
     return SM64_BRIDGE_OK;
 }
 

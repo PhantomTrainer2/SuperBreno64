@@ -1142,6 +1142,12 @@ void SM64Runtime::discard_audio() {
 	}
 }
 
+void SM64Runtime::play_sound(int64_t p_sound) {
+	if (core.is_loaded()) {
+		core.play_sound(uint32_t(p_sound));
+	}
+}
+
 void SM64Runtime::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("init_core", "skip_intro", "save_dir", "aspect_ratio"), &SM64Runtime::init_core,
 			DEFVAL(16.0f / 9.0f));
@@ -1203,6 +1209,7 @@ void SM64Runtime::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("warp", "level", "area", "node"), &SM64Runtime::warp);
 	ClassDB::bind_method(D_METHOD("push_audio", "playback"), &SM64Runtime::push_audio);
 	ClassDB::bind_method(D_METHOD("discard_audio"), &SM64Runtime::discard_audio);
+	ClassDB::bind_method(D_METHOD("play_sound", "sound"), &SM64Runtime::play_sound);
 
 	ADD_SIGNAL(MethodInfo("area_changed", PropertyInfo(Variant::INT, "level_num"),
 			PropertyInfo(Variant::INT, "area_index")));

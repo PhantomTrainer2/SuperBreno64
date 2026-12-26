@@ -139,6 +139,10 @@ Não conectou?
   A construção falhou
       O motivo aparece no assistente, e o registro completo fica em game_data\setup.log.
       Veja também se o antivírus bloqueou algum arquivo e tente de novo.
+  Os menus estão sem música e sem sons
+      Eles são lidos da pasta SoundData do seu RomFS na primeira abertura. Se você moveu ou
+      apagou o RomFS, escolha a pasta de novo em "Reconstruir / Alterar ROMs" e clique em
+      "Voltar ao jogo". Não é preciso construir de novo.
   Onde ficam os saves
       %APPDATA%\Godot\app_userdata\SM64 Odyssey Remake
       Apagar ou mover a pasta do jogo não apaga os saves.

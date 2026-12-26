@@ -51,6 +51,11 @@ func _check_pause() -> void:
 	await _tap(KEY_ESCAPE)
 	await _test.wait(0.6)
 	_test.check(pause.is_modal() and _focused() == "Continuar", "Esc abre a pausa")
+	_test.check(MenuSounds._current.played.is_empty() and not MenuSounds._current.is_music_playing(), "a pausa abre so com o som do SM64")
+	await _tap(KEY_DOWN)
+	await _tap(KEY_UP)
+	_test.check(MenuSounds._current.played == [MenuSounds.Effect.SELECT, MenuSounds.Effect.SELECT], "e andar por ela toca o som de selecao")
+	MenuSounds._current.played.clear()
 	await _shoot("pause")
 	var position: Vector3 = _runtime.get_mario().position
 	await _tap(KEY_DOWN)
@@ -65,6 +70,7 @@ func _check_pause() -> void:
 	_test.check(pause.is_modal(), "Start abre a pausa")
 	await _press(JOY_BUTTON_B)
 	await _test.wait(0.6)
+	_test.check(MenuSounds._current.played.back() == MenuSounds.Effect.BACK, "B toca o som de voltar")
 	_test.check(not pause.is_open() and "PUNCH" not in SM64Names.ACTIONS.get(_runtime.get_mario().action, ""), "B fecha, sem socar")
 
 

@@ -139,6 +139,7 @@ func is_modal() -> bool:
 
 ## Esc, B ou o botao de pausa: volta uma pagina ou fecha.
 func go_back() -> void:
+	MenuSounds.play(MenuSounds.Effect.BACK)
 	if _page != Page.MAIN:
 		_last_button = "Controller Binds" if _page == Page.CONTROLS else "Debug"
 		_page = Page.MAIN

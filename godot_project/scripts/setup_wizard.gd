@@ -85,6 +85,7 @@ class Row:
 func _ready() -> void:
 	StartMenu._bind_pad_button(&"ui_accept", JOY_BUTTON_A)
 	get_tree().auto_accept_quit = false
+	add_child(MenuSounds.new())
 	var root := UiStyle.fill(Control.new()) as Control
 	root.theme = UiStyle.get_theme()
 	add_child(root)

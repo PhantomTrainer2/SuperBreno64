@@ -150,6 +150,7 @@ public:
 
 	int push_audio(const godot::Ref<godot::AudioStreamGeneratorPlayback> &p_playback);
 	void discard_audio();
+	void play_sound(int64_t p_sound);
 
 protected:
 	static void _bind_methods();

@@ -18,6 +18,7 @@ func _init() -> void:
 	for color in PlayerColors.COUNT:
 		var card := Button.new()
 		card.custom_minimum_size = CARD_SIZE
+		MenuSounds.attach(card)
 		card.pressed.connect(picked.emit.bind(color))
 		add_child(card)
 		cards.append(card)

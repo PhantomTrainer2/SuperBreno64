@@ -16,7 +16,11 @@ func run(test: Node) -> void:
 	Settings.nickname = "Breno"
 	await _test.wait(1.0)
 	_test.check(menu.visible and not _main.runtime.is_running(), "o jogo abre no menu, sem rodar o core")
+	var sounds := MenuSounds._current
+	_test.check(sounds.is_loaded() and sounds.is_music_playing(), "a musica do titulo toca no menu")
+	_test.check(sounds.played.is_empty(), "abrir o menu nao toca efeito nenhum")
 	await _tap(JOY_BUTTON_DPAD_DOWN)
+	_test.check(_take_sounds() == [MenuSounds.Effect.SELECT], "mudar de opcao toca o som de selecao")
 	await _tap(JOY_BUTTON_DPAD_UP)
 	_test.check(_focus() == menu.primary, "o direcional anda pelas opcoes")
 	await _shoot("title")
@@ -24,6 +28,7 @@ func run(test: Node) -> void:
 	await _tap(JOY_BUTTON_DPAD_DOWN)
 	await _tap(JOY_BUTTON_A)
 	_test.check(menu.page == StartMenu.Page.HOST, "A abre Criar Sala")
+	_test.check(_take_sounds() == [MenuSounds.Effect.SELECT, MenuSounds.Effect.SELECT, MenuSounds.Effect.DECIDE], "A toca so o som de confirmar")
 	await _tap(JOY_BUTTON_A)
 	_test.check(menu._text_pad.visible, "A em um campo abre o teclado na tela")
 	await _shoot("text_pad")
@@ -74,19 +79,29 @@ func run(test: Node) -> void:
 	menu.fill_fields("Breno", 80, "127.0.0.1")
 	menu.join_room()
 	_test.check(not _main.session.is_active() and "1024" in menu._message.text, "porta invalida e recusada")
+	_take_sounds()
 	await _tap(JOY_BUTTON_B)
+	_test.check(_take_sounds() == [MenuSounds.Effect.BACK], "B toca so o som de voltar")
 	await _tap(JOY_BUTTON_A)
 	await _tap(JOY_BUTTON_A)
-	await _test.wait(1.0)
+	await _test.wait(1.5)
+	_test.check(not MenuSounds._current.is_music_playing(), "a musica do menu para quando o jogo comeca")
 	_test.check(not menu.visible and _main.runtime.is_running() and _main.runtime.has_mario(), "Jogar Solo comeca o jogo")
 	_main.quit_to_menu()
 	await _test.wait(0.5)
 	_test.check(menu.visible and not _main.runtime.is_running(), "volta ao menu principal")
+	_test.check(MenuSounds._current.is_music_playing(), "e a musica do titulo recomeca")
 	menu.solo_chosen.emit()
 	await _test.wait(1.0)
 	_test.check(_main.runtime.is_running() and _main.runtime.has_mario(), "e comeca de novo")
 	await _check_arrival()
 	await _shoot("arrival")
+
+
+func _take_sounds() -> Array:
+	var played := MenuSounds._current.played.duplicate()
+	MenuSounds._current.played.clear()
+	return Array(played)
 
 
 func _focus() -> Control:
