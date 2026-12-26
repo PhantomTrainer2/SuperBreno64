@@ -96,11 +96,12 @@ func open(message := "") -> void:
 	_message.text = message
 	if not Updater.is_supported():
 		return
-	var arguments := OS.get_cmdline_user_args()
-	if arguments.has("--update-failed") and message == "":
+	var failed := Updater.get_folder().path_join("update_failed")
+	if FileAccess.file_exists(failed):
+		DirAccess.remove_absolute(failed)
 		_message.text = "A atualização não deu certo, e o jogo continua na versão %s." % Updater.get_version()
 	# Uma vez por abertura; os testes nao usam a internet
-	if _updater.state == Updater.State.IDLE and not arguments.has("--test"):
+	if _updater.state == Updater.State.IDLE and not OS.get_cmdline_user_args().has("--test"):
 		_updater.check()
 
 

@@ -17,7 +17,6 @@ $new = Join-Path $work 'new'
 $old = Join-Path $work 'old'
 $game = Join-Path $Folder 'SuperBreno64.exe'
 $changed = New-Object Collections.Generic.List[string]
-$options = @{}
 
 # O antivirus ou o proprio jogo, fechando, podem segurar um arquivo por um instante
 function Move-WithRetry([string]$From, [string]$To) {
@@ -51,7 +50,9 @@ try {
             Move-WithRetry $backup $target
         }
     }
-    $options = @{ ArgumentList = '-- --update-failed' }
+    [IO.File]::WriteAllText((Join-Path $Folder 'update_failed'), '') # O menu avisa e apaga
 }
 Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
-Start-Process -FilePath $game -WorkingDirectory $Folder @options
+# Pelo Explorer, como em um duplo clique: aberto daqui, o jogo herdaria um console que se
+# fecha com este script, e depois nao conseguiria abrir o PowerShell do assistente
+Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe') -ArgumentList "`"$game`""
