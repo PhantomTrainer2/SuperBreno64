@@ -1,0 +1,26 @@
+# SM64 Odyssey Remake
+
+Super Mario 64 com a física, as fases e os scripts originais ([sm64ex](https://github.com/sm64pc/sm64ex)),
+desenhado no Godot 4 com a aparência do Super Mario Odyssey. Solo ou online, para até 4 jogadores.
+
+**Não há nada da Nintendo aqui.** O jogo é construído no computador de cada jogador, a partir das
+próprias cópias dos dois jogos: a ROM americana de Super Mario 64 e o RomFS de Super Mario Odyssey.
+
+## Jogar
+
+1. Baixe o **SuperBreno64.zip** da [última versão](https://github.com/PhantomTrainer2/SuperBreno64/releases/latest) e extraia tudo.
+2. Abra `SuperBreno64.exe` e siga o assistente. O passo a passo está em [LEIA-ME.txt](tools/package/LEIA-ME.txt).
+3. As próximas versões chegam pelo botão **Atualizar**, no menu.
+
+## Desenvolver
+
+| Script | Para quê |
+|---|---|
+| `tools/sync_sm64ex.ps1` | Guarda ou restaura as alterações no sm64ex |
+| `tools/build_gdextension.ps1` | Compila a extensão do Godot |
+| `tools/convert_smo_assets.ps1` | Converte os modelos do Odyssey |
+| `tools/run_godot_test.ps1`, `tools/run_mp_test.ps1` | Testes e medição de FPS |
+| `tools/package_release.ps1 -Zip` | Monta e audita o pacote |
+| `tools/publish_release.ps1 -Version 1.2.0 -Notes "..."` | Publica uma versão |
+
+Projeto de fã, gratuito e sem ligação com a Nintendo.

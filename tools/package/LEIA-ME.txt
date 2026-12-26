@@ -58,6 +58,12 @@ são poucos segundos.
 
 Para trocar de ROM ou de RomFS, use "Reconstruir / Alterar ROMs" no menu inicial.
 
+ATUALIZAR: quando houver versão nova, o botão "Atualizar" do menu avisa. Ele baixa só o que
+mudou, fecha o jogo e abre de novo. Os saves e o que você construiu continuam lá. Se a versão
+nova precisar refazer uma parte dos arquivos, o assistente abre sozinho: "Construir Jogo".
+Para isso, ao abrir, o jogo baixa do GitHub a lista da última versão.
+Versões: https://github.com/PhantomTrainer2/SuperBreno64/releases
+
 
 4. CONTROLES
 ------------
@@ -114,7 +120,7 @@ Não conectou?
   - A porta é a 27015 UDP, e precisa ser a mesma nos dois.
   - No PC do host: Segurança do Windows > Firewall > Permitir um aplicativo > SuperBreno64,
     marcado em Privada e Pública.
-  - Versões diferentes do pacote não jogam juntas.
+  - Os dois precisam estar na mesma versão: usem "Atualizar" no menu.
 
 
 6. PROBLEMAS

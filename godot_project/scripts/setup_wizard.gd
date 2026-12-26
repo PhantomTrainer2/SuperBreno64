@@ -306,7 +306,9 @@ func _press_build() -> void:
 	_save_paths()
 	_building = true
 	_run("build_game_data.ps1", ["-Rom", _rom, "-RomFs", _romfs, "-Output", GameFiles.folder, "-Game", OS.get_executable_path(),
-			"-Msys2", _msys2, "-Blender", _blender, "-Version", str(GameFiles.VERSION)], GameFiles.folder.path_join("setup.log"))
+			"-Msys2", _msys2, "-Blender", _blender, "-Version", str(GameFiles.VERSION)]
+			# Sem motivo, foi o jogador que pediu para refazer: tudo
+			+ (["-Only", GameFiles.stale[0]] if reason != "" and GameFiles.stale.size() == 1 else []), GameFiles.folder.path_join("setup.log"))
 
 
 func _run(script: String, arguments: Array, log_path: String) -> void:

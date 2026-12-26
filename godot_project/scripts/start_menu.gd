@@ -8,7 +8,7 @@ signal game_entered
 ## Refazer game_data, no assistente
 signal rebuild_chosen
 
-enum Page { TITLE, SOLO, HOST, JOIN, LOBBY, PICK }
+enum Page { TITLE, SOLO, HOST, JOIN, LOBBY, PICK, UPDATE }
 enum Solo { CONTINUE, NEW_GAME, SPEEDRUN }
 
 const MARGIN := 110
@@ -41,6 +41,9 @@ var _roster: VBoxContainer
 var _host_color := PlayerColors.RED
 var _device := -1
 var _new_game: Button
+var _updater := Updater.new()
+var _update_button: Button
+var _update_bar: ProgressBar
 
 
 func setup(session: Session, versus: Versus) -> void:
@@ -72,6 +75,8 @@ func _ready() -> void:
 	_footer.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_root.add_child(_footer)
 	_root.add_child(_text_pad)
+	add_child(_updater)
+	_updater.changed.connect(_on_update_changed)
 	hide()
 
 
@@ -89,6 +94,14 @@ func open(message := "") -> void:
 	show()
 	_show_page(Page.TITLE)
 	_message.text = message
+	if not Updater.is_supported():
+		return
+	var arguments := OS.get_cmdline_user_args()
+	if arguments.has("--update-failed") and message == "":
+		_message.text = "A atualização não deu certo, e o jogo continua na versão %s." % Updater.get_version()
+	# Uma vez por abertura; os testes nao usam a internet
+	if _updater.state == Updater.State.IDLE and not arguments.has("--test"):
+		_updater.check()
 
 
 ## A partida acabou e a sala continua aberta.
@@ -112,6 +125,8 @@ func _process(_delta: float) -> void:
 	if visible and _device != Controls.device:
 		_device = Controls.device
 		_update_footer()
+	if visible and _update_bar != null:
+		_update_bar.value = _updater.progress * 100.0
 	if visible and page == Page.PICK:
 		_update_pick()
 
@@ -125,7 +140,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func back() -> void:
 	if _text_pad.visible:
 		_text_pad.close()
-	elif page != Page.TITLE:
+	elif page != Page.TITLE and _updater.state != Updater.State.DOWNLOADING:
 		_session.leave()
 		_show_page(Page.TITLE)
 
@@ -144,6 +159,8 @@ func _show_page(new_page: Page) -> void:
 	_mode_row = null
 	_detail_row = null
 	_pick_status = null
+	_update_button = null
+	_update_bar = null
 	_body = UiStyle.fill(Control.new())
 	_root.add_child(_body)
 	_root.move_child(_body, 1)
@@ -154,6 +171,7 @@ func _show_page(new_page: Page) -> void:
 		Page.JOIN: _build_join()
 		Page.LOBBY: _build_lobby()
 		Page.PICK: _build_pick()
+		Page.UPDATE: _build_update()
 	_update_footer()
 
 
@@ -173,7 +191,65 @@ func _build_title() -> void:
 	_add_button(column, "Multiplayer — Entrar na Sala", _show_page.bind(Page.JOIN))
 	if GameFiles.is_external():
 		_add_button(column, "Reconstruir / Alterar ROMs", rebuild_chosen.emit)
+	if Updater.is_supported():
+		_update_button = _add_button(column, "", _press_update)
+		_label_update_button()
 	_add_button(column, "Sair", func() -> void: get_tree().quit())
+	primary.grab_focus()
+
+
+func _label_update_button() -> void:
+	var available := _updater.state == Updater.State.AVAILABLE
+	_update_button.text = "Atualizar para a versão %s" % _updater.version if available else "Atualizar"
+	_update_button.add_theme_color_override(&"font_color", UiStyle.GOLD if available else UiStyle.WHITE)
+
+
+func _press_update() -> void:
+	_show_page(Page.UPDATE)
+	if _updater.state != Updater.State.AVAILABLE:
+		_updater.check()
+
+
+func _on_update_changed() -> void:
+	if not visible:
+		return
+	if page == Page.UPDATE:
+		_show_page(Page.UPDATE)
+	elif _update_button != null:
+		_label_update_button()
+
+
+func _build_update() -> void:
+	var column := _add_wide_column("Atualização")
+	var text := ""
+	match _updater.state:
+		Updater.State.CURRENT: text = "Você já tem a versão mais nova: %s." % Updater.get_version()
+		Updater.State.AVAILABLE: text = "Versão %s disponível. A sua é a %s." % [_updater.version, Updater.get_version()]
+		Updater.State.DOWNLOADING: text = "Baixando a versão %s. O jogo vai fechar e abrir sozinho." % _updater.version
+		Updater.State.FAILED: text = _updater.error
+		_: text = "Procurando atualizações…"
+	column.add_child(UiStyle.label(text, 30))
+	if _updater.state in [Updater.State.AVAILABLE, Updater.State.DOWNLOADING] and _updater.notes != "":
+		var about := UiStyle.label(_updater.notes, 24, UiStyle.DIM)
+		about.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		about.custom_minimum_size.x = 1000
+		column.add_child(about)
+	column.add_child(UiStyle.spacer(10))
+	if _updater.state == Updater.State.DOWNLOADING:
+		_update_bar = ProgressBar.new()
+		_update_bar.custom_minimum_size = Vector2(1000, 34)
+		_update_bar.add_theme_stylebox_override("background", UiStyle.box(UiStyle.DARK, 12, 4, 4))
+		_update_bar.add_theme_stylebox_override("fill", UiStyle.box(UiStyle.RED, 12, 4, 4))
+		_update_bar.add_theme_font_size_override("font_size", 22)
+		column.add_child(_update_bar)
+		return
+	var actions := UiStyle.row(20)
+	column.add_child(actions)
+	if _updater.state == Updater.State.AVAILABLE:
+		primary = _add_button(actions, "Baixar e Instalar", _updater.install)
+		_add_button(actions, "Voltar", back)
+	else:
+		primary = _add_button(actions, "Voltar", back)
 	primary.grab_focus()
 
 

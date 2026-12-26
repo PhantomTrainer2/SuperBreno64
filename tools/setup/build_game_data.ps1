@@ -17,6 +17,8 @@ param(
     [Parameter(Mandatory)][string]$Msys2,
     [Parameter(Mandatory)][string]$Blender,
     [int]$Version = 1,
+    # Refaz so uma parte; a outra fica como esta em $Output
+    [ValidateSet('', 'core', 'models')][string]$Only = '',
     [string]$Work = (Join-Path $env:ProgramData 'SuperBreno64\build')
 )
 
@@ -63,7 +65,9 @@ function Copy-CoreLog {
 
 function Update-Progress {
     Copy-CoreLog
-    Set-Progress (2 + 50 * [Math]::Min($script:coreLines / $CORE_LINES, 1) + 36 * $script:converted) 'construir'
+    $done = [Math]::Min($script:coreLines / $CORE_LINES, 1)
+    $done = switch ($Only) { 'core' { $done } 'models' { $script:converted } default { (50 * $done + 36 * $script:converted) / 86 } }
+    Set-Progress (2 + 86 * $done) 'construir'
 }
 
 function Remove-Work {
@@ -101,39 +105,47 @@ try {
     $env:MSYSTEM = 'MINGW64'
     $env:OS = 'Windows_NT' # O Makefile detecta o Windows por esta variavel
     $env:SM64_SOURCE = $source
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'build_core.sh') $Work
-    $core = Start-Process (Join-Path $Msys2 'usr\bin\bash.exe') @('-l', "$Work\build_core.sh".Replace('\', '/')) -PassThru -WindowStyle Hidden -RedirectStandardOutput $coreLog
-    $null = $core.Handle # Sem isto o PowerShell 5.1 perde o codigo de saida
-
-    $env:SMO_EXTRACTED = Join-Path $Work 'extracted'
-    $env:SMO_OUTPUT = Join-Path $Work 'converted'
-    $env:SM64EX_DIR = $source
-    # Uma configuracao so para isto: nao mexe na do Blender do jogador. Ele ignora a pasta se ela nao existir
-    $env:BLENDER_USER_RESOURCES = Join-Path $Work 'blender'
-    New-Item -ItemType Directory -Force $env:SMO_OUTPUT, $env:BLENDER_USER_RESOURCES | Out-Null
-    Invoke-Tool 'A extracao do Odyssey' $python (@('-I', (Join-Path $PSScriptRoot 'smo\extract_szs.py'), '--romfs', $RomFs, '--out', $env:SMO_EXTRACTED) + $archives)
-    Write-Log ('-- Odyssey extraido em {0:n0} s' -f $clock.Elapsed.TotalSeconds)
-    $script:converted = 0.1
-    Update-Progress
-    Invoke-Tool 'A instalacao do io_scene_bfres' $Blender @('--command', 'extension', 'install-file', '--repo', 'user_default', '--enable', (Join-Path $PSScriptRoot 'io_scene_bfres.zip'))
-    if (-not (Test-Path (Join-Path $env:BLENDER_USER_RESOURCES 'extensions\user_default\io_scene_bfres'))) { throw 'O Blender nao instalou o io_scene_bfres.' }
-    $models = @(& $python -I (Join-Path $PSScriptRoot 'smo\list_models.py') | ForEach-Object { ($_ -split ' ')[0] })
-    Invoke-Tool 'A conversao dos modelos' $Blender (@('-b', '--python-exit-code', '1', '--python', (Join-Path $PSScriptRoot 'smo\convert.py'), '--') + $models) {
-        if ($args[0] -match '\.glb: ') { $script:converted += 0.8 / $models.Count }
-        Update-Progress
+    if ($Only -ne 'models') {
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'build_core.sh') $Work
+        $core = Start-Process (Join-Path $Msys2 'usr\bin\bash.exe') @('-l', "$Work\build_core.sh".Replace('\', '/')) -PassThru -WindowStyle Hidden -RedirectStandardOutput $coreLog
+        $null = $core.Handle # Sem isto o PowerShell 5.1 perde o codigo de saida
     }
-    Invoke-Tool 'A conversao das texturas' $Blender @('-b', '--python-exit-code', '1', '--python', (Join-Path $PSScriptRoot 'smo\detail.py'))
-    $script:converted = 1
-    Write-Log ('-- modelos convertidos em {0:n0} s' -f $clock.Elapsed.TotalSeconds)
-    while (-not $core.WaitForExit(500)) { Update-Progress }
-    Update-Progress
-    if ($core.ExitCode -ne 0) { throw "A compilacao do core falhou (codigo $($core.ExitCode))." }
-    Write-Log ('-- core pronto em {0:n0} s' -f $clock.Elapsed.TotalSeconds)
 
-    Set-Progress 88 'cozinhar'
-    $cooked = Join-Path $Work 'smo'
-    Invoke-Tool 'A preparacao dos arquivos' $Game @('--headless', '--', "--cook=$($env:SMO_OUTPUT)", "--out=$cooked") {
-        if ($args[0] -match '^preparado (\d+)/(\d+)') { Set-Progress (88 + 10 * $Matches[1] / $Matches[2]) 'cozinhar' }
+    if ($Only -ne 'core') {
+        $env:SMO_EXTRACTED = Join-Path $Work 'extracted'
+        $env:SMO_OUTPUT = Join-Path $Work 'converted'
+        $env:SM64EX_DIR = $source
+        # Uma configuracao so para isto: nao mexe na do Blender do jogador. Ele ignora a pasta se ela nao existir
+        $env:BLENDER_USER_RESOURCES = Join-Path $Work 'blender'
+        New-Item -ItemType Directory -Force $env:SMO_OUTPUT, $env:BLENDER_USER_RESOURCES | Out-Null
+        Invoke-Tool 'A extracao do Odyssey' $python (@('-I', (Join-Path $PSScriptRoot 'smo\extract_szs.py'), '--romfs', $RomFs, '--out', $env:SMO_EXTRACTED) + $archives)
+        Write-Log ('-- Odyssey extraido em {0:n0} s' -f $clock.Elapsed.TotalSeconds)
+        $script:converted = 0.1
+        Update-Progress
+        Invoke-Tool 'A instalacao do io_scene_bfres' $Blender @('--command', 'extension', 'install-file', '--repo', 'user_default', '--enable', (Join-Path $PSScriptRoot 'io_scene_bfres.zip'))
+        if (-not (Test-Path (Join-Path $env:BLENDER_USER_RESOURCES 'extensions\user_default\io_scene_bfres'))) { throw 'O Blender nao instalou o io_scene_bfres.' }
+        $models = @(& $python -I (Join-Path $PSScriptRoot 'smo\list_models.py') | ForEach-Object { ($_ -split ' ')[0] })
+        Invoke-Tool 'A conversao dos modelos' $Blender (@('-b', '--python-exit-code', '1', '--python', (Join-Path $PSScriptRoot 'smo\convert.py'), '--') + $models) {
+            if ($args[0] -match '\.glb: ') { $script:converted += 0.8 / $models.Count }
+            Update-Progress
+        }
+        Invoke-Tool 'A conversao das texturas' $Blender @('-b', '--python-exit-code', '1', '--python', (Join-Path $PSScriptRoot 'smo\detail.py'))
+        $script:converted = 1
+        Write-Log ('-- modelos convertidos em {0:n0} s' -f $clock.Elapsed.TotalSeconds)
+    }
+    if ($core) {
+        while (-not $core.WaitForExit(500)) { Update-Progress }
+        Update-Progress
+        if ($core.ExitCode -ne 0) { throw "A compilacao do core falhou (codigo $($core.ExitCode))." }
+        Write-Log ('-- core pronto em {0:n0} s' -f $clock.Elapsed.TotalSeconds)
+    }
+
+    if ($Only -ne 'core') {
+        Set-Progress 88 'cozinhar'
+        $cooked = Join-Path $Work 'smo'
+        Invoke-Tool 'A preparacao dos arquivos' $Game @('--headless', '--', "--cook=$($env:SMO_OUTPUT)", "--out=$cooked") {
+            if ($args[0] -match '^preparado (\d+)/(\d+)') { Set-Progress (88 + 10 * $Matches[1] / $Matches[2]) 'cozinhar' }
+        }
     }
 
     # O manifesto sai primeiro e volta por ultimo: sem ele, o jogo sabe que falta algo
@@ -141,12 +153,16 @@ try {
     $manifest = Join-Path $Output 'setup.json'
     $target = Join-Path $Output 'smo'
     if (Test-Path -LiteralPath $manifest) { Remove-Item -LiteralPath $manifest -Force }
-    if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
-    Copy-Item -LiteralPath $cooked $target -Recurse
-    Copy-Item -LiteralPath (Join-Path $source 'build\us_headless\libsm64_core.dll') $Output -Force
+    if ($Only -ne 'core') {
+        if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
+        Copy-Item -LiteralPath $cooked $target -Recurse
+    }
+    if ($Only -ne 'models') { Copy-Item -LiteralPath (Join-Path $source 'build\us_headless\libsm64_core.dll') $Output -Force }
     $files = [ordered]@{ 'libsm64_core.dll' = (Get-Item -LiteralPath (Join-Path $Output 'libsm64_core.dll')).Length }
     Get-ChildItem -LiteralPath $target -File | ForEach-Object { $files["smo/$($_.Name)"] = $_.Length }
-    $json = @{ version = $Version; files = $files } | ConvertTo-Json
+    # De que versao sao as partes: GameFiles.find_problem compara com parts.json a cada abertura
+    $parts = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'parts.json')) | ConvertFrom-Json
+    $json = @{ version = $Version; parts = $parts; files = $files } | ConvertTo-Json
     [IO.File]::WriteAllText($manifest, $json, (New-Object Text.UTF8Encoding $false))
     Write-Log ('-- tudo pronto em {0:n0} s' -f $clock.Elapsed.TotalSeconds)
     Set-Progress 99 'limpar'
