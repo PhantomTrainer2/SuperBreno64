@@ -192,6 +192,8 @@ void SM64Runtime::read_tick(bool p_area_changed) {
 		c.focus = to_vector(snapshot.focus);
 		c.fov = snapshot.fov;
 		c.roll = snapshot.roll * ANGLE;
+		c.free = snapshot.flags & SM64_CAMERA_FREE;
+		c.first_person = snapshot.flags & SM64_CAMERA_FIRST_PERSON;
 		const Vector3 direction = c.position.direction_to(c.focus);
 		const Vector3 previous_direction = camera[0].position.direction_to(camera[0].focus);
 		if (p_area_changed || !camera[0].valid ||
@@ -807,6 +809,23 @@ Array SM64Runtime::get_objects() const {
 
 // Interface
 
+// p_look: radians to turn in the next tick, right and up
+void SM64Runtime::set_camera(bool p_modern, const Vector2 &p_look, bool p_recenter) {
+	if (!core.is_loaded()) {
+		return;
+	}
+	SM64CameraControl control = {};
+	control.mode = p_modern ? SM64_CAMERA_MODERN : SM64_CAMERA_CLASSIC;
+	control.yaw = static_cast<int16_t>(CLAMP(p_look.x, -1.5f, 1.5f) / ANGLE);
+	control.pitch = static_cast<int16_t>(CLAMP(p_look.y, -1.5f, 1.5f) / ANGLE);
+	control.recenter = p_recenter;
+	core.set_camera(&control);
+}
+
+bool SM64Runtime::set_pause_option(int p_selection, int p_camera_option) {
+	return core.is_loaded() && core.set_pause_option(p_selection, p_camera_option) == SM64_BRIDGE_OK;
+}
+
 Dictionary SM64Runtime::get_ui_state() {
 	SM64UiState state = {};
 	state.dialog_id = -1;
@@ -860,6 +879,94 @@ bool SM64Runtime::place_mario(const Vector3 &p_position) {
 
 bool SM64Runtime::warp(int p_level, int p_area, int p_node) {
 	return core.is_loaded() && core.warp(p_level, p_area, p_node) == SM64_BRIDGE_OK;
+}
+
+// Playing together. The bytes are SM64Progress: every player runs the same core.
+
+PackedByteArray SM64Runtime::get_progress() {
+	PackedByteArray bytes;
+	SM64Progress progress;
+	if (core.is_loaded() && core.get_progress(&progress) == SM64_BRIDGE_OK) {
+		bytes.resize(sizeof(progress));
+		memcpy(bytes.ptrw(), &progress, sizeof(progress));
+	}
+	return bytes;
+}
+
+bool SM64Runtime::merge_progress(const PackedByteArray &p_progress) {
+	SM64Progress progress;
+	if (!core.is_loaded() || p_progress.size() != sizeof(progress)) {
+		return false;
+	}
+	memcpy(&progress, p_progress.ptr(), sizeof(progress));
+	return core.merge_progress(&progress) == 1;
+}
+
+bool SM64Runtime::step_aside(int p_side) {
+	return core.is_loaded() && core.step_aside(p_side) == SM64_BRIDGE_OK;
+}
+
+bool SM64Runtime::set_rules(const Dictionary &p_rules) {
+	SM64Rules rules;
+	rules.level_num = p_rules.get("level_num", 0);
+	rules.act = p_rules.get("act", 0);
+	rules.star = p_rules.get("star", SM64_STAR_ANY);
+	rules.flags = static_cast<uint32_t>(static_cast<int>(p_rules.get("flags", 0)));
+	return core.is_loaded() && core.set_rules(&rules) == SM64_BRIDGE_OK;
+}
+
+void SM64Runtime::set_rivals(const PackedInt32Array &p_ids, const PackedVector3Array &p_positions) {
+	SM64Rival rivals[SM64_MAX_RIVALS];
+	const int count = static_cast<int>(MIN(MIN(p_ids.size(), p_positions.size()), SM64_MAX_RIVALS));
+	for (int i = 0; i < count; i++) {
+		const Vector3 position = p_positions[i] / SCALE;
+		rivals[i] = { p_ids[i], { static_cast<float>(position.x), static_cast<float>(position.y), static_cast<float>(position.z) } };
+	}
+	if (core.is_loaded()) {
+		core.set_rivals(rivals, count);
+	}
+}
+
+Dictionary SM64Runtime::take_hits() {
+	Dictionary hits;
+	SM64Hit list[SM64_MAX_RIVALS];
+	const int count = core.is_loaded() ? core.take_hits(list, SM64_MAX_RIVALS) : 0;
+	for (int i = 0; i < count; i++) {
+		hits[list[i].id] = list[i].damage;
+	}
+	return hits;
+}
+
+bool SM64Runtime::receive_hit(const Vector3 &p_from, int p_damage) {
+	const Vector3 position = p_from / SCALE;
+	const float from[3] = { static_cast<float>(position.x), static_cast<float>(position.y), static_cast<float>(position.z) };
+	return core.is_loaded() && core.receive_hit(from, p_damage) == 1;
+}
+
+Dictionary SM64Runtime::get_location() {
+	Dictionary d;
+	SM64Location location;
+	if (core.is_loaded() && core.get_location(&location) == SM64_BRIDGE_OK) {
+		d["level_num"] = location.level_num;
+		d["area_index"] = location.area_index;
+		d["act"] = location.act;
+		d["entry_area"] = location.entry_area;
+		d["entry_node"] = location.entry_node;
+	}
+	return d;
+}
+
+bool SM64Runtime::join(const Dictionary &p_location, const Vector3 &p_position) {
+	SM64Location location;
+	location.level_num = p_location.get("level_num", 0);
+	location.area_index = p_location.get("area_index", 0);
+	location.act = p_location.get("act", 0);
+	location.entry_area = p_location.get("entry_area", 0);
+	location.entry_node = p_location.get("entry_node", 0);
+	location.side = p_location.get("side", 0);
+	const Vector3 position = p_position / SCALE;
+	const float pos[3] = { static_cast<float>(position.x), static_cast<float>(position.y), static_cast<float>(position.z) };
+	return core.is_loaded() && core.join(&location, pos) == SM64_BRIDGE_OK;
 }
 
 // Audio
@@ -929,8 +1036,21 @@ void SM64Runtime::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("get_ui_state"), &SM64Runtime::get_ui_state);
 	ClassDB::bind_method(D_METHOD("get_text", "kind", "index"), &SM64Runtime::get_text, DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("is_camera_free"), &SM64Runtime::is_camera_free);
+	ClassDB::bind_method(D_METHOD("is_first_person"), &SM64Runtime::is_first_person);
+	ClassDB::bind_method(D_METHOD("set_camera", "modern", "look", "recenter"), &SM64Runtime::set_camera);
+	ClassDB::bind_method(D_METHOD("set_pause_option", "selection", "camera_option"), &SM64Runtime::set_pause_option);
 	ClassDB::bind_method(D_METHOD("get_course_progress", "course"), &SM64Runtime::get_course_progress);
+	ClassDB::bind_method(D_METHOD("get_progress"), &SM64Runtime::get_progress);
+	ClassDB::bind_method(D_METHOD("merge_progress", "progress"), &SM64Runtime::merge_progress);
+	ClassDB::bind_method(D_METHOD("get_location"), &SM64Runtime::get_location);
+	ClassDB::bind_method(D_METHOD("join", "location", "position"), &SM64Runtime::join);
 	ClassDB::bind_method(D_METHOD("place_mario", "position"), &SM64Runtime::place_mario);
+	ClassDB::bind_method(D_METHOD("step_aside", "side"), &SM64Runtime::step_aside);
+	ClassDB::bind_method(D_METHOD("set_rules", "rules"), &SM64Runtime::set_rules);
+	ClassDB::bind_method(D_METHOD("set_rivals", "ids", "positions"), &SM64Runtime::set_rivals);
+	ClassDB::bind_method(D_METHOD("take_hits"), &SM64Runtime::take_hits);
+	ClassDB::bind_method(D_METHOD("receive_hit", "from", "damage"), &SM64Runtime::receive_hit);
 	ClassDB::bind_method(D_METHOD("warp", "level", "area", "node"), &SM64Runtime::warp);
 	ClassDB::bind_method(D_METHOD("push_audio", "playback"), &SM64Runtime::push_audio);
 	ClassDB::bind_method(D_METHOD("discard_audio"), &SM64Runtime::discard_audio);
@@ -973,4 +1093,14 @@ void SM64Runtime::_bind_methods() {
 
 	BIND_CONSTANT(OBJECT_ORIGINAL);
 	BIND_CONSTANT(OBJECT_HIDDEN);
+
+	BIND_CONSTANT(ENTRY_AREA);
+	BIND_CONSTANT(ENTRY_NODE);
+	BIND_CONSTANT(STAR_ANY);
+	BIND_CONSTANT(STAR_NONE);
+	BIND_CONSTANT(FATAL_DAMAGE);
+	BIND_CONSTANT(RULE_FIGHT);
+	BIND_CONSTANT(RULE_TOUCH);
+	BIND_CONSTANT(RULE_SAFE);
+	BIND_CONSTANT(RULE_SPECTATE);
 }

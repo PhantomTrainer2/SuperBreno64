@@ -1,6 +1,6 @@
 extends Node
 ## Validacao automatica, usada por tools/run_godot_test.ps1:
-##   godot --path godot_project -- --test [--scenario=garden|tour|restart|controls|showcase|moves|levels|doors|actions|hud] [--shot=arquivo.png]
+##   godot --path godot_project -- --test [--scenario=garden|tour|restart|controls|showcase|moves|levels|doors|actions|hud|menu|mp|versus|binds|caps|camera] [--shot=arquivo.png]
 ## Imprime as metricas, salva uma captura e sai com 0 se tudo passar.
 
 const WARMUP_SECONDS := 2.0
@@ -36,6 +36,8 @@ func _enter_tree() -> void:
 	OS.add_logger(_script_errors)
 	main = get_parent()
 	main.save_dir = "user://sm64_save_test"
+	main.follow_focus = false
+	Settings.persistent = false
 
 
 func _ready() -> void:
@@ -49,10 +51,8 @@ func _ready() -> void:
 	await get_tree().process_frame
 	match scenario:
 		"garden": await _run_garden()
-		"tour", "showcase", "moves", "levels", "doors", "actions", "hud":
-			var bot: Node = load("res://scripts/test_%s.gd" % scenario).new()
-			add_child(bot)
-			await bot.run(self)
+		"tour", "showcase", "moves", "levels", "doors", "actions", "hud", "menu", "mp", "versus", "binds", "caps", "camera", "debug", "security":
+			await _run_script("test_%s.gd" % scenario)
 		"restart": await _run_restart()
 		"controls": await _run_controls()
 		_: check(false, "cenario desconhecido")
@@ -68,6 +68,11 @@ func _process(_delta: float) -> void:
 		_frame_times.append((now - _last_frame) / 1000.0)
 	_worst_frame = maxf(_worst_frame, (now - _last_frame) / 1000.0)
 	_last_frame = now
+
+
+## O menu e a partida em grupo comecam na tela inicial.
+func starts_playing() -> bool:
+	return get_option("scenario", "garden") not in ["menu", "mp", "versus", "security"]
 
 
 func check(ok: bool, what: String) -> bool:
@@ -113,9 +118,21 @@ func mark() -> void:
 	_marked_underruns = main.audio.get_underruns()
 
 
+func get_worst_frame() -> float:
+	return _worst_frame
+
+
 func report_hitches(where: String) -> void:
 	print("  %s: pior quadro %.1f ms, %d falhas de audio" % [
 		where, _worst_frame, main.audio.get_underruns() - _marked_underruns])
+
+
+## Um botao da pausa pelo nome, ou null.
+func find_pause_button(text: String) -> Button:
+	for button: Button in main.hud.pause._buttons:
+		if button.get_meta(&"id", "") == text:
+			return button
+	return null
 
 
 func capture(path: String) -> void:
@@ -160,6 +177,16 @@ func _run_garden() -> void:
 
 
 ## Eventos de teclado de verdade, pelo mesmo caminho de quem joga.
+func _run_script(file: String) -> void:
+	var script: GDScript = load("res://scripts/" + file)
+	# Sem isto, um erro de sintaxe deixaria a janela aberta ate o limite de tempo
+	if not check(script != null and script.can_instantiate(), "%s carregado" % file):
+		return
+	var bot: Node = script.new()
+	add_child(bot)
+	await bot.run(self)
+
+
 func _run_controls() -> void:
 	var runtime := main.runtime
 	main.input_override = Callable()
@@ -190,23 +217,18 @@ func _run_controls() -> void:
 	await wait(1.0)
 	check(yaw.angle_to(runtime.get_camera_transform(1.0).basis.z) > 0.2, "seta gira a camera")
 
-	var pad := InputEventJoypadButton.new()
-	pad.button_index = JOY_BUTTON_A
-	pad.pressed = true
-	Input.parse_input_event(pad)
-	check(await _wait_for_action("JUMP"), "botao A do controle pula")
-	await wait(1.0)
+	_send_key(KEY_ESCAPE, true)
+	await wait(0.2)
+	_send_key(KEY_ESCAPE, false)
+	await wait(0.5)
+	check(runtime.get_ui_state().menu != SM64Runtime.MENU_NONE, "Esc pausa")
+	_send_key(KEY_ESCAPE, true)
+	await wait(0.2)
+	_send_key(KEY_ESCAPE, false)
+	await wait(0.5)
+	check(runtime.get_ui_state().menu == SM64Runtime.MENU_NONE, "Esc despausa")
 
-	_send_key(KEY_ENTER, true)
-	await wait(0.2)
-	_send_key(KEY_ENTER, false)
-	await wait(0.5)
-	check(runtime.get_ui_state().menu != SM64Runtime.MENU_NONE, "Enter pausa")
-	_send_key(KEY_ENTER, true)
-	await wait(0.2)
-	_send_key(KEY_ENTER, false)
-	await wait(0.5)
-	check(runtime.get_ui_state().menu == SM64Runtime.MENU_NONE, "Enter despausa")
+	await _run_script("test_gamepad.gd")
 
 	# A agua, vista da margem do fosso
 	main.input_override = pilot.get_input

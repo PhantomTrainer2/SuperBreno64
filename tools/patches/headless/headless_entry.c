@@ -30,6 +30,13 @@ const LevelScript headless_direct_boot[] = {
     EXIT_AND_EXECUTE(/*seg*/ 0x15, _scriptsSegmentRomStart, _scriptsSegmentRomEnd, level_main_scripts_entry),
 };
 
+// Without the title screen, a game over goes back to the castle with new lives.
+const LevelScript headless_game_over[] = {
+    CALL(/*arg*/ 0, /*func*/ headless_boot_mode),
+    JUMP_IF(/*op*/ OP_NEQ, /*arg*/ 0, headless_direct_boot),
+    EXIT_AND_EXECUTE(/*seg*/ 0x14, _introSegmentRomStart, _introSegmentRomEnd, level_intro_entry_3),
+};
+
 // EXIT_AND_EXECUTE needs a stack frame, which only EXECUTE creates.
 const LevelScript headless_run_direct_boot[] = {
     EXECUTE(/*seg*/ 0x14, NULL, NULL, headless_direct_boot),

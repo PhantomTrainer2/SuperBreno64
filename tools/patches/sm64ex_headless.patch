@@ -113,8 +113,142 @@ index 9012456..311c0e5 100644
  # Source code
  $(BUILD_DIR)/levels/%/leveldata.o: OPT_FLAGS := -g
  $(BUILD_DIR)/actors/%.o: OPT_FLAGS := -g
+diff --git a/levels/scripts.c b/levels/scripts.c
+index 972c9ad..71dc99f 100644
+--- a/levels/scripts.c
++++ b/levels/scripts.c
+@@ -31,6 +31,9 @@
+ 
+ #include "levels/menu/header.h"
+ #include "levels/intro/header.h"
++#ifdef HEADLESS_DLL
++#include "pc/headless/headless_hooks.h"
++#endif
+ 
+ #include "level_headers.h"
+ 
+@@ -139,7 +142,11 @@ static const LevelScript script_L3[] = {
+ };
+ 
+ static const LevelScript script_L4[] = {
++#ifdef HEADLESS_DLL
++    EXIT_AND_EXECUTE(/*seg*/ 0x14, _introSegmentRomStart, _introSegmentRomEnd, headless_game_over),
++#else
+     EXIT_AND_EXECUTE(/*seg*/ 0x14, _introSegmentRomStart, _introSegmentRomEnd, level_intro_entry_3),
++#endif
+ };
+ 
+ static const LevelScript script_L5[] = {
+diff --git a/src/game/behavior_actions.c b/src/game/behavior_actions.c
+index b40408b..91a3e1d 100644
+--- a/src/game/behavior_actions.c
++++ b/src/game/behavior_actions.c
+@@ -43,6 +43,9 @@
+ #include "spawn_object.h"
+ #include "spawn_sound.h"
+ #include "thread6.h"
++#ifdef HEADLESS_DLL
++#include "pc/headless/headless_hooks.h"
++#endif
+ 
+ #define o gCurrentObject
+ 
+diff --git a/src/game/behaviors/sparkle_spawn_star.inc.c b/src/game/behaviors/sparkle_spawn_star.inc.c
+index b660870..c4ad335 100644
+--- a/src/game/behaviors/sparkle_spawn_star.inc.c
++++ b/src/game/behaviors/sparkle_spawn_star.inc.c
+@@ -16,6 +16,12 @@ void bhv_spawned_star_init(void) {
+     s32 sp24;
+     if (!(o->oInteractionSubtype & INT_SUBTYPE_NO_EXIT))
+         o->oBehParams = o->parentObj->oBehParams;
++#ifdef HEADLESS_DLL
++    if (headless_is_star_hidden(o->oBehParams)) {
++        mark_obj_for_deletion(o);
++        return;
++    }
++#endif
+     sp24 = (o->oBehParams >> 24) & 0xFF;
+     if (bit_shift_left(sp24) & save_file_get_star_flags(gCurrSaveFileNum - 1, gCurrCourseNum - 1))
+         cur_obj_set_model(MODEL_TRANSPARENT_STAR);
+@@ -54,6 +60,12 @@ void slow_star_rotation(void) {
+ }
+ 
+ void bhv_spawned_star_loop(void) {
++#ifdef HEADLESS_DLL
++    // Hidden by its init, in this same frame: must not stop time for its cutscene
++    if (o->activeFlags == ACTIVE_FLAG_DEACTIVATED) {
++        return;
++    }
++#endif
+     if (o->oAction == 0) {
+         if (o->oTimer == 0) {
+             cutscene_object(CUTSCENE_STAR_SPAWN, o);
+diff --git a/src/game/behaviors/spawn_star.inc.c b/src/game/behaviors/spawn_star.inc.c
+index 9a194a5..44e5873 100644
+--- a/src/game/behaviors/spawn_star.inc.c
++++ b/src/game/behaviors/spawn_star.inc.c
+@@ -15,6 +15,12 @@ static struct ObjectHitbox sCollectStarHitbox = {
+ void bhv_collect_star_init(void) {
+     s8 starId;
+     u8 currentLevelStarFlags;
++#ifdef HEADLESS_DLL
++    if (headless_is_star_hidden(o->oBehParams)) {
++        mark_obj_for_deletion(o);
++        return;
++    }
++#endif
+ 
+     starId = (o->oBehParams >> 24) & 0xFF;
+     currentLevelStarFlags = save_file_get_star_flags(gCurrSaveFileNum - 1, gCurrCourseNum - 1);
+@@ -37,6 +43,12 @@ void bhv_collect_star_loop(void) {
+ }
+ 
+ void bhv_star_spawn_init(void) {
++#ifdef HEADLESS_DLL
++    if (headless_is_star_hidden(o->oBehParams)) {
++        mark_obj_for_deletion(o);
++        return;
++    }
++#endif
+     o->oMoveAngleYaw = atan2s(o->oHomeZ - o->oPosZ, o->oHomeX - o->oPosX);
+     o->oStarSpawnDisFromHome = sqrtf(sqr(o->oHomeX - o->oPosX) + sqr(o->oHomeZ - o->oPosZ));
+     o->oVelY = (o->oHomeY - o->oPosY) / 30.0f;
+diff --git a/src/game/camera.c b/src/game/camera.c
+index bde0662..4691009 100644
+--- a/src/game/camera.c
++++ b/src/game/camera.c
+@@ -29,6 +29,9 @@
+ #include "engine/graph_node.h"
+ #include "level_table.h"
+ #include "pc/configfile.h"
++#ifdef HEADLESS_DLL
++#include "pc/headless/headless_hooks.h"
++#endif
+ 
+ #define CBUTTON_MASK (U_CBUTTONS | D_CBUTTONS | L_CBUTTONS | R_CBUTTONS)
+ 
+@@ -3241,6 +3244,9 @@ void update_camera(struct Camera *c) {
+     update_lakitu(c);
+ 
+     gLakituState.lastFrameAction = sMarioCamState->action;
++#ifdef HEADLESS_DLL
++    headless_update_camera(c, (sStatusFlags & CAM_FLAG_FRAME_AFTER_CAM_INIT) != 0);
++#endif
+ }
+ 
+ /**
+@@ -3559,6 +3565,9 @@ void update_graph_node_camera(struct GraphNodeCamera *gc) {
+     gc->rollScreen = gLakituState.roll;
+     vec3f_copy(gc->pos, gLakituState.pos);
+     vec3f_copy(gc->focus, gLakituState.focus);
++#ifdef HEADLESS_DLL
++    headless_place_camera(gc);
++#endif
+     zoom_out_if_paused_and_outside(gc);
+ }
+ 
 diff --git a/src/game/level_update.c b/src/game/level_update.c
-index 72a6a60..f836754 100644
+index 72a6a60..04f77c2 100644
 --- a/src/game/level_update.c
 +++ b/src/game/level_update.c
 @@ -34,6 +34,9 @@
@@ -127,7 +261,26 @@ index 72a6a60..f836754 100644
  
  #define PLAY_MODE_NORMAL 0
  #define PLAY_MODE_PAUSED 2
-@@ -989,6 +992,14 @@ s32 play_mode_normal(void) {
+@@ -614,6 +617,18 @@ s16 music_changed_through_warp(s16 arg) {
+  * Set the current warp type and destination level/area/node.
+  */
+ void initiate_warp(s16 destLevel, s16 destArea, s16 destWarpNode, s32 arg3) {
++#ifdef HEADLESS_DLL
++    if (headless_lock_warp(&destLevel, &destArea, &destWarpNode)) {
++        disable_warp_checkpoint();
++        gSavedCourseNum = COURSE_NONE;
++        sWarpDest.type = WARP_TYPE_CHANGE_LEVEL;
++        sWarpDest.levelNum = destLevel;
++        sWarpDest.areaIdx = destArea;
++        sWarpDest.nodeId = destWarpNode;
++        sWarpDest.arg = 0;
++        return;
++    }
++#endif
+     if (destWarpNode >= WARP_NODE_CREDITS_MIN) {
+         sWarpDest.type = WARP_TYPE_CHANGE_LEVEL;
+     } else if (destLevel != gCurrLevelNum) {
+@@ -989,6 +1004,14 @@ s32 play_mode_normal(void) {
  
      initiate_painting_warp();
      initiate_delayed_warp();
@@ -165,6 +318,20 @@ index 4946508..517ef6d 100644
 +    return 0;
 +}
 +#endif
+diff --git a/src/game/obj_behaviors.c b/src/game/obj_behaviors.c
+index 601c45f..7e24591 100644
+--- a/src/game/obj_behaviors.c
++++ b/src/game/obj_behaviors.c
+@@ -31,6 +31,9 @@
+ #include "save_file.h"
+ #include "spawn_object.h"
+ #include "spawn_sound.h"
++#ifdef HEADLESS_DLL
++#include "pc/headless/headless_hooks.h"
++#endif
+ 
+ /**
+  * @file obj_behaviors.c
 diff --git a/src/game/rendering_graph_node.c b/src/game/rendering_graph_node.c
 index d5bf577..9931b17 100644
 --- a/src/game/rendering_graph_node.c
@@ -219,10 +386,33 @@ index d5bf577..9931b17 100644
                                               node->shadowSolidity, node->shadowType);
          if (shadowList != NULL) {
 diff --git a/src/menu/star_select.c b/src/menu/star_select.c
-index 08b988e..5669787 100644
+index 08b988e..b410051 100644
 --- a/src/menu/star_select.c
 +++ b/src/menu/star_select.c
-@@ -441,3 +441,10 @@ s32 lvl_update_obj_and_load_act_button_actions(UNUSED s32 arg, UNUSED s32 unused
+@@ -19,6 +19,9 @@
+ #include "star_select.h"
+ #include "text_strings.h"
+ #include "prevent_bss_reordering.h"
++#ifdef HEADLESS_DLL
++#include "pc/headless/headless_hooks.h"
++#endif
+ 
+ /**
+  * @file star_select.c
+@@ -414,6 +417,12 @@ s32 lvl_init_act_selector_values_and_stars(UNUSED s32 arg, UNUSED s32 unused) {
+  * Also updates objects and returns act number selected after is chosen.
+  */
+ s32 lvl_update_obj_and_load_act_button_actions(UNUSED s32 arg, UNUSED s32 unused) {
++#ifdef HEADLESS_DLL
++    if (headless_get_forced_act() != 0) {
++        gDialogCourseActNum = headless_get_forced_act();
++        return gDialogCourseActNum;
++    }
++#endif
+     if (sActSelectorMenuTimer >= 11) {
+         // If any of these buttons are pressed, play sound and go to course act
+ #ifndef VERSION_EU
+@@ -441,3 +450,10 @@ s32 lvl_update_obj_and_load_act_button_actions(UNUSED s32 arg, UNUSED s32 unused
      sActSelectorMenuTimer++;
      return sLoadedActNum;
  }

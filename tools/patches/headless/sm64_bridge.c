@@ -1,6 +1,7 @@
 // Implementation of the public API in gdextension/include/sm64_bridge.h.
 // Replaces pc_main.c in the headless build.
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,6 +21,7 @@
 #include "game/level_update.h"
 #include "game/main.h"
 #include "game/memory.h"
+#include "game/object_helpers.h"
 #include "game/object_list_processor.h"
 #include "game/save_file.h"
 #include "game/segment2.h"
@@ -29,6 +31,7 @@
 #include "dialog_ids.h"
 #include "level_table.h"
 #include "object_fields.h"
+#include "surface_terrains.h"
 #include "text_strings.h"
 
 #include "../cliopts.h"
@@ -36,6 +39,8 @@
 #include "../gfx/gfx_pc.h"
 
 #include "headless_internal.h"
+
+extern struct SaveBuffer gSaveBuffer; // save_file.c
 
 _Static_assert(SM64_BUTTON_A == A_BUTTON && SM64_BUTTON_B == B_BUTTON && SM64_BUTTON_Z == Z_TRIG
                    && SM64_BUTTON_START == START_BUTTON && SM64_BUTTON_L == L_TRIG
@@ -172,14 +177,90 @@ static void apply_placement(void) {
     set_mario_action(gMarioState, ACT_FREEFALL, 0);
 }
 
-static void step_game(void) {
+// Joining another player
+
+#define WARP_TYPE_NOT_WARPING 0 // level_update.c
+// Positions come from the network, and collision code turns them into s16
+#define MAX_JOIN_COORDINATE 32000.0f
+
+static s16 sPendingWarp[3];
+static SM64Location sJoin;
+static f32 sJoinPos[3];
+static s32 sJoinTimer = 0; // ticks left to get there; 0 = not joining
+
+// Beside the other player rather than inside them, if there is room. Returns
+// false if they are above the void.
+static bool find_join_spot(Vec3f out) {
+    const f32 distance = 150.0f, maxStep = 80.0f;
+    struct Surface *floor;
+    const f32 height = find_floor(sJoinPos[0], sJoinPos[1] + 80.0f, sJoinPos[2], &floor);
+
+    if (floor == NULL || floor->type == SURFACE_DEATH_PLANE) {
+        return false;
+    }
+    vec3f_copy(out, sJoinPos);
+    for (s32 i = 0; i < 8; i++) {
+        const s16 angle = (i + sJoin.side) * 0x2000;
+        f32 x = sJoinPos[0] + distance * coss(angle);
+        f32 y = height;
+        f32 z = sJoinPos[2] + distance * sins(angle);
+        struct Surface *spotFloor;
+        if (f32_find_wall_collision(&x, &y, &z, 60.0f, 50.0f) != 0) {
+            continue;
+        }
+        const f32 spotHeight = find_floor(x, height + maxStep, z, &spotFloor);
+        if (spotFloor != NULL && spotFloor->type != SURFACE_DEATH_PLANE && ABS(spotHeight - height) < maxStep) {
+            vec3f_set(out, x, spotHeight, z);
+            break;
+        }
+    }
+    return true;
+}
+
+static void apply_join(void) {
+    if (sJoinTimer == 0) {
+        return;
+    }
+    sJoinTimer--;
+    if (sPendingWarp[0] != 0 || sWarpDest.type != WARP_TYPE_NOT_WARPING || gCurrLevelNum != sJoin.level_num
+        || gCurrentArea == NULL || gCurrentArea->camera == NULL || gMarioObject == NULL
+        || gMarioState->action == ACT_UNINITIALIZED) {
+        return;
+    }
+    sJoinTimer = 0;
+    if (gAreaData[sJoin.area_index].unk04 == NULL) {
+        return; // This level has no such area
+    }
+    if (gCurrentArea->index != sJoin.area_index) {
+        // The other player got here through an instant warp; see check_instant_warp()
+        change_area(sJoin.area_index);
+        gMarioState->area = gCurrentArea;
+    }
+    Vec3f start;
+    vec3f_copy(start, gMarioState->pos);
+    if (!find_join_spot(sPlacement)) {
+        return;
+    }
+    sPendingPlacement = true;
     apply_placement();
+    warp_camera(gMarioState->pos[0] - start[0], gMarioState->pos[1] - start[1], gMarioState->pos[2] - start[2]);
+}
+
+s32 headless_get_forced_act(void) {
+    return sJoinTimer > 0 && gCurrLevelNum == sJoin.level_num ? sJoin.act : rules_get_act();
+}
+
+static void step_game(void) {
+    apply_join();
+    apply_placement();
+    rules_before_step();
     const f32 master = (f32) configMasterVolume / 127.0f;
     set_sequence_player_volume(SEQ_PLAYER_LEVEL, (f32) configMusicVolume / 127.0f * master);
     set_sequence_player_volume(SEQ_PLAYER_SFX, (f32) configSfxVolume / 127.0f * master);
     set_sequence_player_volume(SEQ_PLAYER_ENV, (f32) configEnvVolume / 127.0f * master);
 
     game_loop_one_iteration();
+    rules_after_step();
     thread6_rumble_loop(NULL);
     produce_audio();
 }
@@ -369,6 +450,8 @@ int32_t sm64_bridge_get_camera_state(SM64CameraSnapshot *out) {
         out->yaw = gCurrentArea->camera->yaw;
         out->mode = gCurrentArea->camera->mode;
         out->cutscene = gCurrentArea->camera->cutscene;
+        out->flags = (modern_camera_is_free() ? SM64_CAMERA_FREE : 0)
+                     | (out->mode == CAMERA_MODE_C_UP ? SM64_CAMERA_FIRST_PERSON : 0);
     }
     return SM64_BRIDGE_OK;
 }
@@ -592,6 +675,23 @@ static bool has_object(const BehaviorScript *behavior) {
     return false;
 }
 
+int32_t sm64_bridge_set_pause_option(int32_t selection, int32_t camera_option) {
+    SM64UiState ui;
+    const int32_t result = sm64_bridge_get_ui_state(&ui);
+    if (result != SM64_BRIDGE_OK) {
+        return result;
+    }
+    if (ui.menu != SM64_MENU_PAUSE_COURSE) {
+        return SM64_BRIDGE_ERR_NOT_AVAILABLE;
+    }
+    if (selection < 1 || selection > (ui.option_count > 0 ? ui.option_count : 1) || camera_option < 1 || camera_option > 2) {
+        return SM64_BRIDGE_ERR_INVALID_ARG;
+    }
+    gDialogLineNum = selection;
+    gDialogCameraAngleIndex = camera_option;
+    return SM64_BRIDGE_OK;
+}
+
 int32_t sm64_bridge_get_ui_state(SM64UiState *out) {
     if (out == NULL) {
         return SM64_BRIDGE_ERR_INVALID_ARG;
@@ -612,7 +712,8 @@ int32_t sm64_bridge_get_ui_state(SM64UiState *out) {
     out->course = gCurrCourseNum;
     out->act = gDialogCourseActNum;
 
-    if (gCurrentArea != NULL && gMarioObject == NULL && has_object(bhvActSelector)) {
+    if (gCurrentArea != NULL && gMarioObject == NULL && has_object(bhvActSelector)
+        && headless_get_forced_act() == 0) {
         s32 visible, selected;
         headless_get_star_select(&visible, &selected);
         out->menu = SM64_MENU_STAR_SELECT;
@@ -765,11 +866,150 @@ int32_t sm64_bridge_get_course_progress(int32_t course, int32_t *star_flags, int
     return SM64_BRIDGE_OK;
 }
 
+// Playing together
+
+// Each player loses and finds their own cap
+#define SHARED_SAVE_FLAGS \
+    (~(u32) (SAVE_FLAG_CAP_ON_GROUND | SAVE_FLAG_CAP_ON_KLEPTO | SAVE_FLAG_CAP_ON_UKIKI | SAVE_FLAG_CAP_ON_MR_BLIZZARD))
+
+_Static_assert(SM64_PROGRESS_COURSES == COURSE_COUNT && SM64_PROGRESS_SCORES == COURSE_STAGES_COUNT,
+               "SM64Progress must match the save file");
+
+int32_t sm64_bridge_get_progress(SM64Progress *out) {
+    if (out == NULL) {
+        return SM64_BRIDGE_ERR_INVALID_ARG;
+    }
+    memset(out, 0, sizeof(*out));
+    if (!has_state()) {
+        return SM64_BRIDGE_ERR_NOT_INITIALIZED;
+    }
+    const struct SaveFile *file = &gSaveBuffer.files[gCurrSaveFileNum - 1][0];
+    out->flags = file->flags & SHARED_SAVE_FLAGS;
+    memcpy(out->course_stars, file->courseStars, sizeof(out->course_stars));
+    memcpy(out->coin_scores, file->courseCoinScores, sizeof(out->coin_scores));
+    return SM64_BRIDGE_OK;
+}
+
+int32_t sm64_bridge_merge_progress(const SM64Progress *in) {
+    if (in == NULL) {
+        return SM64_BRIDGE_ERR_INVALID_ARG;
+    }
+    if (sState != BRIDGE_RUNNING) {
+        return SM64_BRIDGE_ERR_NOT_INITIALIZED;
+    }
+    struct SaveFile *file = &gSaveBuffer.files[gCurrSaveFileNum - 1][0];
+    const struct SaveFile before = *file;
+
+    file->flags |= in->flags & SHARED_SAVE_FLAGS;
+    // A key is spent when it opens its door
+    if (file->flags & SAVE_FLAG_UNLOCKED_BASEMENT_DOOR) {
+        file->flags &= ~SAVE_FLAG_HAVE_KEY_1;
+    }
+    if (file->flags & SAVE_FLAG_UNLOCKED_UPSTAIRS_DOOR) {
+        file->flags &= ~SAVE_FLAG_HAVE_KEY_2;
+    }
+    for (s32 i = 0; i < COURSE_COUNT; i++) {
+        file->courseStars[i] |= in->course_stars[i];
+    }
+    for (s32 i = 0; i < COURSE_STAGES_COUNT; i++) {
+        if (in->coin_scores[i] > file->courseCoinScores[i]) {
+            file->courseCoinScores[i] = in->coin_scores[i];
+        }
+    }
+    if (memcmp(&before, file, sizeof(before)) == 0) {
+        return 0;
+    }
+    file->flags |= SAVE_FLAG_FILE_EXISTS;
+    gMarioState->numStars =
+        save_file_get_total_star_count(gCurrSaveFileNum - 1, COURSE_MIN - 1, COURSE_MAX - 1);
+    gSaveFileModified = TRUE;
+    save_file_do_save(gCurrSaveFileNum - 1);
+    return 1;
+}
+
+int32_t sm64_bridge_get_location(SM64Location *out) {
+    if (out == NULL) {
+        return SM64_BRIDGE_ERR_INVALID_ARG;
+    }
+    memset(out, 0, sizeof(*out));
+    if (!has_state()) {
+        return SM64_BRIDGE_ERR_NOT_INITIALIZED;
+    }
+    if (gCurrentArea == NULL || gMarioObject == NULL) {
+        return SM64_BRIDGE_ERR_NOT_AVAILABLE;
+    }
+    // The game starts without going through a warp; every level has this node
+    const s32 defaultNode = 0x0A;
+    const bool warped = sWarpDest.levelNum == gCurrLevelNum;
+    out->level_num = gCurrLevelNum;
+    out->area_index = gCurrentArea->index;
+    out->act = gCurrCourseNum >= COURSE_MIN && gCurrCourseNum <= COURSE_STAGES_MAX ? gCurrActNum : 0;
+    out->entry_area = warped ? sWarpDest.areaIdx : 1;
+    out->entry_node = warped ? sWarpDest.nodeId : defaultNode;
+    return SM64_BRIDGE_OK;
+}
+
+int32_t sm64_bridge_join(const SM64Location *location, const float pos[3]) {
+    if (location == NULL || pos == NULL || location->area_index < 0 || location->area_index >= 8
+        || location->act < 0 || location->act > 6 || location->side < 0 || location->side > 7
+        || location->entry_area < 1 || location->entry_area >= 8 || !isfinite(pos[0]) || !isfinite(pos[1])
+        || !isfinite(pos[2]) || fabsf(pos[0]) > MAX_JOIN_COORDINATE || fabsf(pos[1]) > MAX_JOIN_COORDINATE
+        || fabsf(pos[2]) > MAX_JOIN_COORDINATE) {
+        return SM64_BRIDGE_ERR_INVALID_ARG;
+    }
+    const int32_t result = sm64_bridge_warp(location->level_num, location->entry_area, location->entry_node);
+    if (result == SM64_BRIDGE_OK) {
+        const s32 timeout = 30 * 20;
+        if (gMenuMode == 0 || gMenuMode == 1) {
+            gDialogLineNum = 1; // Closing the pause screen must not pick "exit course"
+        }
+        sJoin = *location;
+        memcpy(sJoinPos, pos, sizeof(sJoinPos));
+        sJoinTimer = timeout;
+    }
+    return result;
+}
+
+int32_t sm64_bridge_step_aside(int32_t side) {
+    if (side < 0 || side > 7) {
+        return SM64_BRIDGE_ERR_INVALID_ARG;
+    }
+    if (sState != BRIDGE_RUNNING) {
+        return SM64_BRIDGE_ERR_NOT_INITIALIZED;
+    }
+    if (gCurrentArea == NULL || gMarioObject == NULL) {
+        return SM64_BRIDGE_ERR_NOT_AVAILABLE;
+    }
+    sJoin = (SM64Location) { .level_num = gCurrLevelNum, .area_index = gCurrentArea->index, .side = side };
+    memcpy(sJoinPos, gMarioState->pos, sizeof(sJoinPos));
+    sJoinTimer = 1;
+    return SM64_BRIDGE_OK;
+}
+
 // Tests
 
-static s16 sPendingWarp[3];
+// Landing in a level opens its first text. If that happened while leaving, the text
+// would stay open in the next level, with nobody there to close it.
+static bool is_arriving(void) {
+    switch (gMarioState->action) {
+        case ACT_SPAWN_SPIN_AIRBORNE:
+        case ACT_SPAWN_SPIN_LANDING:
+        case ACT_SPAWN_NO_SPIN_AIRBORNE:
+        case ACT_SPAWN_NO_SPIN_LANDING:
+            return true;
+        default:
+            return false;
+    }
+}
 
 s32 headless_take_warp(s16 warp[3]) {
+    if (sPendingWarp[0] == 0 || is_arriving()) {
+        return 0;
+    }
+    if (get_dialog_id() >= 0) {
+        reset_dialog_render_state();
+        disable_time_stop();
+    }
     memcpy(warp, sPendingWarp, sizeof(sPendingWarp));
     sPendingWarp[0] = 0;
     return warp[0] != 0;

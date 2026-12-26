@@ -62,6 +62,22 @@ static var unknown: Dictionary[int, Image] = {}
 static var _kind_by_texture: Dictionary[int, StringName] = {}
 
 
+## Texturas cinzentas que o SM64 pinta pela cor dos vertices: nas encostas, de verde.
+const PAINTABLE: Array[int] = [2579754536947720224]
+
+
+## A surface e uma encosta pintada de verde, sem textura de grama?
+static func is_painted_grass(texture_id: int, mesh: ArrayMesh, surface: int) -> bool:
+	if texture_id not in PAINTABLE:
+		return false
+	var colors: PackedColorArray = mesh.surface_get_arrays(surface)[Mesh.ARRAY_COLOR]
+	var green := 0
+	for color in colors:
+		if color.g > maxf(color.r, color.b) * 1.2:
+			green += 1
+	return green * 2 > colors.size()
+
+
 static func find(texture_id: int, image: Image) -> StringName:
 	if image == null:
 		return &"plain"

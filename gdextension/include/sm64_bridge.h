@@ -23,7 +23,7 @@
 # define SM64_BRIDGE_API
 #endif
 
-#define SM64_BRIDGE_API_VERSION 4
+#define SM64_BRIDGE_API_VERSION 7
 
 #ifdef __cplusplus
 extern "C" {
@@ -138,10 +138,31 @@ typedef struct SM64CameraSnapshot {
     int16_t yaw;
     uint8_t mode;       /* CAMERA_MODE_* */
     uint8_t cutscene;   /* 0 = nenhuma */
-    uint16_t reserved;
+    uint16_t flags;     /* SM64CameraFlags */
 } SM64CameraSnapshot;
 
+enum SM64CameraFlags {
+    SM64_CAMERA_FREE = 1 << 0,        /* a camera moderna, sob o comando do jogador */
+    SM64_CAMERA_FIRST_PERSON = 1 << 1 /* o analogico vira a cabeca do Mario */
+};
+
 SM64_BRIDGE_API int32_t sm64_bridge_get_camera_state(SM64CameraSnapshot *out);
+
+enum {
+    SM64_CAMERA_CLASSIC = 0, /* a do SM64, sem nenhuma mudanca */
+    SM64_CAMERA_MODERN  = 1  /* gira livre em volta do Mario; as cenas do jogo, a primeira
+                              * pessoa e os canhoes continuam com a camera original */
+};
+
+typedef struct SM64CameraControl {
+    int32_t mode;       /* SM64_CAMERA_* */
+    int16_t yaw;        /* quanto olhar para a direita neste tick */
+    int16_t pitch;      /* quanto olhar para cima neste tick */
+    int32_t recenter;   /* != 0: voltar para tras do Mario */
+} SM64CameraControl;
+
+/* Vale para todos os passos seguintes, ate ser trocado. O padrao e a classica. */
+SM64_BRIDGE_API int32_t sm64_bridge_set_camera(const SM64CameraControl *control);
 
 /* ---- Objetos ----------------------------------------------------------- */
 
@@ -222,6 +243,10 @@ typedef struct SM64UiState {
 
 SM64_BRIDGE_API int32_t sm64_bridge_get_ui_state(SM64UiState *out);
 
+/* Marca uma opcao na pausa da fase (SM64UiState.selection e camera_option). Quem confirma
+ * continua sendo o botao A. */
+SM64_BRIDGE_API int32_t sm64_bridge_set_pause_option(int32_t selection, int32_t camera_option);
+
 enum {
     SM64_TEXT_DIALOG_PAGE = 0, /* pagina atual do dialogo aberto; index ignorado */
     SM64_TEXT_COURSE = 1,      /* nome da fase 1 a 26 */
@@ -252,6 +277,96 @@ SM64_BRIDGE_API int32_t sm64_bridge_get_text(int32_t kind, int32_t index, char *
 /* Progresso salvo da fase 1 a 15: bits 0-5 = estrelas dos atos, 6 = 100 moedas. */
 SM64_BRIDGE_API int32_t sm64_bridge_get_course_progress(int32_t course, int32_t *star_flags,
                                                         int32_t *coin_score);
+
+/* ---- Partida em grupo -------------------------------------------------- */
+
+#define SM64_PROGRESS_COURSES 25
+#define SM64_PROGRESS_SCORES 15
+
+/* O que o arquivo de save guarda e pode ser somado ao de outro jogador. */
+typedef struct SM64Progress {
+    uint32_t flags;         /* SAVE_FLAG_*, sem as do chapeu perdido; bits 24-30 = estrelas do castelo */
+    uint8_t course_stars[SM64_PROGRESS_COURSES]; /* bits 0-6 = estrelas; bit 7 = canhao da fase anterior */
+    uint8_t coin_scores[SM64_PROGRESS_SCORES];
+} SM64Progress;
+
+SM64_BRIDGE_API int32_t sm64_bridge_get_progress(SM64Progress *out);
+
+/* Soma ao save atual o que faltar nele: nada e perdido, e repetir a chamada nao
+ * muda nada. Atualiza o contador do Mario e grava o save. Devolve 1 se havia
+ * novidade, 0 se nao, ou um erro. */
+SM64_BRIDGE_API int32_t sm64_bridge_merge_progress(const SM64Progress *in);
+
+/* Onde o jogador esta e por onde entrou, para outro poder chegar la. */
+typedef struct SM64Location {
+    int32_t level_num;
+    int32_t area_index;
+    int32_t act;            /* 1 a 6; 0 = fase sem atos */
+    int32_t entry_area;     /* entrada que o jogo usou por ultimo */
+    int32_t entry_node;
+    int32_t side;           /* 0 a 7: de que lado de pos chegar, se couber */
+} SM64Location;
+
+SM64_BRIDGE_API int32_t sm64_bridge_get_location(SM64Location *out);
+
+/* Vai para o lugar onde outro jogador esta, sem passar pela selecao de estrela, e
+ * solta o Mario no chao ao lado de pos. Mesmas condicoes de sm64_bridge_warp(). */
+SM64_BRIDGE_API int32_t sm64_bridge_join(const SM64Location *location, const float pos[3]);
+
+/* Da um passo para um dos lados (0 a 7), se couber: quem comeca junto nasce no mesmo ponto. */
+SM64_BRIDGE_API int32_t sm64_bridge_step_aside(int32_t side);
+
+/* ---- Partidas entre jogadores ------------------------------------------ */
+
+#define SM64_MAX_RIVALS 8
+
+/* Entrada das fases com estrelas, a mesma dos quadros */
+#define SM64_ENTRY_AREA 1
+#define SM64_ENTRY_NODE 0x0A
+
+/* Valores especiais de SM64Rules.star */
+#define SM64_STAR_ANY (-1)
+#define SM64_STAR_NONE (-2)
+
+/* Dano que mata sempre, mesmo com o Mario protegido */
+#define SM64_FATAL_DAMAGE 8
+
+enum SM64RuleFlags {
+    SM64_RULE_FIGHT = 1 << 0,    /* os ataques acertam os outros jogadores */
+    SM64_RULE_TOUCH = 1 << 1,    /* encostar em outro jogador e um golpe fatal */
+    SM64_RULE_SAFE = 1 << 2,     /* nada machuca o Mario */
+    SM64_RULE_SPECTATE = 1 << 3  /* o Mario sai de cena */
+};
+
+typedef struct SM64Rules {
+    int32_t level_num;      /* fase de que ninguem sai: estrela, morte e pausa voltam ao
+                             * comeco dela, com o ato abaixo; 0 = jogo normal */
+    int32_t act;            /* 1 a 6 */
+    int32_t star;           /* a unica estrela que aparece na fase, de 0 a 6 (6 = 100 moedas) */
+    uint32_t flags;         /* SM64RuleFlags */
+} SM64Rules;
+
+typedef struct SM64Rival {
+    int32_t id;
+    float pos[3];
+} SM64Rival;
+
+typedef struct SM64Hit {
+    int32_t id;             /* quem foi atingido */
+    int32_t damage;         /* fatias de energia */
+} SM64Hit;
+
+SM64_BRIDGE_API int32_t sm64_bridge_set_rules(const SM64Rules *rules);
+
+/* Os outros jogadores que estao na mesma area. Chame antes de cada tick. */
+SM64_BRIDGE_API int32_t sm64_bridge_set_rivals(const SM64Rival *rivals, int32_t count);
+
+/* Golpes que o Mario deste jogo acertou desde a ultima chamada. Devolve quantos. */
+SM64_BRIDGE_API int32_t sm64_bridge_take_hits(SM64Hit *out_buf, int32_t max_count);
+
+/* Um golpe de outro jogador, vindo de from. Dano, empurrao e protecao depois do golpe
+ * sao os do jogo. Devolve 1 se machucou, 0 se o Mario estava protegido. */
+SM64_BRIDGE_API int32_t sm64_bridge_receive_hit(const float from[3], int32_t damage);
 
 /* ---- Testes ------------------------------------------------------------ */
 

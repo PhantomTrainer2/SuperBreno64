@@ -4,8 +4,8 @@ extends CanvasLayer
 ## debug. Tudo mostra o estado do core, que tambem decide o que aparece.
 
 const FADE_TIME := 0.35
-const HINT_TIME := 12.0
 const BANNER_TIME := 3.5
+const TOAST_TIME := 4.0
 const MARGIN := 40
 
 # HUD_DISPLAY_FLAG_* (src/game/level_update.h)
@@ -41,6 +41,10 @@ class Counter extends HBoxContainer:
 		_label.text = _format % value
 
 
+var pause := PauseMenu.new()
+## Um menu ou dialogo do SM64 espera resposta
+var in_menu := false
+
 var _fade := ColorRect.new()
 var _play := Control.new()
 var _coins := Counter.new(UiStyle.COIN, 62, 50, "%03d")
@@ -53,11 +57,12 @@ var _timer := UiStyle.label("", 56)
 var _banner := UiStyle.column(4)
 var _banner_tween: Tween
 var _dialog := DialogBox.new()
-var _pause := PauseMenu.new()
 var _star_select := StarSelect.new()
 var _notice := UiStyle.label("", 32)
 var _notice_panel := UiStyle.panel(UiStyle.DARK, 24, 40, 28)
-var _hints: HBoxContainer
+var _players := PlayersPanel.new()
+var _toasts := UiStyle.column(10)
+var _versus := VersusHud.new()
 var _debug := UiStyle.label("", 18)
 var _debug_panel := UiStyle.panel(Color(0, 0, 0, 0.6), 8, 16, 14)
 var _mario := {}
@@ -86,10 +91,12 @@ func _ready() -> void:
 	_banner.modulate.a = 0.0
 	_play.add_child(_banner)
 
-	for screen: Control in [_star_select, _pause, _dialog]:
+	for screen: Control in [_star_select, pause, _dialog]:
 		root.add_child(screen)
 	_fade.color = Color.BLACK
 	root.add_child(UiStyle.fill(_fade))
+
+	root.add_child(_versus)
 
 	_notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_notice_panel.add_child(_notice)
@@ -99,18 +106,13 @@ func _ready() -> void:
 	_notice_panel.hide()
 	root.add_child(_notice_panel)
 
-	_hints = UiStyle.hints([
-		["WASD", "Mover"], [SM64Runtime.BUTTON_A, "Pular"], [SM64Runtime.BUTTON_B, "Atacar"],
-		[SM64Runtime.BUTTON_Z, "Agachar"], [SM64Runtime.BUTTON_C_UP, "Câmera"], [SM64Runtime.BUTTON_START, "Pausa"],
-		["F11", "Tela cheia"]])
-	_hints.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 30)
-	_hints.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_hints.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	_play.add_child(_hints)
-	var tween := create_tween()
-	tween.tween_interval(HINT_TIME)
-	tween.tween_property(_hints, "modulate:a", 0.0, 1.0)
-	tween.tween_callback(_hints.queue_free)
+	_players.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, MARGIN)
+	_players.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_players.offset_top = 270
+	_play.add_child(_players)
+	_toasts.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 120)
+	_toasts.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	root.add_child(_toasts)
 
 	_debug_panel.add_child(_debug)
 	_debug_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT, Control.PRESET_MODE_MINSIZE, 16)
@@ -120,6 +122,18 @@ func _ready() -> void:
 	root.add_child(_debug_panel)
 
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
+
+
+## Aviso curto no alto da tela.
+func toast(text: String, color := UiStyle.WHITE) -> void:
+	var panel := UiStyle.panel(Color(0.035, 0.04, 0.06, 0.8), 18, 26, 10)
+	panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	panel.add_child(UiStyle.label(text, 26, color, false))
+	_toasts.add_child(panel)
+	var tween := panel.create_tween()
+	tween.tween_interval(TOAST_TIME)
+	tween.tween_property(panel, "modulate:a", 0.0, 0.5)
+	tween.tween_callback(panel.queue_free)
 
 
 func toggle_debug() -> void:
@@ -141,22 +155,27 @@ func show_message(text: String) -> void:
 	_notice_panel.visible = text != ""
 
 
-func tick(runtime: SM64Runtime) -> void:
+func tick(runtime: SM64Runtime, session: Session, versus: Versus) -> void:
 	_mario = runtime.get_mario()
 	_info = runtime.get_level_info()
 	var ui := runtime.get_ui_state()
 
+	in_menu = ui.menu != SM64Runtime.MENU_NONE or ui.dialog_id >= 0
 	_dialog.tick(runtime, ui)
-	_pause.tick(runtime, ui)
+	pause.tick(runtime, ui)
 	_star_select.tick(runtime, ui)
+	_versus.tick(runtime, session, versus, in_menu)
+	# O tempo e o objetivo da partida ocupam o alto da tela
+	_toasts.offset_top = 170.0 if versus.is_playing() else 120.0
+	_timer.offset_top = 150.0 if versus.is_playing() else float(MARGIN)
 
 	var flags: int = ui.hud_flags
-	_play.visible = _mario.valid and flags != 0 and ui.menu == SM64Runtime.MENU_NONE
+	_play.visible = _mario.valid and flags != 0 and ui.menu == SM64Runtime.MENU_NONE \
+			and not versus.is_spectating() and not versus.is_blind() and versus.phase != Versus.Phase.RESULTS
 	if not _play.visible:
 		return
 	_banner.visible = ui.dialog_id < 0
-	if is_instance_valid(_hints):
-		_hints.visible = ui.dialog_id < 0
+	_players.tick(runtime, session, versus)
 	_coins.visible = flags & FLAG_COINS != 0
 	_coins.show_value(ui.coins)
 	_stars.visible = flags & FLAG_STARS != 0
@@ -178,11 +197,11 @@ func tick(runtime: SM64Runtime) -> void:
 	var place := Vector2i(ui.course, ui.act)
 	if place != _place:
 		_place = place
-		_show_banner(runtime)
+		_show_banner(runtime, versus.mode != Versus.Mode.HIDE)
 
 
 ## Nome da fase e da estrela, na chegada.
-func _show_banner(runtime: SM64Runtime) -> void:
+func _show_banner(runtime: SM64Runtime, with_star: bool) -> void:
 	if _banner_tween != null:
 		_banner_tween.kill()
 	_banner.modulate.a = 0.0
@@ -191,7 +210,7 @@ func _show_banner(runtime: SM64Runtime) -> void:
 	UiStyle.clear(_banner)
 	_banner.add_child(UiStyle.label(UiStyle.course_name(runtime, _place.x), 54))
 	var act := UiStyle.act_name(runtime, _place.x, _place.y)
-	if act != "":
+	if act != "" and with_star:
 		var line := UiStyle.row(12)
 		line.alignment = BoxContainer.ALIGNMENT_BEGIN
 		line.add_child(UiStyle.icon(UiStyle.STAR, 44))

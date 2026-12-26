@@ -52,7 +52,9 @@ func apply(mesh: ArrayMesh, indices: PackedInt32Array, materials: Array, billboa
 		var box := AABB()
 		if billboard:
 			box = mesh.get_aabb()
-		mesh.surface_set_material(surface, _get_material(materials[indices[surface]], box, flame))
+		var info: Dictionary = materials[indices[surface]]
+		var grass := SurfaceKinds.is_painted_grass(info.texture_id, mesh, surface)
+		mesh.surface_set_material(surface, _get_material(info, box, flame, grass))
 	if billboard:
 		_share_ball_color(mesh)
 
@@ -89,7 +91,7 @@ func update_paintings(paintings: Array) -> void:
 			material.set_shader_parameter(&"painting_size", Vector2.ONE * painting.size)
 
 
-func _get_material(info: Dictionary, sprite_box: AABB, flame: bool) -> ShaderMaterial:
+func _get_material(info: Dictionary, sprite_box: AABB, flame: bool, grass: bool) -> ShaderMaterial:
 	var kind_name := &"flame" if flame else SurfaceKinds.find(info.texture_id, info.image)
 	if info.painting > 0:
 		# Cada metade do quadro cobre a textura inteira; repetir mancharia a emenda
@@ -98,14 +100,16 @@ func _get_material(info: Dictionary, sprite_box: AABB, flame: bool) -> ShaderMat
 	var is_sprite := sprite_box.has_surface() or sprite_box.size.length() > 0.0
 	if kind_name == &"vapor" and not is_sprite:
 		kind_name = &"halo"
-	var key := "%d %s %s" % [info.id, sprite_box if is_sprite else "", flame]
+	if grass:
+		kind_name = &"grass"
+	var key := "%d %s %s %s" % [info.id, sprite_box if is_sprite else "", flame, grass]
 	if _materials.has(key):
 		var known := _materials[key]
 		_track_painting(info, known)
 		return known
 
 	var flags: int = info.flags
-	var skin := SurfaceSkins.find(info.texture_id) if _skin_albedo != null else {}
+	var skin := SurfaceSkins.find(info.texture_id) if _skin_albedo != null and not grass else {}
 	var kind: Dictionary = SurfaceKinds.KINDS[skin.get("kind", kind_name)]
 	var material := ShaderMaterial.new()
 	var has_detail: bool = kind.has("detail") and _detail_albedo != null and skin.is_empty()

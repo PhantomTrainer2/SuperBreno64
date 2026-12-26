@@ -50,4 +50,15 @@ int32_t object_draws_get(SM64ObjectDraw *out, int32_t max);
 int32_t object_shadows_get(SM64ObjectShadow *out, int32_t max);
 bool object_draws_get_mesh(int32_t mesh_id, SM64LevelMesh *out);
 
+// rules.c
+
+void rules_before_step(void);
+void rules_after_step(void);
+/** The act the match is on, or 0 to let the player choose. */
+s32 rules_get_act(void);
+
+// modern_camera.c
+
+bool modern_camera_is_free(void);
+
 #endif // HEADLESS_INTERNAL_H

@@ -198,7 +198,7 @@ func _get_prop_mesh(prop: Dictionary, key: String) -> Mesh:
 	var size: Variant = prop.get("scale", 1.0)
 	var place := Transform3D(Basis.from_scale(size if size is Vector3 else Vector3.ONE * size),
 			prop.get("offset", Vector3.ZERO))
-	var mesh := _bake(prop.model, place)
+	var mesh := bake(prop.model, place)
 	for i in mesh.get_surface_count():
 		var material := mesh.surface_get_material(i) as BaseMaterial3D
 		if prop.has("coin"):
@@ -215,7 +215,7 @@ func _get_prop_mesh(prop: Dictionary, key: String) -> Mesh:
 
 
 ## Junta as malhas da cena numa so, ja na posicao e no tamanho certos.
-func _bake(model: String, place: Transform3D) -> ArrayMesh:
+static func bake(model: String, place: Transform3D) -> ArrayMesh:
 	var scene := (load(ASSETS % model) as PackedScene).instantiate()
 	var result := ArrayMesh.new()
 	for instance: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
@@ -265,7 +265,7 @@ func _plant_undergrowth() -> void:
 		if not ResourceLoader.exists(ASSETS % plant[0]):
 			continue
 		if not _meshes.has(plant[0]):
-			_meshes[plant[0]] = _bake(plant[0], Transform3D(Basis.from_scale(Vector3.ONE * plant[1])))
+			_meshes[plant[0]] = bake(plant[0], Transform3D(Basis.from_scale(Vector3.ONE * plant[1])))
 		var multimesh := MultiMesh.new()
 		multimesh.transform_format = MultiMesh.TRANSFORM_3D
 		multimesh.mesh = _meshes[plant[0]]

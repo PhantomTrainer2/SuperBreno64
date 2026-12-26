@@ -1,0 +1,243 @@
+// Rules for matches between players: fights, one star at a time, a level nobody leaves
+// and spectators. Everything that happens to Mario goes through the game's own functions.
+
+#include <string.h>
+
+#include <ultra64.h>
+#include "sm64.h"
+
+#include "audio/external.h"
+#include "engine/math_util.h"
+#include "game/area.h"
+#include "game/ingame_menu.h"
+#include "game/interaction.h"
+#include "game/level_update.h"
+#include "game/mario.h"
+#include "game/object_helpers.h"
+#include "game/object_list_processor.h"
+#include "object_fields.h"
+
+#include "headless_hooks.h"
+#include "headless_internal.h"
+
+extern s16 gMenuMode; // ingame_menu.c
+// interaction.c
+u32 determine_interaction(struct MarioState *m, struct Object *o);
+u32 determine_knockback_action(struct MarioState *m, s32 arg);
+u32 take_damage_from_interact_object(struct MarioState *m);
+u32 take_damage_and_knock_back(struct MarioState *m, struct Object *o);
+void bounce_off_object(struct MarioState *m, struct Object *o, f32 velY);
+void bounce_back_from_attack(struct MarioState *m, u32 interaction);
+
+// What determine_interaction() returns; private to interaction.c
+#define INT_GROUND_POUND_OR_TWIRL (1 << 0)
+#define INT_SLIDE_KICK (1 << 4)
+#define INT_FAST_ATTACK_OR_SHELL (1 << 5)
+#define INT_HIT_FROM_ABOVE (1 << 6)
+#define INT_HIT_FROM_BELOW (1 << 7)
+
+#define MARIO_RADIUS 37.0f
+#define MARIO_HEIGHT 160.0f
+// Enemies have wider hitboxes than Mario; with his own, a punch would only land inside the rival
+#define RIVAL_RADIUS 85.0f
+#define TOUCH_REACH 100.0f
+#define STOMP_MIN_HEIGHT 70.0f
+#define HIT_COOLDOWN 15
+#define FULL_HEALTH 0x880
+#define DEATH_TICKS 75 // from the fatal hit until Mario is taken off the level, before the game restarts it
+
+struct Rival {
+    SM64Rival state;
+    s32 cooldown;
+};
+
+static SM64Rules sRules = { .star = SM64_STAR_ANY };
+static struct Rival sRivals[SM64_MAX_RIVALS];
+static s32 sRivalCount = 0;
+static SM64Hit sHits[SM64_MAX_RIVALS];
+static s32 sHitCount = 0;
+static s32 sDeathTimer = 0;
+// Stand-ins for the other players, which the game's functions expect as objects
+static struct Object sRivalObject;
+static struct Object sAttacker;
+
+static bool has_mario(void) {
+    return gMarioObject != NULL && gCurrentArea != NULL && gCurrentArea->camera != NULL
+           && gMarioState->action != ACT_UNINITIALIZED;
+}
+
+static bool is_spectating(void) {
+    return (sRules.flags & SM64_RULE_SPECTATE) != 0;
+}
+
+static s32 get_damage(u32 interaction) {
+    if (interaction & INT_GROUND_POUND_OR_TWIRL) {
+        return 3;
+    }
+    return interaction & (INT_SLIDE_KICK | INT_FAST_ATTACK_OR_SHELL) ? 2 : 1;
+}
+
+static void check_rival(struct Rival *rival) {
+    struct MarioState *m = gMarioState;
+    const f32 dx = rival->state.pos[0] - m->pos[0], dz = rival->state.pos[2] - m->pos[2];
+    const f32 distance = sqrtf(dx * dx + dz * dz);
+    const f32 above = m->pos[1] - rival->state.pos[1];
+
+    if (rival->cooldown > 0) {
+        rival->cooldown--;
+        return;
+    }
+    if (above > MARIO_HEIGHT || above < -MARIO_HEIGHT) {
+        return;
+    }
+    s32 damage = 0;
+    if ((sRules.flags & SM64_RULE_TOUCH) && distance < TOUCH_REACH) {
+        damage = SM64_FATAL_DAMAGE;
+    } else if ((sRules.flags & SM64_RULE_FIGHT) && distance < MARIO_RADIUS + RIVAL_RADIUS
+               && !(m->action & (ACT_FLAG_INVULNERABLE | ACT_FLAG_INTANGIBLE))) {
+        vec3f_copy(&sRivalObject.oPosX, rival->state.pos);
+        sRivalObject.hitboxHeight = MARIO_HEIGHT;
+        const u32 interaction = determine_interaction(m, &sRivalObject);
+        if (interaction == 0 || (interaction & INT_HIT_FROM_BELOW)
+            || ((interaction & INT_HIT_FROM_ABOVE) && above < STOMP_MIN_HEIGHT)) {
+            return;
+        }
+        damage = get_damage(interaction);
+        bounce_back_from_attack(m, interaction);
+        if (interaction & INT_HIT_FROM_ABOVE) {
+            bounce_off_object(m, &sRivalObject, 30.0f);
+        }
+    }
+    if (damage > 0 && sHitCount < SM64_MAX_RIVALS) {
+        rival->cooldown = HIT_COOLDOWN;
+        sHits[sHitCount++] = (SM64Hit) { rival->state.id, damage };
+    }
+}
+
+void rules_before_step(void) {
+    if (!has_mario()) {
+        return;
+    }
+    struct MarioState *m = gMarioState;
+    if (sRules.level_num != 0 && m->numLives < 4) {
+        m->numLives = 4;
+    }
+    if ((sRules.flags & SM64_RULE_SAFE) && m->health >= 0x100) {
+        m->health = FULL_HEALTH;
+        m->hurtCounter = 0;
+        if (m->invincTimer < 2) {
+            m->invincTimer = 2; // From 3 on, the game makes Mario blink
+        }
+    }
+    if (sDeathTimer > 0) {
+        sDeathTimer--;
+    } else if (is_spectating()) {
+        m->health = FULL_HEALTH;
+        m->hurtCounter = 0;
+        if (m->action != ACT_DISAPPEARED) {
+            drop_and_set_mario_action(m, ACT_DISAPPEARED, 0);
+        }
+    }
+}
+
+void rules_after_step(void) {
+    // The attack flags stay set while the game is paused
+    if (!has_mario() || gMenuMode != -1 || is_spectating() || gMarioState->health < 0x100) {
+        return;
+    }
+    for (s32 i = 0; i < sRivalCount; i++) {
+        check_rival(&sRivals[i]);
+    }
+}
+
+s32 rules_get_act(void) {
+    return sRules.level_num != 0 && sRules.level_num == gCurrLevelNum ? sRules.act : 0;
+}
+
+s32 headless_lock_warp(s16 *level, s16 *area, s16 *node) {
+    if (sRules.level_num == 0 || *level == sRules.level_num) {
+        return FALSE;
+    }
+    *level = sRules.level_num;
+    *area = SM64_ENTRY_AREA;
+    *node = SM64_ENTRY_NODE;
+    gMarioState->health = FULL_HEALTH;
+    gMarioState->hurtCounter = 0;
+    gMarioState->healCounter = 0;
+    return TRUE;
+}
+
+s32 headless_is_star_hidden(u32 behParams) {
+    return sRules.level_num != 0 && sRules.star != SM64_STAR_ANY
+           && (s32) ((behParams >> 24) & 0x1F) != sRules.star;
+}
+
+int32_t sm64_bridge_set_rules(const SM64Rules *rules) {
+    if (rules == NULL || rules->level_num < 0 || rules->act < 0 || rules->act > 6
+        || rules->star < SM64_STAR_NONE || rules->star > 6
+        || (rules->level_num != 0 && rules->act == 0)) {
+        return SM64_BRIDGE_ERR_INVALID_ARG;
+    }
+    sRules = *rules;
+    return SM64_BRIDGE_OK;
+}
+
+int32_t sm64_bridge_set_rivals(const SM64Rival *rivals, int32_t count) {
+    struct Rival updated[SM64_MAX_RIVALS];
+
+    if (count < 0 || count > SM64_MAX_RIVALS || (rivals == NULL && count > 0)) {
+        return SM64_BRIDGE_ERR_INVALID_ARG;
+    }
+    for (s32 i = 0; i < count; i++) {
+        updated[i] = (struct Rival) { rivals[i], 0 };
+        for (s32 j = 0; j < sRivalCount; j++) {
+            if (sRivals[j].state.id == rivals[i].id) {
+                updated[i].cooldown = sRivals[j].cooldown;
+            }
+        }
+    }
+    memcpy(sRivals, updated, count * sizeof(updated[0]));
+    sRivalCount = count;
+    return SM64_BRIDGE_OK;
+}
+
+int32_t sm64_bridge_take_hits(SM64Hit *out_buf, int32_t max_count) {
+    if (out_buf == NULL || max_count < 0) {
+        return SM64_BRIDGE_ERR_INVALID_ARG;
+    }
+    const s32 count = sHitCount < max_count ? sHitCount : max_count;
+    memcpy(out_buf, sHits, count * sizeof(sHits[0]));
+    sHitCount = 0;
+    return count;
+}
+
+int32_t sm64_bridge_receive_hit(const float from[3], int32_t damage) {
+    if (from == NULL || damage < 1) {
+        return SM64_BRIDGE_ERR_INVALID_ARG;
+    }
+    struct MarioState *m = gMarioState;
+    if (!has_mario() || m->health < 0x100 || is_spectating() || (sRules.flags & SM64_RULE_SAFE)) {
+        return 0;
+    }
+    memcpy(&sAttacker.oPosX, from, 3 * sizeof(f32));
+    sAttacker.oDamageOrCoinValue = damage;
+    sAttacker.oInteractionSubtype = 0;
+    if (damage < SM64_FATAL_DAMAGE) {
+        if ((m->action & (ACT_FLAG_INVULNERABLE | ACT_FLAG_INTANGIBLE)) || m->invincTimer != 0) {
+            return 0;
+        }
+        return take_damage_and_knock_back(m, &sAttacker) != 0;
+    }
+    // Nothing protects from being caught, not even a cap or a sign being read
+    reset_dialog_render_state();
+    disable_time_stop();
+    m->flags &= ~(MARIO_VANISH_CAP | MARIO_METAL_CAP);
+    m->healCounter = 0; // Coins heal for a while after being collected
+    m->interactObj = &sAttacker;
+    take_damage_from_interact_object(m);
+    play_sound(SOUND_MARIO_ATTACKED, m->marioObj->header.gfx.cameraToObject);
+    update_mario_sound_and_camera(m);
+    drop_and_set_mario_action(m, determine_knockback_action(m, damage), damage);
+    sDeathTimer = DEATH_TICKS;
+    return 1;
+}

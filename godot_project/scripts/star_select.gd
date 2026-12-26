@@ -51,7 +51,7 @@ func tick(runtime: SM64Runtime, ui: Dictionary) -> void:
 		_key = ""
 		return
 	_selection = ui.selection
-	var key := str([ui.course, ui.star_count, ui.selection, Controls.using_pad])
+	var key := str([ui.course, ui.star_count, ui.selection, Controls.device])
 	if key == _key:
 		return
 	_key = key

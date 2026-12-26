@@ -54,7 +54,7 @@ func tick(runtime: SM64Runtime, ui: Dictionary) -> void:
 	if not _wanted:
 		return
 	var text := runtime.get_text(SM64Runtime.TEXT_DIALOG_PAGE).strip_edges(false)
-	var key := "%s|%d|%s" % [text, ui.dialog_choice, Controls.using_pad]
+	var key := "%s|%d|%s" % [text, ui.dialog_choice, Controls.device]
 	_next.visible = ui.dialog_has_more
 	if key != _key:
 		_key = key

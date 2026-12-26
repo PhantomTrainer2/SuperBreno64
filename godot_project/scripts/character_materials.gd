@@ -9,10 +9,13 @@ const RIM_BY_MESH: Dictionary[StringName, Vector2] = {
 	&"Mustache": Vector2(0.4, 0.5), &"Body": Vector2(0.45, 0.7),
 	# A pele fica laranja, como brasa, se o contorno for forte
 	&"Face": Vector2(0.12, 0.2), &"Eyelid": Vector2(0.12, 0.2), &"EyelidClosed": Vector2(0.12, 0.2),
+	# O branco ja e claro: contorno nenhum
+	&"Hands": Vector2.ZERO, &"HandsRight": Vector2.ZERO,
 	&"Eyeball": Vector2.ZERO, &"Pupil": Vector2.ZERO,
 }
 
 static var _metal: ShaderMaterial
+static var _vanish: Dictionary[Texture2D, ShaderMaterial] = {}
 
 
 static func prepare(mesh: MeshInstance3D) -> void:
@@ -22,6 +25,45 @@ static func prepare(mesh: MeshInstance3D) -> void:
 		material.rim_enabled = rim.x > 0.0
 		material.rim = rim.x
 		material.rim_tint = rim.y
+
+
+## Copia da malha com o vermelho trocado por outra cor.
+static func get_recolored(part: MeshInstance3D, color: Color) -> Mesh:
+	var mesh: Mesh = part.mesh.duplicate()
+	for i in mesh.get_surface_count():
+		var original := mesh.surface_get_material(i) as BaseMaterial3D
+		var material := ShaderMaterial.new()
+		material.shader = preload("res://shaders/costume_recolor.gdshader")
+		material.set_shader_parameter("albedo_map", original.albedo_texture)
+		material.set_shader_parameter("orm_map", original.roughness_texture)
+		material.set_shader_parameter("normal_map", original.normal_texture)
+		material.set_shader_parameter("color", color)
+		material.set_shader_parameter("rim_strength", RIM_BY_MESH.get(part.name, RIM).x)
+		material.set_shader_parameter("rim_color", RIM_BY_MESH.get(part.name, RIM).y)
+		mesh.surface_set_material(i, material)
+	return mesh
+
+
+## Encostada em uma parede, a camera entraria no personagem: ele se desfaz antes.
+static func fade_near(mesh: Mesh) -> void:
+	var material := mesh.surface_get_material(0) as BaseMaterial3D
+	if material != null and material.distance_fade_mode == BaseMaterial3D.DISTANCE_FADE_DISABLED:
+		material.distance_fade_mode = BaseMaterial3D.DISTANCE_FADE_PIXEL_DITHER
+		material.distance_fade_min_distance = 0.5
+		material.distance_fade_max_distance = 1.1
+
+
+## O mesmo desenho da malha, quase transparente.
+static func get_vanish(mesh: Mesh) -> ShaderMaterial:
+	var original := mesh.surface_get_material(0) as BaseMaterial3D
+	var texture := original.albedo_texture if original != null else null
+	if texture not in _vanish:
+		var material := ShaderMaterial.new()
+		material.shader = preload("res://shaders/vanish_cap.gdshader")
+		if texture != null:
+			material.set_shader_parameter("albedo_map", texture)
+		_vanish[texture] = material
+	return _vanish[texture]
 
 
 static func get_metal() -> ShaderMaterial:

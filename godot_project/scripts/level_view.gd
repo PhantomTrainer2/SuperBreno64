@@ -25,10 +25,13 @@ func rebuild(runtime: SM64Runtime) -> void:
 	var geometry := runtime.get_area_geometry()
 	for room: Dictionary in geometry.rooms:
 		materials.apply(room.mesh, room.materials, geometry.materials)
+		var windows := CastleWindows.take(room.mesh, room.materials, geometry.materials)
 		var instance := MeshInstance3D.new()
 		instance.name = "Room%d" % room.room
 		instance.mesh = room.mesh
 		add_child(instance)
+		if windows != null:
+			instance.add_child(windows)
 		_rooms[room.room] = instance
 	_build_water(runtime.get_water_boxes())
 

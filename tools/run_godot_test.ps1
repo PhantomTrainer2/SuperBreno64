@@ -5,7 +5,9 @@
     garden:  8 s no Jardim do Castelo; salva tools\last_frame.png
     tour:    Jardim -> Castelo -> quadro -> Bob-omb Battlefield
     restart: recarrega o core varias vezes
-    controls: teclado e botao do controle por eventos reais; termina na margem do fosso
+    controls: teclado, controle XInput e DualSense por eventos simulados (analogicos, gatilhos,
+              rotulos, vibracao, foco e hot-plug); termina na margem do fosso
+    menu:    tela inicial e lobby percorridos so com o controle, e um amigo chegando ao jogo
     showcase: confere os modelos do Odyssey e fotografa Mario parado, em movimento e com um Goomba
               (-Only garden pula Bob-omb Battlefield)
     moves:   executa os golpes do Mario e confere a animacao de cada um (-Only world: arvore e agua)
@@ -14,13 +16,21 @@
     doors:   Castelo por dentro: porta, ondulacao do quadro e selecao de estrela
     actions: dano, pisao, carregar, beirada, chute na parede e voo (-Only hurt,carry,ledge,wall,fly)
     hud:     contadores, dialogo, energia, pausas, selecao de estrela e fim de fase (-Only grounds,course)
+    binds:   pausa, troca de binds no teclado e no controle, e o Konami code
+    caps:    bones metal e invisivel: traje, volta ao de antes e nenhuma travada
+    camera:  camera moderna: giro, altura, paredes, saltos e a volta a classica
+    debug:   menu Debug da pausa: todos os destinos, e quem pode abri-lo
+    security: ataca uma sala aberta neste PC (sem codigo, host falso, mensagens adulteradas,
+              inundacao); os ERROR do log sao os ataques sendo recusados
+    A partida em grupo tem o proprio teste: run_mp_test.ps1.
     Abre em tela cheia e com V-Sync desligado. Nao use o PC durante o teste.
 .EXAMPLE
     .\tools\run_godot_test.ps1
     .\tools\run_godot_test.ps1 -Scenario tour
 #>
 param(
-    [ValidateSet('garden', 'tour', 'restart', 'controls', 'showcase', 'moves', 'levels', 'doors', 'actions', 'hud')]
+    [ValidateSet('garden', 'tour', 'restart', 'controls', 'showcase', 'moves', 'levels', 'doors', 'actions', 'hud', 'menu',
+        'binds', 'caps', 'camera', 'debug', 'security')]
     [string]$Scenario = 'garden',
     [string]$Godot = 'D:\SteamLibrary\steamapps\common\Godot Engine\godot.windows.opt.tools.64.exe',
     [int]$TimeoutSeconds = 240,

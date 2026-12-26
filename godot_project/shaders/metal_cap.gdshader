@@ -12,8 +12,8 @@ void fragment() {
 	vec3 studio = mix(ground, sky, horizon);
 	// Uma faixa de luz por cima, que corre pelo corpo quando ele se mexe
 	studio += vec3(0.75) * smoothstep(0.1, 0.0, abs(bounce.y - 0.62)) * smoothstep(0.9, 0.2, abs(bounce.x));
-	ALBEDO = vec3(0.72, 0.74, 0.77);
-	METALLIC = 0.8;
-	ROUGHNESS = 0.22;
-	EMISSION = studio * 0.55;
+	ALBEDO = vec3(0.42, 0.44, 0.48);
+	METALLIC = 1.0;
+	ROUGHNESS = 0.2;
+	EMISSION = studio * 0.7;
 }

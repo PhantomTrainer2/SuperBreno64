@@ -106,6 +106,62 @@ static func option(text: String, selected: bool, size := 34) -> PanelContainer:
 	return node
 
 
+## Botao de verdade, para os menus do programa, com a aparencia de option().
+static func button(text: String, size := 34) -> Button:
+	var node := Button.new()
+	node.text = text
+	node.add_theme_font_size_override("font_size", size)
+	for state: String in ["normal", "hover", "pressed", "focus", "disabled"]:
+		var alpha: float = {"normal": 0.38, "disabled": 0.18}.get(state, 0.0)
+		var style := box(Color(0.02, 0.02, 0.04, alpha) if alpha > 0.0 else WHITE, 16, 30, 10)
+		if state == "hover":
+			style.bg_color = Color(0.02, 0.02, 0.04, 0.6)
+		node.add_theme_stylebox_override(state, style)
+	# O foco e desenhado por baixo do texto, que escurece junto
+	node.get_theme_stylebox("focus").draw_center = false
+	node.focus_entered.connect(func() -> void:
+		node.add_theme_stylebox_override("normal", node.get_theme_stylebox("pressed"))
+		node.add_theme_stylebox_override("hover", node.get_theme_stylebox("pressed"))
+		node.add_theme_color_override("font_color", RED)
+		node.add_theme_color_override("font_hover_color", RED))
+	node.focus_exited.connect(func() -> void:
+		node.add_theme_stylebox_override("normal", box(Color(0.02, 0.02, 0.04, 0.38), 16, 30, 10))
+		node.add_theme_stylebox_override("hover", box(Color(0.02, 0.02, 0.04, 0.6), 16, 30, 10))
+		node.add_theme_color_override("font_color", WHITE)
+		node.add_theme_color_override("font_hover_color", WHITE))
+	node.add_theme_color_override("font_color", WHITE)
+	node.add_theme_color_override("font_hover_color", WHITE)
+	for name: String in ["font_focus_color", "font_pressed_color", "font_hover_pressed_color"]:
+		node.add_theme_color_override(name, RED)
+	node.add_theme_color_override("font_disabled_color", Color(1, 1, 1, 0.35))
+	return node
+
+
+static func line_edit(text: String, size: int) -> LineEdit:
+	var node := LineEdit.new()
+	node.text = text
+	node.select_all_on_focus = true
+	node.add_theme_font_size_override("font_size", size)
+	node.add_theme_stylebox_override("normal", box(Color(0.02, 0.02, 0.04, 0.5), 14, 22, 8))
+	var focus := box(Color.TRANSPARENT, 14, 22, 8)
+	focus.draw_center = false
+	focus.border_color = WHITE
+	focus.set_border_width_all(4)
+	node.add_theme_stylebox_override("focus", focus)
+	return node
+
+
+static func dot(color: Color, size: float) -> Panel:
+	var node := Panel.new()
+	node.custom_minimum_size = Vector2.ONE * size
+	node.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var style := box(color, int(size / 2.0), 0, 0)
+	style.set_border_width_all(2)
+	style.border_color = Color(1, 1, 1, 0.8)
+	node.add_theme_stylebox_override("panel", style)
+	return node
+
+
 ## Tecla ou botao, seguido do que ele faz: [[SM64Runtime.BUTTON_A, "Confirmar"], ...]
 static func hints(entries: Array) -> HBoxContainer:
 	var node := row(28)
@@ -140,6 +196,14 @@ static func count_stars(flags: int) -> int:
 ## O SM64 poe o numero da fase no comeco do nome.
 static func course_name(runtime: SM64Runtime, course: int) -> String:
 	return runtime.get_text(SM64Runtime.TEXT_COURSE, course).strip_edges().lstrip("0123456789").strip_edges()
+
+
+## O mesmo nome sem estar todo em maiusculas: "Bob-omb Battlefield".
+static func course_title(runtime: SM64Runtime, course: int) -> String:
+	var words := course_name(runtime, course).split(" ", false)
+	for i in words.size():
+		words[i] = words[i].left(1) + words[i].substr(1).to_lower()
+	return " ".join(words).replace("Tiny-huge", "Tiny-Huge")
 
 
 static func act_name(runtime: SM64Runtime, course: int, act: int) -> String:

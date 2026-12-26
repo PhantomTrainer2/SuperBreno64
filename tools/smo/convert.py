@@ -87,6 +87,41 @@ def to_blender(world):
 # --- Malhas -----------------------------------------------------------------
 
 
+def crop(shape, low, high, origin):
+    """Fica so com os triangulos dentro da caixa, em volta da nova origem (em metros)."""
+    position = shape.position * SCALE
+    inside = ((position > low) & (position < high)).all(1)
+    shape.triangles = shape.triangles[inside[shape.triangles].all(1)]
+    kept = np.unique(shape.triangles)
+    shape.triangles = np.searchsorted(kept, shape.triangles)
+    for attribute in ("position", "normal", "uv", "bones", "weights"):
+        setattr(shape, attribute, getattr(shape, attribute)[kept])
+    shape.position = shape.position - np.array(origin) / SCALE
+    return len(kept) > 0
+
+
+def crease(shape, degrees):
+    """Refaz as normais pela geometria, com quina onde as faces dobram mais que isto. As
+    dos cenarios do Odyssey contam com o relevo do jogo, e sem ele mancham as faces."""
+    corners = shape.triangles.ravel()
+    points = shape.position[corners].reshape(-1, 3, 3)
+    faces = np.cross(points[:, 1] - points[:, 0], points[:, 2] - points[:, 0])
+    size = np.linalg.norm(faces, axis=1, keepdims=True)
+    unit = faces / np.maximum(size, 1e-9)
+    around = {}
+    for corner, point in enumerate(points.reshape(-1, 3).round(2)):
+        around.setdefault(tuple(point), []).append(corner // 3)
+    normal = np.empty((len(corners), 3))
+    for corner, point in enumerate(points.reshape(-1, 3).round(2)):
+        near = np.array(around[tuple(point)])
+        near = near[unit[near] @ unit[corner // 3] > np.cos(np.radians(degrees))]
+        normal[corner] = faces[near].sum(0) if len(near) else faces[corner // 3]
+    for attribute in ("position", "uv", "bones", "weights"):
+        setattr(shape, attribute, getattr(shape, attribute)[corners])
+    shape.normal = normal / np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-9)
+    shape.triangles = np.arange(len(corners)).reshape(-1, 3)
+
+
 def collect_meshes(parts, bones):
     """Uma malha por (grupo, material), com os vertices na pose de descanso unida."""
     groups = {}
@@ -99,7 +134,14 @@ def collect_meshes(parts, bones):
             shape = Shape(part.archive.model, part.skeleton, fshp)
             shape.position = shape.position @ attach_world[:3, :3].T + attach_world[:3, 3]
             shape.normal = shape.normal @ attach_world[:3, :3].T
+            if "crop" in part.config and not crop(shape, *part.config["crop"]):
+                continue
+            if "crease" in part.config:
+                crease(shape, part.config["crease"])
             shape.bones = np.array(part.bones)[shape.bones]
+            if part.config.get("weld"):
+                # Presa ao osso onde encaixa, porque os da propria parte so existem neste traje
+                shape.bones[:] = bones[part.bones[0]].parent
             for index in np.unique(shape.bones[shape.weights > 0]):
                 while index >= 0 and not bones[index].used:
                     bones[index].used = True
@@ -192,6 +234,55 @@ def mirror(pixels, axes):
     return np.concatenate((pixels, pixels[::-1] if "y" in axes else pixels), 0)
 
 
+def blur(pixels, sigma):
+    """Gaussiana, com a borda refletida."""
+    radius = max(int(np.ceil(sigma * 3)), 1)
+    kernel = np.exp(-0.5 * (np.arange(-radius, radius + 1) / sigma) ** 2)
+    kernel /= kernel.sum()
+    for axis in (0, 1):
+        padding = [(radius, radius) if a == axis else (0, 0) for a in range(3)]
+        padded = np.pad(pixels, padding, mode="symmetric")
+        length = pixels.shape[axis]
+        pixels = sum(weight * np.take(padded, np.arange(length) + i, axis) for i, weight in enumerate(kernel))
+    return pixels
+
+
+def enlarge(pixels, factor):
+    """Interpolacao cubica (Catmull-Rom), com a borda repetida."""
+    for axis in (0, 1):
+        length = pixels.shape[axis]
+        at = (np.arange(length * factor) + 0.5) / factor - 0.5
+        base = np.floor(at).astype(int)
+        t = (at - base).reshape([-1 if a == axis else 1 for a in range(3)])
+        weights = (((-0.5 * t + 1) * t - 0.5) * t, (1.5 * t - 2.5) * t * t + 1,
+                   ((-1.5 * t + 2) * t + 0.5) * t, (0.5 * t - 0.5) * t * t)
+        pixels = sum(w * np.take(pixels, np.clip(base + i - 1, 0, length - 1), axis) for i, w in enumerate(weights))
+    return pixels
+
+
+def extreme(pixels, radius, function):
+    """Minimo ou maximo da vizinhanca quadrada."""
+    for axis in (0, 1):
+        length = pixels.shape[axis]
+        pixels = function.reduce([np.take(pixels, np.clip(np.arange(length) + i, 0, length - 1), axis)
+                                  for i in range(-radius, radius + 1)])
+    return pixels
+
+
+def refine(pixels, factor):
+    """Amplia uma textura pequena: apaga os degraus dos contornos fortes, como o das
+    letras do bone, e os refaz nitidos; o resto so fica mais suave."""
+    pixels = pixels.astype(np.float64)
+    plain = enlarge(pixels, factor)
+    smooth = enlarge(blur(pixels, 0.9), factor)
+    low, high = extreme(smooth, factor * 2, np.minimum), extreme(smooth, factor * 2, np.maximum)
+    t = np.clip(((smooth - low) / np.maximum(high - low, 1e-4) - 0.5) * 2.2 + 0.5, 0, 1)
+    sharp = low + (high - low) * t * t * (3 - 2 * t)
+    contrast = blur((high - low)[..., :3].max(2, keepdims=True), factor)
+    amount = np.clip((contrast - 0.2) / 0.15, 0, 1)
+    return np.clip(plain + (sharp - plain) * amount, 0, 1).astype(np.float32)
+
+
 def make_image(name, pixels, is_data, cache):
     """Texturas iguais em materiais diferentes viram uma imagem so."""
     key = (pixels.shape, is_data, pixels.tobytes())
@@ -214,6 +305,15 @@ def limit_size(pixels, size):
 
 
 def build_material(name, config, textures, images):
+    if "refine" in config:
+        used = {config.get(key) for key in ("albedo", "roughness", "metal")} & set(textures)
+        refined = {key: refine(textures[key], config["refine"]) for key in used}
+        if "normal" in config:
+            # Ampliado, o relevo de poucos pixels vira serra: suaviza e abranda
+            bump = enlarge(blur(textures[config["normal"]].astype(np.float64), 1.0), config["refine"])
+            bump[..., :2] = 0.5 + (bump[..., :2] - 0.5) * config.get("normal_strength", 1.0)
+            refined[config["normal"]] = np.clip(bump, 0, 1).astype(np.float32)
+        textures = {**textures, **refined}
     if "mirror" in config:
         textures = {**textures, **{key: mirror(textures[key], axes) for key, axes in config["mirror"].items()}}
     material = bpy.data.materials.new(name)
@@ -225,6 +325,8 @@ def build_material(name, config, textures, images):
     def texture_node(suffix, pixels, is_data):
         node = nodes.new("ShaderNodeTexImage")
         node.image = make_image(f"{name}_{suffix}", pixels, is_data, images)
+        if config.get("clamp"):
+            node.extension = "EXTEND"  # A textura nao se repete fora do quadrado
         return node
 
     albedo = textures.get(config["albedo"], np.ones((4, 4, 4), np.float32))
@@ -251,7 +353,7 @@ def build_material(name, config, textures, images):
     roughness = textures[roughness][..., 0] if isinstance(roughness, str) else np.full((4, 4), roughness)
     metal = config.get("metal", 0.0)
     if isinstance(metal, str):
-        metal = textures[metal][..., 0]
+        metal = textures[metal][..., 0] * config.get("metal_scale", 1.0)
         height, width = np.maximum(roughness.shape, metal.shape)
         roughness, metal = resize(roughness, height, width), resize(metal, height, width)
     low, high = config.get("roughness_range", (0.0, 1.0))
@@ -291,7 +393,7 @@ def decompose(matrices):
 
 def find_anim(part, name):
     """As partes menores nem sempre tem par para a animacao do corpo."""
-    for candidate in (name, part.config.get("default_anim")):
+    for candidate in (part.config.get("replace_anims", {}).get(name, name), part.config.get("default_anim")):
         if candidate in part.anims:
             return part.anims[candidate]
     return None
@@ -369,6 +471,8 @@ def auto_material(archive, material, textures, override, shapes):
         config["normal"] = find("_nrm")
     if override.get("emission") and find("_emm"):
         config["emission"] = find("_emm")
+    if override.get("normal") is False:
+        config.pop("normal", None)
     if "tint" in override:
         config["tint"] = override["tint"]
     for key in ("roughness", "metal"):
@@ -415,6 +519,7 @@ def auto_character(name):
         for key, (material, used) in by_material.items()
     }
     part = {"archive": config["archive"], "textures": config.get("textures", []), "shapes": shapes}
+    part.update({key: config[key] for key in ("crop", "crease") if key in config})
     available = archive.anims
     if "anims_from" in config:
         part["anims"] = config["anims_from"]
@@ -434,7 +539,7 @@ def convert(name):
     if "size" in character:
         textures = {key: limit_size(pixels, character["size"]) for key, pixels in textures.items()}
     groups = collect_meshes(parts, bones)
-    armature = build_armature(name.capitalize(), bones) if character["anims"] else None
+    armature = build_armature(name.capitalize(), bones) if character["anims"] or character.get("skinned") else None
     images = {}
     for group, shapes in groups.items():
         config = character["materials"][group]

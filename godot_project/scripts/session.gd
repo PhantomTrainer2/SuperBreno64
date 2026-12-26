@@ -1,0 +1,684 @@
+class_name Session
+extends Node
+## Partida em grupo por ENet (UDP direto por IP: Radmin VPN, LAN ou o mesmo PC).
+## Cada um simula o proprio jogo; pela rede passam so o estado do Mario, a 30 Hz,
+## e o progresso do save. O host decide as cores e soma o progresso de todos.
+##
+## Seguranca: o trafego vai cifrado (DTLS) e so entra quem prova conhecer o codigo da
+## sala (RoomLock). Cada cliente fala apenas com o host, que confere tamanho, faixa e
+## ritmo de tudo antes de usar ou repassar; nenhum objeto e decodificado da rede. E os
+## clientes conferem o que vem do host do mesmo jeito.
+
+signal players_changed
+signal state_received(id: int, state: Dictionary)
+## O host recusou a cor pedida: alguem chegou antes.
+signal color_refused(color: int)
+signal entry_accepted
+signal progress_changed
+## by: quem pegou; course: 1 a 25, ou 0 para as estrelas do castelo.
+signal star_collected(by: int, course: int)
+## A partida acabou sem o jogador pedir. reason ja vem pronto para mostrar.
+signal ended(reason: String)
+
+enum Role { NONE, HOST, CLIENT }
+
+## Muda sempre que as mensagens abaixo mudarem.
+const PROTOCOL := 4
+const MAX_PLAYERS := 4
+const DEFAULT_PORT := 27015
+const HOST_ID := 1
+const NAME_LENGTH := 14
+const CONNECT_SECONDS := 8.0
+const AUTH_SECONDS := 5.0
+## Codigos errados, ou conexoes largadas no meio, ate um endereco ficar de fora
+const MAX_STRIKES := 5
+const STRIKE_MSEC := 60000
+const MAGIC := "SM64"
+const WRONG_CODE := 0
+const RIGHT_CODE := 1
+## Mensagens por segundo de cada jogador, e quantas podem vir juntas depois de um engasgo
+const STATE_RATE := Vector2(45, 120)
+const OTHER_RATE := Vector2(10, 60)
+## Recusadas ate a conexao ser encerrada
+const MAX_REFUSED := 300
+const COURSES := 25
+## Bytes de SM64Progress: flags, estrelas por fase e recordes de moedas.
+const PROGRESS_STARS := 4
+const PROGRESS_COINS := PROGRESS_STARS + COURSES
+const PROGRESS_SIZE := PROGRESS_COINS + 15
+
+var role := Role.NONE
+## id -> {name: String, color: int, playing: bool}, na ordem de chegada
+var players: Dictionary = {}
+## Ultimo estado de cada um: id -> PlayerState.decode()
+var states: Dictionary = {}
+## Soma do progresso de todos; vazio ate alguem comecar a jogar.
+var progress := PackedByteArray()
+## Ultimo lugar firme onde cada um pisou: id -> {level_num, area_index, act, position}
+var spots: Dictionary = {}
+## O que os amigos digitam para entrar; so o host conhece aqui.
+var code := ""
+## Os testes combinam um codigo antes
+var test_code := ""
+## func(de, para) -> bool: o host nao repassa o que alguem nao deveria saber.
+var may_see := Callable()
+## Segundos entre duas estrelas do mesmo jogador; os testes encurtam.
+var star_seconds := 1.5
+
+var _tick := 0
+var _next_push := 0
+var _pushed := PackedByteArray()
+var _connect_deadline := 0
+var _salt := PackedByteArray()
+var _key := PackedByteArray()
+## No host, id -> numero sorteado para quem ainda nao provou o codigo; no cliente, os dois
+var _nonces: Dictionary = {}
+## endereco -> [quantas, msec da ultima]
+var _strikes: Dictionary[String, Array] = {}
+var _addresses: Dictionary[int, String] = {}
+## id -> [saldo de estados, saldo do resto, msec, recusadas]
+var _budgets: Dictionary[int, Array] = {}
+var _last_star: Dictionary[int, int] = {}
+
+
+func _ready() -> void:
+	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
+	multiplayer.connected_to_server.connect(_on_connected)
+	var api := multiplayer as SceneMultiplayer
+	api.peer_authenticating.connect(_on_peer_authenticating)
+	api.peer_authentication_failed.connect(_on_authentication_failed)
+	multiplayer.connection_failed.connect(_end.bind("Não foi possível conectar ao host."))
+	multiplayer.server_disconnected.connect(_on_server_disconnected)
+
+
+func _exit_tree() -> void:
+	leave()
+
+
+func _process(_delta: float) -> void:
+	if _connect_deadline > 0 and Time.get_ticks_msec() > _connect_deadline:
+		_end("O host não respondeu. Confira o IP, a porta e o firewall.")
+
+
+func is_active() -> bool:
+	return role != Role.NONE and get_my_id() in players
+
+
+func get_my_id() -> int:
+	return multiplayer.get_unique_id() if role != Role.NONE else 0
+
+
+func get_me() -> Dictionary:
+	return players.get(get_my_id(), {})
+
+
+## Quem esta com a cor, ou 0.
+func get_owner_of(color: int) -> int:
+	for id: int in players:
+		if players[id].color == color:
+			return id
+	return 0
+
+
+# Entrar e sair
+
+func host(nickname: String, port: int, color: int) -> Error:
+	leave()
+	var peer := ENetMultiplayerPeer.new()
+	# Vagas de sobra para poder dizer a quem chega que a sala esta cheia
+	var error := peer.create_server(port, MAX_PLAYERS * 2)
+	if error != OK:
+		return error
+	# Um certificado novo por sala; quem o cliente e de verdade, o codigo diz
+	var crypto := Crypto.new()
+	var private_key := crypto.generate_rsa(2048)
+	error = peer.host.dtls_server_setup(TLSOptions.server(private_key, crypto.generate_self_signed_certificate(private_key, "CN=SM64Room")))
+	if error != OK:
+		peer.close()
+		return error
+	code = test_code if test_code != "" else RoomLock.create_code()
+	_salt = RoomLock.create_nonce()
+	_key = RoomLock.derive_key(code, _salt)
+	_secure_api()
+	multiplayer.multiplayer_peer = peer
+	role = Role.HOST
+	players[HOST_ID] = {name = clean_name(nickname), color = color, playing = false}
+	players_changed.emit()
+	return OK
+
+
+func join(address: String, port: int, nickname: String, room_code: String) -> Error:
+	leave()
+	var peer := ENetMultiplayerPeer.new()
+	var error := peer.create_client(address, port)
+	if error == OK:
+		error = peer.host.dtls_client_setup(address, TLSOptions.client_unsafe())
+	if error != OK:
+		peer.close()
+		return error
+	code = RoomLock.clean_code(room_code)
+	_secure_api()
+	multiplayer.multiplayer_peer = peer
+	role = Role.CLIENT
+	_connect_deadline = Time.get_ticks_msec() + int(CONNECT_SECONDS * 1000.0)
+	set_meta(&"nickname", clean_name(nickname))
+	return OK
+
+
+func leave() -> void:
+	if role == Role.NONE:
+		return
+	role = Role.NONE
+	_connect_deadline = 0
+	players.clear()
+	states.clear()
+	spots.clear()
+	code = ""
+	_key = PackedByteArray()
+	for table: Dictionary in [_nonces, _addresses, _budgets, _last_star]:
+		table.clear()
+	progress = PackedByteArray()
+	_pushed = PackedByteArray()
+	if multiplayer.multiplayer_peer != null:
+		multiplayer.multiplayer_peer.close()
+	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+	players_changed.emit()
+
+
+func _end(reason: String) -> void:
+	if role == Role.NONE:
+		return
+	leave()
+	ended.emit(reason)
+
+
+func _on_connected() -> void:
+	_configure_peer(HOST_ID)
+	_hello.rpc_id(HOST_ID, str(get_meta(&"nickname")))
+
+
+func _on_peer_disconnected(id: int) -> void:
+	if role != Role.HOST:
+		return
+	for table: Dictionary in [states, spots, _nonces, _addresses, _budgets, _last_star]:
+		table.erase(id)
+	if players.erase(id):
+		_broadcast_players()
+
+
+# Quem pode entrar
+
+func _secure_api() -> void:
+	var api := multiplayer as SceneMultiplayer
+	api.allow_object_decoding = false
+	# Ninguem alcanca outro jogador sem passar pelo host
+	api.server_relay = false
+	api.auth_timeout = AUTH_SECONDS
+	api.auth_callback = _on_auth_received
+
+
+func _on_peer_authenticating(id: int) -> void:
+	if role != Role.HOST:
+		return
+	var address := (multiplayer.multiplayer_peer as ENetMultiplayerPeer).get_peer(id).get_remote_address()
+	_addresses[id] = address
+	if not RoomLock.is_private_address(address) or _is_barred(address):
+		(multiplayer as SceneMultiplayer).disconnect_peer(id)
+		return
+	_nonces[id] = RoomLock.create_nonce()
+	var hello := MAGIC.to_ascii_buffer()
+	hello.append(PROTOCOL)
+	(multiplayer as SceneMultiplayer).send_auth(id, hello + _salt + _nonces[id])
+
+
+func _on_auth_received(id: int, data: PackedByteArray) -> void:
+	if role == Role.HOST:
+		_check_visitor(id, data)
+	elif role == Role.CLIENT and id == HOST_ID:
+		_answer_host(data)
+
+
+func _check_visitor(id: int, data: PackedByteArray) -> void:
+	var api := multiplayer as SceneMultiplayer
+	if id not in _nonces:
+		return
+	var nonce: PackedByteArray = _nonces[id]
+	# Uma tentativa por conexao
+	_nonces.erase(id)
+	var visitor_nonce := data.slice(0, RoomLock.NONCE_SIZE)
+	if data.size() == RoomLock.NONCE_SIZE + RoomLock.PROOF_SIZE \
+			and RoomLock.is_proof(data.slice(RoomLock.NONCE_SIZE), RoomLock.prove(_key, "client", nonce, visitor_nonce)):
+		api.send_auth(id, PackedByteArray([RIGHT_CODE]) + RoomLock.prove(_key, "host", nonce, visitor_nonce))
+		api.complete_auth(id)
+		return
+	_add_strike(_addresses.get(id, ""))
+	api.send_auth(id, PackedByteArray([WRONG_CODE]))
+	_drop_later(id)
+
+
+func _answer_host(data: PackedByteArray) -> void:
+	var api := multiplayer as SceneMultiplayer
+	if _nonces.is_empty():
+		var start := MAGIC.length() + 1
+		if data.size() <= MAGIC.length() or data.slice(0, MAGIC.length()) != MAGIC.to_ascii_buffer() or data[MAGIC.length()] != PROTOCOL \
+				or data.size() != start + RoomLock.NONCE_SIZE * 2:
+			_end.call_deferred("O host usa outra versão do jogo.")
+			return
+		var salt := data.slice(start, start + RoomLock.NONCE_SIZE)
+		_nonces = {host = data.slice(start + RoomLock.NONCE_SIZE), client = RoomLock.create_nonce()}
+		_key = RoomLock.derive_key(code, salt)
+		api.send_auth(HOST_ID, _nonces.client + RoomLock.prove(_key, "client", _nonces.host, _nonces.client))
+	elif data.size() == 1 + RoomLock.PROOF_SIZE and data[0] == RIGHT_CODE \
+			and RoomLock.is_proof(data.slice(1), RoomLock.prove(_key, "host", _nonces.host, _nonces.client)):
+		api.complete_auth(HOST_ID)
+	else:
+		_end.call_deferred("Código da sala errado. Confira com o host.")
+
+
+func _on_authentication_failed(id: int) -> void:
+	if role == Role.HOST:
+		if id in _nonces:
+			_add_strike(_addresses.get(id, ""))
+		_nonces.erase(id)
+		_addresses.erase(id)
+	else:
+		_end.call_deferred("O host recusou a conexão. Confira o código e tente de novo em um minuto.")
+
+
+func _on_server_disconnected() -> void:
+	if role == Role.CLIENT and _nonces.is_empty():
+		_end("O host não está aceitando este computador. Espere um minuto e tente de novo.")
+	else:
+		_end("A conexão com o host terminou.")
+
+
+func _is_barred(address: String) -> bool:
+	var strikes: Array = _strikes.get(address, [0, 0])
+	if Time.get_ticks_msec() - strikes[1] > STRIKE_MSEC:
+		_strikes.erase(address)
+		return false
+	return strikes[0] >= MAX_STRIKES
+
+
+func _add_strike(address: String) -> void:
+	_strikes[address] = [(_strikes[address][0] if address in _strikes else 0) + 1, Time.get_ticks_msec()]
+
+
+## Os avisos precisam chegar antes de a conexao fechar.
+func _drop_later(id: int) -> void:
+	await get_tree().create_timer(1.0).timeout
+	if role == Role.HOST and id in _addresses:
+		_disconnect(id)
+
+
+func _disconnect(id: int) -> void:
+	(multiplayer as SceneMultiplayer).disconnect_peer(id)
+	# disconnect_peer() nao avisa quem a chama
+	_on_peer_disconnected(id)
+
+
+## Se uma mensagem que acabou de chegar pode ser usada: de um jogador da sala, sem
+## inundar. Quem insiste e desligado.
+func accept(id: int, is_state := false) -> bool:
+	return role == Role.HOST and id in players and _spend(id, is_state)
+
+
+func _spend(id: int, is_state: bool) -> bool:
+	var now := Time.get_ticks_msec()
+	if id not in _budgets:
+		_budgets[id] = [STATE_RATE.y, OTHER_RATE.y, now, 0]
+	var budget := _budgets[id]
+	var seconds: float = (now - budget[2]) / 1000.0
+	budget[0] = minf(budget[0] + seconds * STATE_RATE.x, STATE_RATE.y)
+	budget[1] = minf(budget[1] + seconds * OTHER_RATE.x, OTHER_RATE.y)
+	budget[2] = now
+	var kind := 0 if is_state else 1
+	if budget[kind] >= 1.0:
+		budget[kind] -= 1.0
+		return true
+	budget[3] += 1
+	if budget[3] == MAX_REFUSED and id in _addresses:
+		_add_strike(_addresses[id])
+		_disconnect(id)
+	return false
+
+
+## Um jogador que travou ou perdeu a rede sai da sala em ate 10 s; os outros nao perdem nada.
+func _configure_peer(id: int) -> void:
+	var peer := (multiplayer.multiplayer_peer as ENetMultiplayerPeer).get_peer(id)
+	if peer != null:
+		peer.set_timeout(32, 5000, 10000)
+		# Depois de um engasgo, a ENet descartaria quase todas as posicoes por alguns
+		# segundos para aliviar a rede; sao poucos KB/s, entao nada e descartado
+		peer.throttle_configure(5000, 2, 0)
+
+
+@rpc("any_peer", "reliable")
+func _hello(nickname: String) -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if role != Role.HOST or id in players or not _spend(id, false):
+		return
+	if players.size() >= MAX_PLAYERS:
+		_on_room_full.rpc_id(id)
+		_drop_later(id)
+	else:
+		_configure_peer(id)
+		players[id] = {name = _unique_name(clean_name(nickname)), color = PlayerColors.NONE, playing = false}
+		if not progress.is_empty():
+			_sync_progress.rpc_id(id, progress, 0)
+		_broadcast_players()
+
+
+@rpc("authority", "reliable")
+func _on_room_full() -> void:
+	_end("A sala já tem %d jogadores." % MAX_PLAYERS)
+
+
+func _broadcast_players() -> void:
+	for id: int in players:
+		if id != HOST_ID:
+			_sync_players.rpc_id(id, players)
+	players_changed.emit()
+
+
+@rpc("authority", "reliable")
+func _sync_players(list: Dictionary) -> void:
+	_connect_deadline = 0
+	var was_playing: bool = get_me().get("playing", false)
+	var checked := check_players(list)
+	if get_my_id() not in checked:
+		_end("O host enviou dados inválidos.")
+		return
+	players = checked
+	for table: Dictionary in [states, spots]:
+		for id: int in table.keys():
+			if id not in players:
+				table.erase(id)
+	players_changed.emit()
+	if not was_playing and get_me().get("playing", false):
+		entry_accepted.emit()
+
+
+## A lista do host so com o que se espera dela, ou {}.
+static func check_players(list: Dictionary) -> Dictionary:
+	var checked := {}
+	if list.size() > MAX_PLAYERS:
+		return {}
+	for id: Variant in list:
+		var player: Variant = list[id]
+		if not id is int or id < 1 or not player is Dictionary:
+			return {}
+		var nickname: Variant = player.get("name")
+		var color: Variant = player.get("color")
+		var playing: Variant = player.get("playing")
+		if not nickname is String or not color is int or not playing is bool or (color != PlayerColors.NONE and not PlayerColors.is_valid(color)):
+			return {}
+		checked[id] = {name = clean_name(nickname), color = color, playing = playing}
+	return checked
+
+
+static func clean_name(nickname: String) -> String:
+	var cleaned := ""
+	for character in nickname.left(NAME_LENGTH * 4).strip_edges():
+		var unicode := character.unicode_at(0)
+		# Controles, e os invisiveis que trocam a direcao do texto ou imitam outro nome
+		var hidden := unicode < 32 or (unicode >= 127 and unicode < 160) or (unicode >= 0x200B and unicode <= 0x200F) \
+				or (unicode >= 0x2028 and unicode <= 0x202E) or (unicode >= 0x2060 and unicode <= 0x206F) or unicode == 0xFEFF
+		if not hidden:
+			cleaned += character
+	cleaned = cleaned.left(NAME_LENGTH).strip_edges()
+	return cleaned if cleaned != "" else "Jogador"
+
+
+func _unique_name(nickname: String) -> String:
+	var candidate := nickname
+	var number := 2
+	while players.values().any(func(player: Dictionary) -> bool: return player.name == candidate):
+		candidate = "%s %d" % [nickname.left(NAME_LENGTH - 2), number]
+		number += 1
+	return candidate
+
+
+# Cores e entrada: o host decide, na ordem em que os pedidos chegam
+
+func request_color(color: int) -> void:
+	if role == Role.HOST:
+		_assign_color(HOST_ID, color)
+	elif role == Role.CLIENT:
+		_request_color.rpc_id(HOST_ID, color)
+
+
+@rpc("any_peer", "reliable")
+func _request_color(color: int) -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if accept(id):
+		_assign_color(id, color)
+
+
+func _assign_color(id: int, color: int) -> void:
+	if id not in players or players[id].playing or not PlayerColors.is_valid(color):
+		return
+	var owner_id := get_owner_of(color)
+	if owner_id == id:
+		return
+	if owner_id == 0:
+		players[id].color = color
+		_broadcast_players()
+	elif id == HOST_ID:
+		color_refused.emit(color)
+	else:
+		_refuse_color.rpc_id(id, color)
+
+
+@rpc("authority", "reliable")
+func _refuse_color(color: int) -> void:
+	color_refused.emit(color)
+
+
+## So entra quem tem cor; a resposta vem em entry_accepted.
+func request_entry() -> void:
+	if role == Role.HOST:
+		_accept_entry(HOST_ID)
+	elif role == Role.CLIENT:
+		_request_entry.rpc_id(HOST_ID)
+
+
+@rpc("any_peer", "reliable")
+func _request_entry() -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if accept(id):
+		_accept_entry(id)
+
+
+func _accept_entry(id: int) -> void:
+	if id in players and not players[id].playing and PlayerColors.is_valid(players[id].color):
+		players[id].playing = true
+		_broadcast_players()
+		if id == HOST_ID:
+			entry_accepted.emit()
+
+
+## Os modos de disputa comecam e terminam para todos juntos; so o host chama.
+func set_playing(ids: Array[int]) -> void:
+	var was_playing: bool = get_me().get("playing", false)
+	for id: int in players:
+		players[id].playing = id in ids
+	_broadcast_players()
+	if not was_playing and HOST_ID in ids:
+		entry_accepted.emit()
+
+
+# Estado dos jogadores, a cada tick
+
+func send_state(runtime: SM64Runtime, retro := false) -> void:
+	if not is_active():
+		return
+	_tick += 1
+	var bytes := PlayerState.encode(runtime, _tick, retro)
+	var id := get_my_id()
+	states[id] = PlayerState.decode(bytes)
+	if role == Role.HOST:
+		_relay(id, bytes)
+	else:
+		_push_state.rpc_id(HOST_ID, bytes)
+
+
+@rpc("any_peer", "unreliable")
+func _push_state(bytes: PackedByteArray) -> void:
+	var id := multiplayer.get_remote_sender_id()
+	# So segue adiante o que tambem serviria aqui
+	if accept(id, true) and players[id].playing and _receive_state(id, bytes):
+		_relay(id, bytes)
+
+
+func _relay(from: int, bytes: PackedByteArray) -> void:
+	for id: int in players:
+		if id != from and id != HOST_ID and players[id].playing and (not may_see.is_valid() or may_see.call(from, id)):
+			_relay_state.rpc_id(id, from, bytes)
+
+
+@rpc("authority", "unreliable")
+func _relay_state(from: int, bytes: PackedByteArray) -> void:
+	_receive_state(from, bytes)
+
+
+func _receive_state(from: int, bytes: PackedByteArray) -> bool:
+	if from not in players or from == get_my_id():
+		return false
+	var state := PlayerState.decode(bytes)
+	# Os pacotes podem chegar fora de ordem
+	if state.is_empty() or state.tick <= states.get(from, {tick = -1}).tick:
+		return false
+	states[from] = state
+	if state.valid and state.has_floor and state.action & Main.GROUP_MASK in [0, Main.GROUP_MOVING] \
+			and absf(state.model_position.y - state.floor_height) < 0.2:
+		spots[from] = {level_num = state.level_num, area_index = state.area_index, act = state.act, position = state.model_position}
+	state_received.emit(from, state)
+	return true
+
+
+# Progresso
+
+## Compara o save do core com o da partida; chame a cada tick.
+func check_progress(current: PackedByteArray) -> void:
+	if not is_active() or current.size() != PROGRESS_SIZE:
+		return
+	var total := combine_progress(progress, current)
+	if total == progress:
+		return
+	if role == Role.HOST:
+		_adopt_progress(total, HOST_ID)
+	elif total != _pushed or Time.get_ticks_msec() > _next_push:
+		# Vale tambem aqui quando o host confirmar; se ele recusar, tenta de novo
+		_pushed = total
+		_next_push = Time.get_ticks_msec() + 2000
+		_push_progress.rpc_id(HOST_ID, current)
+
+
+@rpc("any_peer", "reliable")
+func _push_progress(bytes: PackedByteArray) -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if accept(id) and players[id].playing and bytes.size() == PROGRESS_SIZE:
+		var total := combine_progress(progress, bytes)
+		if _is_plausible(total, id):
+			_adopt_progress(total, id)
+
+
+## O save do host e de verdade: um convidado so acrescenta o que acabou de fazer, uma
+## estrela por vez, na fase onde esta. Isso tambem impede um cliente adulterado de encher
+## o save dos outros.
+func _is_plausible(total: PackedByteArray, id: int) -> bool:
+	var before := progress
+	if before.is_empty():
+		before = PackedByteArray()
+		before.resize(PROGRESS_SIZE)
+	var stars := 0
+	var others := _count_bits(total.decode_u32(0) & 0xFFFFFF & ~before.decode_u32(0))
+	var level: int = states.get(id, {}).get("level_num", 0)
+	for course in range(COURSES + 1):
+		var gained := _count_bits(get_stars(total, course) & ~get_stars(before, course))
+		stars += gained
+		if course > 0:
+			others += _count_bits(total[PROGRESS_STARS + course - 1] & 0x80 & ~before[PROGRESS_STARS + course - 1])
+		if gained > 0 and (PlayersPanel.COURSES.get(level, 0) != course):
+			return false
+	if stars > 1 or others > 4:
+		return false
+	if stars == 1:
+		var now := Time.get_ticks_msec()
+		if now - _last_star.get(id, -100000) < star_seconds * 1000.0:
+			return false
+		_last_star[id] = now
+	return true
+
+
+static func _count_bits(value: int) -> int:
+	var count := 0
+	while value != 0:
+		count += value & 1
+		value >>= 1
+	return count
+
+
+func _adopt_progress(total: PackedByteArray, by: int) -> void:
+	if total == progress:
+		return
+	for id: int in players:
+		if id != HOST_ID:
+			_sync_progress.rpc_id(id, total, by)
+	_apply_progress(total, by)
+
+
+@rpc("authority", "reliable")
+func _sync_progress(total: PackedByteArray, by: int) -> void:
+	if total.size() == PROGRESS_SIZE:
+		_apply_progress(total, by)
+
+
+func _apply_progress(total: PackedByteArray, by: int) -> void:
+	var before := progress
+	progress = total
+	progress_changed.emit()
+	if by == 0 or before.is_empty():
+		return
+	for course in range(COURSES + 1):
+		if get_stars(total, course) & ~get_stars(before, course):
+			star_collected.emit(by, course)
+
+
+## Estrelas de uma fase (1 a 25) ou do castelo (0).
+static func get_stars(bytes: PackedByteArray, course: int) -> int:
+	return bytes[3 if course == 0 else PROGRESS_STARS + course - 1] & 0x7F
+
+
+## Uniao: toda estrela, porta e canhao de um ou de outro, e o maior recorde.
+static func combine_progress(a: PackedByteArray, b: PackedByteArray) -> PackedByteArray:
+	if a.is_empty():
+		return b
+	var total := a.duplicate()
+	for i in PROGRESS_SIZE:
+		total[i] = a[i] | b[i] if i < PROGRESS_COINS else maxi(a[i], b[i])
+	return total
+
+
+# Enderecos
+
+## IPs deste PC que os amigos podem usar, o da Radmin VPN primeiro:
+## [{address: String, network: String}, ...]
+static func find_addresses() -> Array[Dictionary]:
+	var radmin: Array[Dictionary] = []
+	var local: Array[Dictionary] = []
+	for interface: Dictionary in IP.get_local_interfaces():
+		for address: String in interface.addresses:
+			if address.begins_with("26.") and address.is_valid_ip_address():
+				radmin.append({address = address, network = "Radmin VPN"})
+			elif _is_private(address):
+				local.append({address = address, network = "Rede local"})
+	return radmin + local
+
+
+static func _is_private(address: String) -> bool:
+	if address.begins_with("192.168.") or address.begins_with("10."):
+		return true
+	var parts := address.split(".")
+	return parts.size() == 4 and parts[0] == "172" and parts[1].to_int() >= 16 and parts[1].to_int() <= 31

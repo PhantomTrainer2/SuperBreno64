@@ -1,9 +1,17 @@
 class_name Main
 extends Node3D
 ## Liga o core a apresentacao: um tick do SM64 por passo de fisica (30 Hz) e
-## interpolacao a cada quadro desenhado.
+## interpolacao a cada quadro desenhado. Comeca no menu inicial, a nao ser com
+## --autostart, --scenario=... ou --test depois de "--" na linha de comando.
 
 const SAVE_DIR := "user://sm64_save"
+## Quem entra na sala de outro joga com o progresso de la, sem mexer no proprio save.
+const GUEST_SAVE_DIR := "user://sm64_save_coop_%d"
+
+# Grupos de acao do Mario (include/sm64.h)
+const GROUP_MASK := 0x1C0
+const GROUP_MOVING := 0x040
+const GROUP_CUTSCENE := 0x100
 
 @onready var runtime: SM64Runtime = $Runtime
 @onready var level: LevelView = $Level
@@ -13,70 +21,276 @@ const SAVE_DIR := "user://sm64_save"
 @onready var camera: Camera3D = $Camera
 @onready var audio: CoreAudio = $Audio
 @onready var hud: HUD = $HUD
+@onready var session: Session = $Session
+@onready var remotes: RemotePlayers = $Remotes
+@onready var versus: Versus = $Versus
+@onready var menu: StartMenu = $Menu
 
 var controls := Controls.new()
+var rumble := Rumble.new()
+var konami := KonamiCode.new()
 ## Substitui os controles em testes: func(runtime) -> { stick: Vector2, buttons: int }
 var input_override := Callable()
 var save_dir := SAVE_DIR
+## Os testes nao podem depender de qual janela esta na frente.
+var follow_focus := true
+var guest_save_dir := GUEST_SAVE_DIR
+
+## Botoes que o programa aperta no proximo tick
+var _press := 0
+## Lugar marcado no menu Debug: [fase, area, posicao]
+var _mark := []
+var _known_players: Dictionary = {}
+## Em um modo de disputa, que acaba junto com a sala
+var _in_match := false
+## Mantem os trajes carregados, para ninguem engasgar quando um amigo entra
+var _costumes: Array[Resource] = []
 
 
 func _ready() -> void:
 	objects.setup(runtime, level.materials)
 	runtime.area_changed.connect(_on_area_changed)
-	if OS.get_cmdline_user_args().has("--test"):
-		add_child(load("res://scripts/test_runner.gd").new())
-	start_core()
+	session.progress_changed.connect(_merge_progress)
+	session.star_collected.connect(_on_star_collected)
+	session.players_changed.connect(_announce_players)
+	session.ended.connect(_on_session_ended)
+	remotes.setup(session)
+	versus.setup(session, remotes)
+	versus.phase_changed.connect(_on_phase_changed)
+	menu.setup(session, versus)
+	menu.solo_chosen.connect(play_solo)
+	menu.game_entered.connect(_play_together)
+	controls.pad_changed.connect(_on_pad_changed)
+	hud.pause.controls = controls
+	hud.pause.resume_chosen.connect(_close_pause)
+	hud.pause.camera_chosen.connect(func(option: int) -> void: runtime.set_pause_option(3, option))
+	hud.pause.level_chosen.connect(go_to_level)
+	hud.pause.player_chosen.connect(go_to_player)
+	hud.pause.spot_chosen.connect(go_to_spot)
+	hud.pause.end_chosen.connect(versus.return_to_lobby)
+	hud.pause.quit_chosen.connect(quit_to_menu)
+
+	var arguments := OS.get_cmdline_user_args()
+	var starts_playing := arguments.has("--autostart") \
+			or Array(arguments).any(func(argument: String) -> bool: return argument.begins_with("--scenario"))
+	if arguments.has("--test"):
+		var test: Node = load("res://scripts/test_runner.gd").new()
+		add_child(test)
+		starts_playing = test.starts_playing()
+	Settings.load_file()
+	if starts_playing:
+		play_solo()
+	else:
+		menu.open()
 
 
-func start_core() -> void:
-	DirAccess.make_dir_recursive_absolute(save_dir)
+func play_solo() -> void:
+	session.leave()
+	mario.costume = PlayerColors.RED
+	start_core(save_dir)
+
+
+func _play_together() -> void:
+	var color: int = session.get_me().color
+	_load_costumes(PlayerColors.MODELS)
+	mario.costume = color
+	_in_match = versus.is_playing()
+	if _in_match:
+		var match_directory := versus.get_save_dir(save_dir)
+		if versus.mode != Versus.Mode.RACE:
+			_erase_save(match_directory)
+		start_core(match_directory)
+	elif session.role == Session.Role.HOST:
+		_back_up_save()
+		start_core(save_dir)
+	else:
+		# Apelidos e cores sao unicos na sala: cada janela deste PC tem a sua pasta
+		var directory := guest_save_dir % color
+		_erase_save(directory)
+		start_core(directory)
+
+
+func _load_costumes(paths: Array[String]) -> void:
+	for path in paths:
+		if ResourceLoader.exists(path):
+			_costumes.append(load(path))
+
+
+## A placa de video monta cada material na primeira vez que o desenha, o que leva ate um
+## segundo: os bones aparecem uma vez atras da tela preta, para nao travar a fase.
+func _warm_up_caps() -> void:
+	if not ResourceLoader.exists(PlayerColors.METAL_MODEL):
+		return
+	var parts: Array[Node3D] = []
+	for vanish: bool in [false, true]:
+		var part := (load(PlayerColors.METAL_MODEL) as PackedScene).instantiate() as Node3D
+		for mesh: MeshInstance3D in part.find_children("*", "MeshInstance3D"):
+			mesh.material_override = CharacterMaterials.get_vanish(mesh.mesh) if vanish else CharacterMaterials.get_metal()
+			if vanish:
+				mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		camera.add_child(part)
+		part.position = Vector3(0.5 if vanish else -0.5, -0.5, -4.0)
+		parts.append(part)
+	for i in 4:
+		await get_tree().process_frame
+	for part in parts:
+		part.queue_free()
+
+
+## directory vazio: recomeca com o mesmo save.
+func start_core(directory := "") -> void:
+	if directory != "":
+		set_meta(&"save_dir", directory)
+	directory = get_meta(&"save_dir", save_dir)
+	menu.close()
+	_load_costumes([PlayerColors.RETRO_MODEL, PlayerColors.METAL_MODEL])
+	DirAccess.make_dir_recursive_absolute(directory)
 	level.clear()
 	objects.rebuild()
 	hud.black_out()
 	hud.show_message("")
 	audio.stop_core()
-	if runtime.init_core(true, save_dir, 16.0 / 9.0):
+	controls.clear()
+	_mark = []
+	if runtime.init_core(true, directory, 16.0 / 9.0):
+		versus.begin(runtime)
+		_merge_progress()
+		_warm_up_caps()
 		audio.start()
 	else:
 		hud.show_message("O core não iniciou:\n%s" % runtime.get_last_error())
+
+
+func quit_to_menu(message := "") -> void:
+	session.leave()
+	_stop_game()
+	menu.open(message)
+
+
+func _stop_game() -> void:
+	_in_match = false
+	versus.end()
+	audio.stop_core()
+	runtime.shutdown_core()
+	level.clear()
+	objects.rebuild()
+	mario.hide()
+	hud.black_out()
+	_costumes.clear()
+	mario.retro = false
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
 func _exit_tree() -> void:
 	runtime.shutdown_core()
 
 
+func _notification(what: int) -> void:
+	if follow_focus and (what == NOTIFICATION_APPLICATION_FOCUS_IN or what == NOTIFICATION_APPLICATION_FOCUS_OUT):
+		controls.set_focused(what == NOTIFICATION_APPLICATION_FOCUS_IN)
+
+
 func _input(event: InputEvent) -> void:
-	controls.handle_event(event)
+	if hud.pause.is_modal() and hud.pause.is_capturing() and hud.pause.handle_event(event):
+		get_viewport().set_input_as_handled()
+		return
+	if controls.handle_event(event):
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.physical_keycode:
 			KEY_F3:
 				hud.toggle_debug()
 			KEY_F5:
-				start_core()
+				# Recomecar tambem leva a outro lugar; depois de uma falha, e a unica saida
+				if not menu.visible and (can_debug() or not runtime.is_running()):
+					start_core()
 			KEY_F11:
 				var fullscreen := get_window().mode == Window.MODE_FULLSCREEN
 				get_window().mode = Window.MODE_WINDOWED if fullscreen else Window.MODE_FULLSCREEN
+	if menu.visible or not runtime.is_running():
+		return
+	if hud.pause.is_modal():
+		if hud.pause.handle_event(event):
+			get_viewport().set_input_as_handled()
+	elif not hud.in_menu:
+		if konami.handle_event(event):
+			mario.retro = not mario.retro
+			hud.toast("★ Traje do Mario 64!" if mario.retro else "De volta ao traje de antes.", UiStyle.GOLD)
+
+
+## O core fecha a propria pausa, com o Start.
+func _close_pause(leaving: bool) -> void:
+	runtime.set_pause_option(2 if leaving else 1, maxi(runtime.get_ui_state().camera_option, 1))
+	_press |= SM64Runtime.BUTTON_START
+
+
+## Com a camera moderna, o mouse e dela enquanto se joga pelo teclado.
+func _update_mouse() -> void:
+	var captured := Settings.modern_camera and follow_focus and controls.is_focused() and not hud.in_menu \
+			and Controls.device == Controls.Device.KEYBOARD and not input_override.is_valid() \
+			and not versus.is_spectating() and versus.phase != Versus.Phase.RESULTS
+	var mode := Input.MOUSE_MODE_CAPTURED if captured else Input.MOUSE_MODE_VISIBLE
+	if Input.mouse_mode != mode:
+		Input.mouse_mode = mode
 
 
 func _physics_process(_delta: float) -> void:
 	if not runtime.is_running():
 		return
+	var stick := Vector2.ZERO
+	var look := Vector2.ZERO
+	var buttons := 0
+	var recenter := false
 	if input_override.is_valid():
 		var input: Dictionary = input_override.call(runtime)
-		runtime.set_input(input.stick, input.buttons)
+		stick = input.stick
+		buttons = input.buttons
+		look = input.get("look", look)
+		recenter = input.get("recenter", recenter)
 	else:
-		runtime.set_input(controls.get_stick(), controls.take_buttons())
+		stick = controls.get_stick()
+		look = controls.take_look()
+		recenter = controls.is_recentering()
+		buttons = controls.take_buttons()
+		if hud.pause.is_modal():
+			stick = Vector2.ZERO
+			look = Vector2.ZERO
+			buttons = 0
+	runtime.set_camera(Settings.modern_camera, look, recenter)
+	var filtered := versus.filter_input(runtime, stick, buttons)
+	if not runtime.is_running():
+		return # O resultado foi fechado: todos voltaram ao lobby
+	runtime.set_input(filtered[0], filtered[1] | _press)
+	_press = 0
+	versus.before_tick(runtime)
 
 	if not runtime.step_frame():
 		audio.stop_core()
 		hud.show_message("A simulação parou:\n%s\n\n[F5] reiniciar" % runtime.get_last_error())
 		return
+	versus.after_tick(runtime)
 	audio.tick(runtime)
 	level.tick(runtime)
-	mario.visible = runtime.has_mario()
+	var state := runtime.get_mario()
+	mario.visible = runtime.has_mario() and state.action != Versus.ACT_DISAPPEARED
 	if mario.visible:
-		mario.tick(runtime.get_mario())
-	hud.tick(runtime)
+		mario.tick(state)
+	rumble.tick(state)
+	hud.pause.can_debug = can_debug()
+	hud.pause.players = _get_others() if hud.pause.is_modal() else {}
+	hud.pause.can_end = session.role == Session.Role.HOST and _in_match
+	remotes.names_hidden = versus.is_playing() and versus.is_seeker()
+	var was_modal := hud.pause.is_modal()
+	hud.tick(runtime, session, versus)
+	controls.in_menu = hud.in_menu
+	controls.first_person = runtime.is_first_person()
+	if was_modal and not hud.pause.is_modal():
+		controls.block_held()
+	if session.is_active():
+		session.send_state(runtime, mario.retro)
+		if versus.mode == Versus.Mode.COOP:
+			session.check_progress(runtime.get_progress())
 
 
 func _process(delta: float) -> void:
@@ -86,21 +300,155 @@ func _process(delta: float) -> void:
 	if runtime.has_camera():
 		camera.transform = runtime.get_camera_transform(fraction)
 		camera.fov = runtime.get_camera_fov(fraction)
+		var watched := versus.get_watched_view()
+		var seen: Array = watched.get_camera() if watched != null and watched.visible else []
+		if seen:
+			camera.transform = seen[0]
+			camera.fov = seen[1]
 		var water := level.find_water(camera.position)
 		lighting.set_submerged(not water.is_empty(), water.get("kind", 0) == LevelView.Water.GAS)
 	if mario.visible:
 		mario.transform = runtime.get_mario_transform(fraction)
 		mario.animate(delta)
+	remotes.animate(delta, runtime.get_level_info(), runtime.has_mario())
 	objects.update(fraction, delta)
 	hud.update_debug(runtime, audio)
+	_update_mouse()
 
 
-func _on_area_changed(_level_num: int, area_index: int) -> void:
+func _on_area_changed(level_num: int, area_index: int) -> void:
 	objects.rebuild()
-	if area_index < 0:
+	# O jardim por onde o core passa a caminho da fase da partida nao aparece
+	if area_index < 0 or (versus.is_traveling() and level_num != versus.get_level()):
 		level.clear()
 		hud.black_out()
 		return
 	level.rebuild(runtime)
 	lighting.apply_background(runtime.get_level_info())
 	hud.fade_in()
+
+
+# Teleportes do menu Debug. Cada um confere can_debug() de novo: esconder o botao nao basta.
+
+## So quem joga sozinho ou e o host do co-op. Nos modos de disputa, ninguem.
+func can_debug() -> bool:
+	if _in_match or not runtime.is_running():
+		return false
+	return session.role == Session.Role.NONE or (session.role == Session.Role.HOST and versus.mode == Versus.Mode.COOP)
+
+
+func go_to_level(level_num: int) -> void:
+	if can_debug() and level_num in Places.ENTRIES and runtime.warp(level_num, 1, Places.ENTRIES[level_num][1]):
+		_close_pause(false)
+
+
+func go_to_player(id: int) -> void:
+	if not can_debug():
+		return
+	var spot: Dictionary = session.spots.get(id, {})
+	var location := Places.get_location(spot.level_num, spot.area_index, spot.act) if spot else {}
+	if location.is_empty() or session.states.get(id, {}).get("level_num", 0) != spot.level_num or not runtime.join(location, spot.position):
+		hud.toast("Esse jogador não está em um lugar firme agora. Tente de novo.")
+		return
+	_close_pause(false)
+
+
+func go_to_spot(spot: DebugPage.Spot) -> void:
+	if not can_debug() or not runtime.has_mario():
+		return
+	var info := runtime.get_level_info()
+	var here: Vector3 = runtime.get_mario().position
+	match spot:
+		DebugPage.Spot.START:
+			go_to_level(info.level_num)
+			return
+		DebugPage.Spot.MARK:
+			_mark = [info.level_num, info.area_index, here]
+			hud.toast("Lugar marcado.")
+		DebugPage.Spot.RETURN:
+			if _mark.is_empty() or _mark[0] != info.level_num or _mark[1] != info.area_index:
+				hud.toast("Nenhum lugar marcado nesta fase.")
+				return
+			runtime.place_mario(_mark[2] + Vector3(0, 0.1, 0))
+		DebugPage.Spot.STAR:
+			var stars := runtime.get_objects().filter(func(object: Dictionary) -> bool: return object.behavior == &"bhvStar")
+			if stars.is_empty():
+				hud.toast("Nenhuma estrela à vista agora.")
+				return
+			stars.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+				return here.distance_squared_to(a.position) < here.distance_squared_to(b.position))
+			runtime.place_mario(stars[0].position + Vector3(0, 0.5, 0))
+	_close_pause(false)
+
+
+## Os amigos que estao em jogo: id -> apelido.
+func _get_others() -> Dictionary:
+	var others := {}
+	for id: int in session.players:
+		if id != session.get_my_id() and session.players[id].playing:
+			others[id] = session.players[id].name
+	return others
+
+
+# Partida em grupo
+
+func _merge_progress() -> void:
+	if runtime.is_running() and session.is_active() and versus.mode == Versus.Mode.COOP and not session.progress.is_empty():
+		runtime.merge_progress(session.progress)
+
+
+func _on_star_collected(by: int, course: int) -> void:
+	if by == session.get_my_id() or by not in session.players or not runtime.is_running():
+		return
+	var place := UiStyle.course_title(runtime, course) if course > 0 else "Castelo"
+	hud.toast("★ %s pegou uma estrela: %s" % [session.players[by].name, place], UiStyle.GOLD)
+
+
+func _announce_players() -> void:
+	var now := {}
+	for id: int in session.players:
+		if session.players[id].playing:
+			now[id] = session.players[id].name
+	if runtime.is_running() and session.is_active():
+		for id: int in now:
+			if id not in _known_players and id != session.get_my_id():
+				hud.toast("%s entrou no jogo" % now[id])
+		for id: int in _known_players:
+			if id not in now:
+				hud.toast("%s saiu" % _known_players[id])
+	_known_players = now
+
+
+## O host levou todos de volta ao lobby, ou encerrou a partida.
+func _on_phase_changed() -> void:
+	if versus.phase == Versus.Phase.LOBBY and _in_match:
+		_stop_game()
+		menu.open_lobby()
+
+
+func _on_session_ended(reason: String) -> void:
+	if _in_match:
+		quit_to_menu(reason)
+	elif not menu.visible:
+		hud.toast("%s Você continua jogando sozinho." % reason, UiStyle.GOLD)
+
+
+func _on_pad_changed(pad_name: String, connected: bool) -> void:
+	hud.toast("Controle conectado: %s" % pad_name if connected else "Controle desconectado")
+
+
+## No co-op os amigos somam ao save do host; a copia de antes da partida fica ao lado.
+func _back_up_save() -> void:
+	if not DirAccess.dir_exists_absolute(save_dir):
+		return
+	var backup := save_dir + "_backup"
+	DirAccess.make_dir_recursive_absolute(backup)
+	for file in DirAccess.get_files_at(save_dir):
+		DirAccess.copy_absolute(save_dir.path_join(file), backup.path_join(file))
+
+
+static func _erase_save(directory: String) -> void:
+	if not DirAccess.dir_exists_absolute(directory):
+		return
+	for file in DirAccess.get_files_at(directory):
+		DirAccess.remove_absolute(directory.path_join(file))

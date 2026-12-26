@@ -66,6 +66,19 @@ public:
 		OBJECT_HIDDEN = -2,
 	};
 
+	// Matches between players
+	enum {
+		ENTRY_AREA = SM64_ENTRY_AREA,
+		ENTRY_NODE = SM64_ENTRY_NODE,
+		STAR_ANY = SM64_STAR_ANY,
+		STAR_NONE = SM64_STAR_NONE,
+		FATAL_DAMAGE = SM64_FATAL_DAMAGE,
+		RULE_FIGHT = SM64_RULE_FIGHT,
+		RULE_TOUCH = SM64_RULE_TOUCH,
+		RULE_SAFE = SM64_RULE_SAFE,
+		RULE_SPECTATE = SM64_RULE_SPECTATE,
+	};
+
 	~SM64Runtime() override;
 
 	bool init_core(bool p_skip_intro, const godot::String &p_save_dir, float p_aspect_ratio);
@@ -84,6 +97,9 @@ public:
 	bool has_camera() const { return camera[1].valid; }
 	godot::Transform3D get_camera_transform(float p_fraction) const;
 	float get_camera_fov(float p_fraction) const;
+	bool is_camera_free() const { return camera[1].free; }
+	bool is_first_person() const { return camera[1].first_person; }
+	void set_camera(bool p_modern, const godot::Vector2 &p_look, bool p_recenter);
 
 	godot::Dictionary get_level_info() const;
 	int get_visible_room() const { return level.visible_room; }
@@ -103,10 +119,20 @@ public:
 	godot::Array get_objects() const;
 
 	godot::Dictionary get_ui_state();
+	bool set_pause_option(int p_selection, int p_camera_option);
 	godot::String get_text(int p_kind, int p_index);
 	godot::Vector2i get_course_progress(int p_course);
 	bool warp(int p_level, int p_area, int p_node);
+	godot::PackedByteArray get_progress();
+	bool merge_progress(const godot::PackedByteArray &p_progress);
+	godot::Dictionary get_location();
+	bool join(const godot::Dictionary &p_location, const godot::Vector3 &p_position);
 	bool place_mario(const godot::Vector3 &p_position);
+	bool step_aside(int p_side);
+	bool set_rules(const godot::Dictionary &p_rules);
+	void set_rivals(const godot::PackedInt32Array &p_ids, const godot::PackedVector3Array &p_positions);
+	godot::Dictionary take_hits();
+	bool receive_hit(const godot::Vector3 &p_from, int p_damage);
 
 	int push_audio(const godot::Ref<godot::AudioStreamGeneratorPlayback> &p_playback);
 	void discard_audio();
@@ -132,6 +158,8 @@ private:
 		godot::Vector3 focus;
 		float fov = 45.0f;
 		float roll = 0.0f;
+		bool free = false; // The modern camera, moved by the player
+		bool first_person = false;
 		bool valid = false;
 	};
 

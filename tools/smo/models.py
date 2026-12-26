@@ -4,7 +4,9 @@
     textures  .szs extras com texturas          anims_from  .szs com as animacoes
     hide      regex das malhas que ficam de fora
     anims     animacoes exportadas; sem elas o modelo e estatico (para MultiMesh)
-    materials ajustes por material: tint, roughness, metal, emission, alpha
+    materials ajustes por material: tint, roughness, metal, emission, alpha; normal False = sem relevo
+    crop      so o que esta na caixa: minimo, maximo e a nova origem, em metros
+    crease    refaz as normais, com quina a partir deste angulo
     size      lado maximo das texturas
     cycles    animacoes criadas aqui; ver add_cycles() em convert.py
 """
@@ -32,6 +34,13 @@ MODELS = {
         name: LEAVES for name in ("Flower00", "GrassPeachSet00", "Leaf00_SR1", "LeafSimple00", "ShrubberyPlants00")}},
     "flowers": {"archive": "PeachWorldBushB", "size": 256, "materials": {
         name: LEAVES for name in ("Flower01_SR", "LeafBase00_SR", "RoseLeaf00_SR")}},
+    # A do torreao do castelo; a origem fica no meio dela, na face da parede
+    "castle_window": {"archive": "PeachWorldHomeCastle", "textures": ["PeachWorldHomeStageTexture"], "size": 256,
+                      "hide": "__(?!Stone00_AT$|BrickWindow01_SR$|Bronze00_SR$|GlassWindow00$)", "crease": 32,
+                      "crop": ((-1.6, 30.4, 5.0), (1.6, 35.4, 6.5), (0.0, 32.485, 5.8)),
+                      "materials": {"Stone00_AT": {"normal": False, "roughness": 0.8},
+                                    "BrickWindow01_SR": {"normal": False, "roughness": 0.8},
+                                    "GlassWindow00": {"normal": False, "roughness": 0.12, "tint": (0.2, 0.28, 0.45)}}},
     "koopa_shell": {"archive": "NokonokoShell", "size": 256},
     "chomp_chain": {"archive": "WanwanChain", "size": 256},
     "chomp_post": {"archive": "WanwanPile", "size": 256},

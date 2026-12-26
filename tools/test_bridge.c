@@ -4,6 +4,8 @@
  *
  *   test_bridge.exe              boot direto no Jardim do Castelo, 180 frames
  *   test_bridge.exe --warps      visita varias fases
+ *   test_bridge.exe --join       encontro com outro jogador e progresso em grupo
+ *   test_bridge.exe --rules      ataques entre jogadores, fase travada e estrela da vez
  *   test_bridge.exe --original   boot original: logo, titulo e selecao de arquivo
  */
 
@@ -43,7 +45,16 @@
     X(get_ui_state)            \
     X(get_text)                \
     X(get_course_progress)     \
+    X(get_progress)            \
+    X(merge_progress)          \
+    X(get_location)            \
+    X(join)                    \
     X(warp)                    \
+    X(place_mario)             \
+    X(set_rules)               \
+    X(set_rivals)              \
+    X(take_hits)               \
+    X(receive_hit)             \
     X(get_audio_available)     \
     X(read_audio)
 
@@ -460,6 +471,421 @@ static int test_warps(void) {
     return 0;
 }
 
+static int test_join(void) {
+    /* Entradas validas, com a posicao de um jogador imaginario */
+    static const struct { SM64Location location; float pos[3]; const char *name; } places[] = {
+        { { 24, 1, 3, 1, 0x0A, 0 }, { 2600, 256, 4600 }, "Whomp's Fortress, ato 3" },
+        { { 24, 1, 3, 1, 0x0A, 0 }, { 2300, 256, 4300 }, "Whomp's Fortress, outro canto" },
+        { { 24, 1, 5, 1, 0x0A, 0 }, { -20000, 256, 4700 }, NULL },
+        { { 11, 2, 1, 1, 0x0A, 0 }, { 0, 0, 0 }, "Wet-Dry World, area 2 (passagem sem porta)" },
+        { { 6, 1, 0, 1, 0x00, 0 }, { -1100, 0, -1600 }, "Castelo" },
+        { { 6, 2, 0, 2, 0x00, 0 }, { -1000, 512, 3200 }, "Castelo, andar de cima" },
+        { { 16, 1, 0, 1, 0x0A, 0 }, { 0, 806, 0 }, "Jardim, na ponte" },
+    };
+    const SM64Input idle = { 0, 0, 0 };
+    SM64Location here;
+    SM64MarioSnapshot mario;
+    SM64UiState ui;
+    int result;
+
+    api.set_input(&idle);
+    for (int i = 0; i < 60; i++) {
+        if ((result = api.step_frame()) != SM64_BRIDGE_OK) {
+            return fail_step(i, result);
+        }
+    }
+    check(api.get_location(&here) == SM64_BRIDGE_OK && here.level_num == LEVEL_CASTLE_GROUNDS && here.act == 0,
+          "local atual");
+
+    printf("\nProgresso\n");
+    SM64Progress before, shared = { 0 }, after;
+    api.get_progress(&before);
+    api.get_mario_state(&mario);
+    const int stars = mario.stars;
+    shared.flags = 1u << 4;         /* chave do porao */
+    shared.course_stars[14] = 0x03; /* Rainbow Ride */
+    shared.coin_scores[14] = 77;
+    const bool new_stars = (before.course_stars[14] & 3) == 0;
+    api.merge_progress(&shared);
+    check(api.merge_progress(&shared) == 0, "somar de novo nao muda nada");
+    api.step_frame();
+    api.get_progress(&after);
+    api.get_ui_state(&ui);
+    check((after.course_stars[14] & 3) == 3 && after.coin_scores[14] >= 77 && (after.flags & (3u << 4 | 1u << 6)),
+          "estrelas, moedas e chave somadas");
+    check(!new_stars || ui.stars == stars + 2, "contador de estrelas acompanhou");
+    shared.flags = 1u << 6 | 1u << 16;
+    api.merge_progress(&shared);
+    api.get_progress(&after);
+    check((after.flags & (1u << 4)) == 0 && (after.flags & (1u << 16)) == 0,
+          "chave gasta pela porta; chapeu perdido e de cada um");
+
+    for (int i = 0; i < (int) (sizeof(places) / sizeof(places[0])); i++) {
+        const SM64Location *goal = &places[i].location;
+        const bool above_void = places[i].name == NULL;
+        printf("\n%s\n", above_void ? "Ponto sem chao" : places[i].name);
+        if (!check(api.join(goal, places[i].pos) == SM64_BRIDGE_OK, "aceito")) {
+            return 1;
+        }
+        bool selecting = false;
+        for (int frame = 0; frame < 150; frame++) {
+            const SM64Input input = { 0, 0, ui.dialog_id >= 0 && frame % 20 < 3 ? SM64_BUTTON_A : 0 };
+            api.set_input(&input);
+            if ((result = api.step_frame()) != SM64_BRIDGE_OK) {
+                return fail_step(frame, result);
+            }
+            api.get_ui_state(&ui);
+            selecting = selecting || (ui.menu == SM64_MENU_STAR_SELECT && frame > 90);
+        }
+        api.get_location(&here);
+        const bool alive = api.get_mario_state(&mario) == SM64_BRIDGE_OK;
+        const float dx = mario.pos[0] - places[i].pos[0], dz = mario.pos[2] - places[i].pos[2];
+        printf("  fase %d, area %d, ato %d; Mario em (%.0f, %.0f, %.0f), acao 0x%08X\n", here.level_num,
+               here.area_index, here.act, mario.pos[0], mario.pos[1], mario.pos[2], mario.action);
+        check(alive && here.level_num == goal->level_num && here.area_index == goal->area_index, "mesma fase e area");
+        /* Na mesma fase nao ha recarga, e o ato continua o de antes */
+        check((here.act == goal->act || above_void) && !selecting, "mesmo ato, sem escolher estrela");
+        check(above_void || sqrtf(dx * dx + dz * dz) < 400.0f, "ao lado do outro jogador");
+    }
+    return 0;
+}
+
+#define ACT_DISAPPEARED 0x00001300u
+#define LEVEL_BOB 9
+#define LEVEL_WF 24
+
+static SM64MarioSnapshot mario_now;
+
+/* Avanca com o mesmo input. Devolve falso se o core parar. */
+static bool advance(int frames, uint16_t buttons) {
+    const SM64Input input = { 0, 0, buttons };
+    api.set_input(&input);
+    for (int i = 0; i < frames; i++) {
+        const int result = api.step_frame();
+        if (result != SM64_BRIDGE_OK) {
+            failures++;
+            fail_step(i, result);
+            return false;
+        }
+    }
+    api.get_mario_state(&mario_now);
+    return true;
+}
+
+/* Fecha as placas que aparecem sozinhas */
+static bool wait_playing(int frames) {
+    SM64UiState ui;
+    for (int i = 0; i < frames; i++) {
+        api.get_ui_state(&ui);
+        if (!advance(1, ui.dialog_id >= 0 && i % 20 < 3 ? SM64_BUTTON_A : 0)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Um rival parado a distance unidades na frente do Mario */
+static SM64Rival rival_ahead(float distance, float height) {
+    const float yaw = mario_now.face_angle[1] * 3.14159265f / 32768.0f;
+    const SM64Rival rival = { 7, { mario_now.pos[0] + distance * sinf(yaw), mario_now.pos[1] + height,
+                                   mario_now.pos[2] + distance * cosf(yaw) } };
+    api.set_rivals(&rival, 1);
+    return rival;
+}
+
+/* Aperta os botoes por alguns ticks e soma os golpes acertados */
+static int fight(uint16_t buttons, int frames, int *hits) {
+    SM64Hit hit[SM64_MAX_RIVALS];
+    int damage = 0;
+    for (int i = 0; i < frames; i++) {
+        advance(1, i < 2 ? buttons : 0);
+        for (int j = api.take_hits(hit, SM64_MAX_RIVALS); j > 0; j--) {
+            damage = hit[j - 1].id == 7 ? hit[j - 1].damage : -100;
+            (*hits)++;
+        }
+    }
+    return damage;
+}
+
+static void test_fights(void) {
+    SM64Rules rules = { .star = SM64_STAR_ANY, .flags = SM64_RULE_FIGHT };
+    SM64LevelInfo info;
+    int hits = 0;
+
+    printf("\nAtaques\n");
+    check(api.set_rules(&rules) == SM64_BRIDGE_OK, "regras aceitas");
+    rival_ahead(90.0f, 0.0f);
+    check(fight(0, 30, &hits) == 0 && hits == 0, "encostar parado nao machuca");
+    check(fight(SM64_BUTTON_B, 30, &hits) == 1 && hits == 1, "soco: 1 fatia, uma vez so");
+    hits = 0;
+    rival_ahead(-90.0f, 0.0f);
+    check(fight(SM64_BUTTON_B, 30, &hits) == 0 && hits == 0, "soco nao acerta quem esta atras");
+    advance(40, 0);
+    rival_ahead(0.0f, 0.0f);
+    hits = 0;
+    check(fight(SM64_BUTTON_A, 40, &hits) == 1 && hits >= 1, "pulo na cabeca: 1 fatia");
+    api.set_rivals(NULL, 0);
+    advance(60, 0);
+    rival_ahead(0.0f, 0.0f);
+    advance(8, SM64_BUTTON_A);
+    hits = 0;
+    check(fight(SM64_BUTTON_Z, 40, &hits) == 3 && hits == 1, "bundada: 3 fatias");
+    api.set_rivals(NULL, 0);
+    advance(60, 0);
+
+    printf("\nSer atingido\n");
+    const int health = mario_now.health >> 8;
+    const SM64Rival from = rival_ahead(80.0f, 0.0f);
+    api.set_rivals(NULL, 0);
+    const float start[3] = { mario_now.pos[0], mario_now.pos[1], mario_now.pos[2] };
+    check(api.receive_hit(from.pos, 2) == 1, "golpe recebido");
+    check(api.receive_hit(from.pos, 2) == 0, "protegido logo depois");
+    advance(30, 0);
+    check((mario_now.health >> 8) == health - 2, "perdeu 2 fatias");
+    check(distance3(mario_now.pos, from.pos) > distance3(start, from.pos) + 50.0f, "empurrado para longe do golpe");
+    advance(90, 0);
+    rules.flags |= SM64_RULE_SAFE;
+    api.set_rules(&rules);
+    check(api.receive_hit(from.pos, 2) == 0, "nada acerta quem esta protegido");
+
+    printf("\nMorrer ate acabarem as vidas\n");
+    rules.flags = SM64_RULE_FIGHT;
+    api.set_rules(&rules);
+    int deaths = 0;
+    for (int i = 0; i < 7; i++) {
+        deaths += api.receive_hit(from.pos, SM64_FATAL_DAMAGE);
+        if (!wait_playing(400)) {
+            return;
+        }
+        api.get_level_info(&info);
+        printf("  fase %d, %d vidas, energia 0x%X, acao 0x%08X\n", info.level_num, mario_now.lives,
+               mario_now.health, mario_now.action);
+        check(mario_now.health >= 0x100, "de volta ao jogo");
+    }
+    check(deaths == 7, "todas as mortes contaram");
+}
+
+/* Visita uma fase com uma so estrela valendo, e diz quantas outras aparecem */
+static bool check_stage(int level, int act, int star, bool first) {
+    static SM64ObjectSnapshot objects[MAX_OBJECTS];
+    const SM64Rules rules = { level, act, star, 0 };
+    SM64Location here;
+    SM64UiState ui;
+    bool selecting = false;
+    int others = 0;
+
+    api.set_rules(&rules);
+    if (first) {
+        api.warp(level, SM64_ENTRY_AREA, SM64_ENTRY_NODE);
+    } else {
+        /* A morte traz de volta ao comeco da fase */
+        api.receive_hit(mario_now.pos, SM64_FATAL_DAMAGE);
+    }
+    for (int i = 0; i < 260; i++) {
+        api.get_ui_state(&ui);
+        if (!advance(1, ui.dialog_id >= 0 && i % 20 < 3 ? SM64_BUTTON_A : 0)) {
+            return false;
+        }
+        selecting = selecting || (ui.menu == SM64_MENU_STAR_SELECT && i > 60);
+    }
+    const int count = api.get_objects(objects, MAX_OBJECTS);
+    for (int i = 0; i < count && i < MAX_OBJECTS; i++) {
+        const char *name = api.get_behavior_name(objects[i].behavior_hash);
+        if (name != NULL && (strcmp(name, "bhvStar") == 0 || strcmp(name, "bhvStarSpawnCoordinates") == 0)) {
+            others += (int) (objects[i].beh_params >> 24) != star;
+        }
+    }
+    api.get_location(&here);
+    const bool ok = here.level_num == level && here.act == act && !selecting && others == 0
+                    && mario_now.health >= 0x100 && mario_now.lives >= 4;
+    if (!ok) {
+        printf("  fase %d (pedida %d), ato %d (pedido %d), %d estrelas erradas, energia 0x%X, selecao %d\n",
+               here.level_num, level, here.act, act, others, mario_now.health, selecting);
+    }
+    return ok;
+}
+
+/* Bundada no botao das moedas azuis */
+static void press_blue_switch(void) {
+    static SM64ObjectSnapshot objects[MAX_OBJECTS];
+    const int count = api.get_objects(objects, MAX_OBJECTS);
+    for (int i = 0; i < count && i < MAX_OBJECTS; i++) {
+        const char *name = api.get_behavior_name(objects[i].behavior_hash);
+        if (name != NULL && strcmp(name, "bhvBlueCoinSwitch") == 0) {
+            const float pos[3] = { objects[i].pos[0], objects[i].pos[1] + 400.0f, objects[i].pos[2] };
+            api.place_mario(pos);
+            advance(2, 0);
+            advance(40, SM64_BUTTON_Z);
+            return;
+        }
+    }
+}
+
+/* Leva o Mario de moeda em moeda */
+static int collect_coins(int goal) {
+    static SM64ObjectSnapshot objects[MAX_OBJECTS];
+    static float visited[MAX_OBJECTS][3];
+    int visits = 0;
+    press_blue_switch();
+    for (int turn = 0; turn < 600 && mario_now.coins < goal; turn++) {
+        const int count = api.get_objects(objects, MAX_OBJECTS);
+        const float *target = NULL;
+        float lift = 0.0f;
+        for (int pass = 0; pass < 2 && target == NULL; pass++) {
+            for (int i = 0; i < count && i < MAX_OBJECTS && target == NULL; i++) {
+                const char *name = api.get_behavior_name(objects[i].behavior_hash);
+                const bool coin = name != NULL && objects[i].model_id >= 0 && objects[i].visible
+                                  && (strcmp(name, "bhvYellowCoin") == 0 || strcmp(name, "bhvOneCoin") == 0
+                                      || strcmp(name, "bhvRedCoin") == 0
+                                      || strcmp(name, "bhvHiddenBlueCoin") == 0
+                                      || strcmp(name, "bhvCoinFormationSpawn") == 0);
+                const bool group = name != NULL && strcmp(name, "bhvCoinFormation") == 0;
+                int seen = 0;
+                for (int j = 0; j < visits; j++) {
+                    seen += distance3(visited[j], objects[i].pos) < 5.0f;
+                }
+                if (seen < 4 && (pass == 0 ? coin : group)) {
+                    target = objects[i].pos;
+                    lift = pass == 0 ? 0.0f : 300.0f;
+                }
+            }
+        }
+        if (target == NULL || visits == MAX_OBJECTS) {
+            break;
+        }
+        memcpy(visited[visits++], target, sizeof(visited[0]));
+        const float pos[3] = { target[0], target[1] + lift, target[2] };
+        api.place_mario(pos);
+        advance(3, 0);
+    }
+    return mario_now.coins;
+}
+
+static bool find_star(int star, float pos[3]) {
+    static SM64ObjectSnapshot objects[MAX_OBJECTS];
+    const int count = api.get_objects(objects, MAX_OBJECTS);
+    for (int i = 0; i < count && i < MAX_OBJECTS; i++) {
+        const char *name = api.get_behavior_name(objects[i].behavior_hash);
+        if (name != NULL && strncmp(name, "bhvS", 4) == 0 && strstr(name, "Star") != NULL
+            && (int) (objects[i].beh_params >> 24) == star
+            && (strcmp(name, "bhvStar") == 0 || strcmp(name, "bhvSpawnedStarNoLevelExit") == 0)) {
+            memcpy(pos, objects[i].pos, 3 * sizeof(float));
+            return true;
+        }
+    }
+    return false;
+}
+
+static int test_rules(void) {
+    static const int courses[] = { 9, 24, 12, 5, 4, 7, 22, 8, 23, 10, 11, 36, 13, 14, 15 };
+    SM64UiState ui;
+    SM64Location here;
+    SM64Progress progress;
+    float star[3];
+
+    if (!wait_playing(60)) {
+        return 1;
+    }
+    const SM64Rules bad = { .level_num = LEVEL_BOB, .act = 0, .star = 0 };
+    check(api.set_rules(&bad) == SM64_BRIDGE_ERR_INVALID_ARG, "fase travada sem ato e recusada");
+    test_fights();
+
+    printf("\nEstrela da vez nas 15 fases\n");
+    for (int i = 0; i < 15; i++) {
+        char what[64];
+        bool ok = true;
+        for (int stage = 0; stage < 7; stage++) {
+            ok = check_stage(courses[i], stage < 6 ? stage + 1 : 6, stage, stage == 0) && ok;
+        }
+        snprintf(what, sizeof(what), "fase %d: 7 etapas, sempre de volta ao comeco", courses[i]);
+        check(ok, what);
+    }
+
+    printf("\nPegar a estrela\n");
+    check(check_stage(LEVEL_BOB, 6, 5, true), "Bob-omb Battlefield, estrela 6");
+    api.get_progress(&progress);
+    check(find_star(5, star), "a estrela esta la");
+    api.place_mario(star);
+    advance(20, 0);
+    api.get_progress(&progress);
+    check(progress.course_stars[0] & (1 << 5), "guardada no save");
+    const SM64Rules last = { LEVEL_BOB, 6, 6, 0 };
+    api.set_rules(&last);
+    wait_playing(300);
+    api.get_location(&here);
+    api.get_ui_state(&ui);
+    check(here.level_num == LEVEL_BOB && here.act == 6 && mario_now.coins == 0 && ui.menu == SM64_MENU_NONE,
+          "de volta ao comeco da mesma fase, sem moedas");
+    check(!find_star(5, star), "a estrela anterior sumiu");
+
+    printf("\nCem moedas\n");
+    check(check_stage(LEVEL_WF, 6, 6, true), "Whomp's Fortress, etapa final");
+    collect_coins(100);
+    check(mario_now.coins >= 100, "juntou 100 moedas");
+    wait_playing(150);
+    if (check(find_star(6, star), "a estrela apareceu")) {
+        api.place_mario(star);
+        advance(30, 0);
+        api.get_progress(&progress);
+        check(progress.course_stars[1] & (1 << 6), "guardada no save");
+    }
+    check(check_stage(LEVEL_WF, 3, 2, false), "outra etapa");
+    collect_coins(100);
+    wait_playing(30);
+    const float height = mario_now.pos[1];
+    check(mario_now.coins >= 100 && !find_star(6, star), "fora da vez, ela nao aparece");
+    advance(6, SM64_BUTTON_A);
+    check(mario_now.pos[1] > height, "e o jogo nao para");
+    check(check_stage(LEVEL_BOB, 1, 0, true), "troca de fase");
+
+    printf("\nSair pela pausa\n");
+    wait_playing(60);
+    advance(2, SM64_BUTTON_START);
+    advance(20, 0);
+    const SM64Input down = { 0, -80, 0 };
+    api.set_input(&down);
+    for (int i = 0; i < 3; i++) {
+        api.step_frame();
+    }
+    advance(5, 0);
+    api.get_ui_state(&ui);
+    printf("  menu %d, opcao %d de %d\n", ui.menu, ui.selection, ui.option_count);
+    check(ui.selection == 2, "Sair da fase marcado");
+    advance(2, SM64_BUTTON_A);
+    wait_playing(200);
+    api.get_location(&here);
+    check(here.level_num == LEVEL_BOB && mario_now.coins == 0, "recomeca a mesma fase");
+
+    printf("\nEsconde-esconde\n");
+    SM64Rules hide = { LEVEL_BOB, 1, SM64_STAR_NONE, SM64_RULE_TOUCH };
+    SM64Hit hit;
+    api.set_rules(&hide);
+    rival_ahead(200.0f, 0.0f);
+    advance(2, 0);
+    check(api.take_hits(&hit, 1) == 0, "longe nao pega");
+    rival_ahead(90.0f, 0.0f);
+    advance(2, 0);
+    check(api.take_hits(&hit, 1) == 1 && hit.damage == SM64_FATAL_DAMAGE, "encostar pega");
+    api.set_rivals(NULL, 0);
+    hide.flags = 0;
+    api.set_rules(&hide);
+    check(api.receive_hit(mario_now.pos, SM64_FATAL_DAMAGE) == 1, "pego");
+    hide.flags = SM64_RULE_SPECTATE;
+    api.set_rules(&hide);
+    advance(50, 0);
+    check((mario_now.health >> 8) == 0, "morre");
+    advance(60, 0);
+    check(mario_now.action == ACT_DISAPPEARED && mario_now.health >= 0x100, "e sai de cena");
+    advance(300, SM64_BUTTON_B);
+    api.get_location(&here);
+    check(here.level_num == LEVEL_BOB && mario_now.action == ACT_DISAPPEARED, "continua assistindo");
+    hide.flags = 0;
+    hide.level_num = 0;
+    hide.star = SM64_STAR_ANY;
+    api.set_rules(&hide);
+    return 0;
+}
+
 static int test_original_boot(void) {
     SM64LevelInfo info, last = { 0 };
     SM64MarioSnapshot mario;
@@ -497,6 +923,8 @@ static int test_original_boot(void) {
 
 int main(int argc, char **argv) {
     const bool warps = argc > 1 && strcmp(argv[1], "--warps") == 0;
+    const bool join = argc > 1 && strcmp(argv[1], "--join") == 0;
+    const bool rules = argc > 1 && strcmp(argv[1], "--rules") == 0;
     const bool original = argc > 1 && strcmp(argv[1], "--original") == 0;
     char save_dir[MAX_PATH];
 
@@ -522,7 +950,8 @@ int main(int argc, char **argv) {
     check(api.init(&config) == SM64_BRIDGE_ERR_ALREADY_USED && api.get_last_error()[0] != '\0',
           "segundo init e recusado, com mensagem");
 
-    if ((original ? test_original_boot() : warps ? test_warps() : test_direct_boot()) != 0) {
+    if ((original ? test_original_boot() : warps ? test_warps() : join ? test_join() : rules ? test_rules()
+         : test_direct_boot()) != 0) {
         failures++;
     }
 

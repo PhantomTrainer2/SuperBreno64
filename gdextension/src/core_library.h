@@ -13,6 +13,8 @@
 	X(set_input)               \
 	X(get_mario_state)         \
 	X(get_camera_state)        \
+	X(set_camera)              \
+	X(set_pause_option)        \
 	X(get_objects)             \
 	X(get_behavior_name)       \
 	X(get_draw_mesh)           \
@@ -23,6 +25,15 @@
 	X(get_ui_state)            \
 	X(get_text)                \
 	X(get_course_progress)     \
+	X(get_progress)            \
+	X(merge_progress)          \
+	X(get_location)            \
+	X(join)                    \
+	X(step_aside)              \
+	X(set_rules)               \
+	X(set_rivals)              \
+	X(take_hits)               \
+	X(receive_hit)             \
 	X(warp)                    \
 	X(place_mario)             \
 	X(get_level_info)          \

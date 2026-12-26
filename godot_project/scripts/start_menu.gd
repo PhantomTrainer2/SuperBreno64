@@ -1,0 +1,562 @@
+class_name StartMenu
+extends CanvasLayer
+## Tela inicial e lobby da partida em grupo. Funciona com mouse, teclado ou controle.
+
+signal solo_chosen
+## O host aceitou a entrada: hora de abrir o jogo.
+signal game_entered
+
+enum Page { TITLE, HOST, JOIN, LOBBY, PICK }
+
+const MARGIN := 110
+const LIST_WIDTH := 640
+
+var page := Page.TITLE
+var picker: CostumePicker
+var primary: Button # A acao principal da pagina
+
+var _session: Session
+var _versus: Versus
+var _mode_row: OptionRow
+var _detail_row: OptionRow
+var _about: Label
+var _pick_status: Label
+var _root := UiStyle.fill(Control.new()) as Control
+var _body: Control
+var _hero: MarioPreview
+var _footer := UiStyle.row()
+var _text_pad := TextPad.new()
+var _message := UiStyle.label("", 28, UiStyle.GOLD)
+var _name_field: LineEdit
+var _code_field: LineEdit
+var _address_field: LineEdit
+var _port_field: LineEdit
+var _roster: VBoxContainer
+var _host_color := PlayerColors.RED
+var _device := -1
+
+
+func setup(session: Session, versus: Versus) -> void:
+	_session = session
+	_versus = versus
+	versus.changed.connect(_on_players_changed)
+	session.players_changed.connect(_on_players_changed)
+	session.color_refused.connect(_on_color_refused)
+	session.ended.connect(_on_session_ended)
+	session.entry_accepted.connect(func() -> void: game_entered.emit())
+
+
+func _ready() -> void:
+	_bind_pad_button(&"ui_accept", JOY_BUTTON_A)
+	_bind_pad_button(&"ui_cancel", JOY_BUTTON_B)
+	layer = 5 # Acima do HUD
+	_root.theme = UiStyle.get_theme()
+	add_child(_root)
+	var background := ColorRect.new()
+	background.material = ShaderMaterial.new()
+	(background.material as ShaderMaterial).shader = load("res://shaders/menu_background.gdshader")
+	_root.add_child(UiStyle.fill(background))
+	_message.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 104)
+	_message.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_message.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_root.add_child(_message)
+	_footer.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 40)
+	_footer.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_footer.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_root.add_child(_footer)
+	_root.add_child(_text_pad)
+	hide()
+
+
+## O Godot nem sempre liga os botoes do controle a estas acoes.
+static func _bind_pad_button(action: StringName, button: JoyButton) -> void:
+	var event := InputEventJoypadButton.new()
+	event.device = -1 # Qualquer controle
+	event.button_index = button
+	event.pressed = true
+	if not InputMap.event_is_action(event, action):
+		InputMap.action_add_event(action, event)
+
+
+func open(message := "") -> void:
+	show()
+	_show_page(Page.TITLE)
+	_message.text = message
+
+
+## A partida acabou e a sala continua aberta.
+func open_lobby() -> void:
+	show()
+	_show_page(Page.LOBBY)
+
+
+func close() -> void:
+	hide()
+	_text_pad.hide()
+	if _body != null:
+		# Os bonecos do menu nao podem custar nada durante o jogo
+		_body.queue_free()
+		_body = null
+		_hero = null
+		picker = null
+
+
+func _process(_delta: float) -> void:
+	if visible and _device != Controls.device:
+		_device = Controls.device
+		_update_footer()
+	if visible and page == Page.PICK:
+		_update_pick()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if visible and event.is_action_pressed(&"ui_cancel"):
+		get_viewport().set_input_as_handled()
+		back()
+
+
+func back() -> void:
+	if _text_pad.visible:
+		_text_pad.close()
+	elif page != Page.TITLE:
+		_session.leave()
+		_show_page(Page.TITLE)
+
+
+# Paginas
+
+func _show_page(new_page: Page) -> void:
+	page = new_page
+	_message.text = ""
+	if _body != null:
+		_root.remove_child(_body)
+		_body.queue_free()
+	picker = null
+	_hero = null
+	_roster = null
+	_mode_row = null
+	_detail_row = null
+	_pick_status = null
+	_body = UiStyle.fill(Control.new())
+	_root.add_child(_body)
+	_root.move_child(_body, 1)
+	match page:
+		Page.TITLE: _build_title()
+		Page.HOST: _build_host()
+		Page.JOIN: _build_join()
+		Page.LOBBY: _build_lobby()
+		Page.PICK: _build_pick()
+	_update_footer()
+
+
+func _build_title() -> void:
+	_hero = MarioPreview.new(Settings.color, 0.76, 4.2, -18.0)
+	_hero.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
+	_hero.offset_left = -1010
+	_hero.offset_right = -90
+	_hero.offset_top = 30
+	_body.add_child(_hero)
+	var column := _add_column(22)
+	column.add_child(UiStyle.label("SM64", 150))
+	column.add_child(UiStyle.label("ODYSSEY REMAKE", 54, UiStyle.GOLD))
+	column.add_child(UiStyle.spacer(34))
+	primary = _add_button(column, "Jogar Solo", func() -> void: solo_chosen.emit())
+	_add_button(column, "Multiplayer — Criar Sala", _show_page.bind(Page.HOST))
+	_add_button(column, "Multiplayer — Entrar na Sala", _show_page.bind(Page.JOIN))
+	_add_button(column, "Sair", func() -> void: get_tree().quit())
+	primary.grab_focus()
+
+
+func _build_host() -> void:
+	var column := _add_wide_column("Criar Sala")
+	var fields := UiStyle.row(24)
+	fields.alignment = BoxContainer.ALIGNMENT_BEGIN
+	column.add_child(fields)
+	_name_field = _add_field(fields, "Apelido", Settings.nickname, 420, Session.NAME_LENGTH, TextPad.LETTERS)
+	_port_field = _add_field(fields, "Porta", str(Settings.port), 190, 5, TextPad.DIGITS)
+	_add_addresses(column)
+	_add_picker(column, _pick_host_color)
+	_host_color = Settings.color
+	picker.show_state(_host_color, {})
+	var actions := UiStyle.row(20)
+	column.add_child(actions)
+	primary = _add_button(actions, "Criar Sala", create_room)
+	_add_button(actions, "Voltar", back)
+	_link_focus(_name_field, picker.cards[_host_color], primary)
+	_name_field.grab_focus()
+
+
+func _build_join() -> void:
+	var column := _add_wide_column("Entrar na Sala")
+	column.add_child(UiStyle.label("Peça ao host o IP e o código, que aparecem no lobby dele.", 28, UiStyle.DIM))
+	column.add_child(UiStyle.spacer(20))
+	_name_field = _add_field(column, "Apelido", Settings.nickname, 620, Session.NAME_LENGTH, TextPad.LETTERS)
+	_address_field = _add_field(column, "IP do host", Settings.address, 620, 64, TextPad.DIGITS + ".")
+	var last := UiStyle.row(24)
+	last.alignment = BoxContainer.ALIGNMENT_BEGIN
+	column.add_child(last)
+	_code_field = _add_field(last, "Código da sala", "", 380, RoomLock.CODE_LENGTH + 2, RoomLock.ALPHABET)
+	_port_field = _add_field(last, "Porta", str(Settings.port), 216, 5, TextPad.DIGITS)
+	column.add_child(UiStyle.spacer(20))
+	var actions := UiStyle.row(20)
+	actions.alignment = BoxContainer.ALIGNMENT_BEGIN
+	column.add_child(actions)
+	primary = _add_button(actions, "Conectar", join_room)
+	_add_button(actions, "Voltar", back)
+	(_name_field if Settings.nickname == "" else _address_field if Settings.address == "" else _code_field).grab_focus()
+
+
+func _build_lobby() -> void:
+	var column := _add_wide_column("Lobby")
+	if _session.role == Session.Role.HOST:
+		_add_addresses(column)
+	var sides := UiStyle.row(20)
+	sides.alignment = BoxContainer.ALIGNMENT_BEGIN
+	column.add_child(sides)
+	_roster = UiStyle.column(8)
+	_roster.custom_minimum_size = Vector2(400, 210)
+	sides.add_child(_roster)
+	var rules := UiStyle.column(8)
+	sides.add_child(rules)
+	_mode_row = OptionRow.new("Modo")
+	_mode_row.picked.connect(_pick_mode)
+	rules.add_child(_mode_row)
+	_detail_row = OptionRow.new("")
+	_detail_row.picked.connect(_pick_detail)
+	rules.add_child(_detail_row)
+	_about = UiStyle.label("", 20, Color(1, 1, 1, 0.8), false)
+	_about.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_about.custom_minimum_size.x = 480
+	rules.add_child(_about)
+	_add_picker(column, func(color: int) -> void:
+		_message.text = ""
+		_session.request_color(color))
+	var actions := UiStyle.row(20)
+	column.add_child(actions)
+	primary = _add_button(actions, "Entrar no Jogo", _press_primary)
+	_add_button(actions, "Sair da Sala", back)
+	_update_lobby()
+	if not primary.disabled:
+		primary.grab_focus()
+
+
+# Acoes
+
+func create_room() -> void:
+	var port := _read_fields()
+	if port == 0:
+		return
+	Settings.color = _host_color
+	Settings.save_file()
+	var error := _session.host(Settings.nickname, port, _host_color)
+	if error != OK:
+		_message.text = "Não foi possível abrir a porta %d. Ela já está em uso?" % port
+		return
+	_show_page(Page.LOBBY)
+
+
+func join_room() -> void:
+	var port := _read_fields()
+	if port == 0:
+		return
+	var address := _address_field.text.strip_edges()
+	if address == "":
+		_message.text = "Digite o IP do host."
+		_address_field.grab_focus()
+		return
+	var code := RoomLock.clean_code(_code_field.text)
+	if code.length() != RoomLock.CODE_LENGTH:
+		_message.text = "Digite o código de %d letras e números que aparece no lobby do host." % RoomLock.CODE_LENGTH
+		_code_field.grab_focus()
+		return
+	Settings.address = address
+	Settings.save_file()
+	if _session.join(address, port, Settings.nickname, code) != OK:
+		_message.text = "O endereço \"%s\" não é válido." % address
+		return
+	primary.disabled = true
+	_message.text = "Conectando a %s:%d…" % [address, port]
+
+
+## Preenche os campos sem digitar, para os testes.
+func fill_fields(nickname: String, port: int, address := "", code := "") -> void:
+	_name_field.text = nickname
+	_port_field.text = str(port)
+	if page == Page.JOIN:
+		_address_field.text = address
+		_code_field.text = code
+
+
+## Guarda apelido e porta; devolve a porta, ou 0 se nao servir.
+func _read_fields() -> int:
+	Settings.nickname = Session.clean_name(_name_field.text)
+	var port := _port_field.text.to_int()
+	if not _port_field.text.is_valid_int() or port < 1024 or port > 65535:
+		_message.text = "A porta precisa ser um número de 1024 a 65535."
+		_port_field.grab_focus()
+		return 0
+	Settings.port = port
+	return port
+
+
+func _pick_host_color(color: int) -> void:
+	_host_color = color
+	picker.show_state(color, {})
+
+
+# Sessao
+
+func _on_players_changed() -> void:
+	if not visible or not _session.is_active():
+		return
+	var wanted := Page.PICK if _versus.phase == Versus.Phase.PICK and _session.get_my_id() in _versus.ids else Page.LOBBY
+	if page != wanted:
+		_show_page(wanted)
+	elif page == Page.PICK:
+		return
+	else:
+		_update_lobby()
+
+
+func _update_lobby() -> void:
+	var me := _session.get_me()
+	var taken := {}
+	UiStyle.clear(_roster)
+	for id: int in _session.players:
+		var player: Dictionary = _session.players[id]
+		if id != _session.get_my_id() and player.color != PlayerColors.NONE:
+			taken[player.color] = player.name
+		_roster.add_child(_roster_line(id, player))
+	var focused := get_viewport().gui_get_focus_owner()
+	picker.show_state(me.color, taken)
+	_update_rules()
+	primary.disabled = not _can_press_primary()
+	primary.focus_mode = Control.FOCUS_NONE if primary.disabled else Control.FOCUS_ALL
+	# A cor em que o jogador estava pode ter acabado de ser tomada
+	if focused == null or not focused.is_inside_tree() or focused.focus_mode == Control.FOCUS_NONE:
+		for color in PlayerColors.COUNT:
+			if color not in taken:
+				picker.cards[color].grab_focus()
+				break
+
+
+# Modo da partida: o host escolhe e todos veem
+
+func _update_rules() -> void:
+	var mode := _versus.mode
+	var editable := _versus.can_configure()
+	_mode_row.show_values(Versus.MODE_NAMES, mode, editable)
+	var values: Array[String] = []
+	var selected := 0
+	match mode:
+		Versus.Mode.RACE:
+			values.append("Nova corrida")
+			if Settings.race_id != "" or _versus.resume:
+				values.append("Continuar a última")
+			selected = int(_versus.resume)
+		Versus.Mode.HIDE:
+			for minutes in Versus.MINUTES:
+				values.append("%d minutos" % minutes)
+			selected = maxi(Versus.MINUTES.find(_versus.minutes), 0)
+		Versus.Mode.LEVEL_RACE:
+			values.assign(Versus.COURSE_NAMES)
+			selected = _versus.course - 1
+	_detail_row.visible = not values.is_empty()
+	if _detail_row.visible:
+		_detail_row.set_title({Versus.Mode.RACE: "Save", Versus.Mode.HIDE: "Tempo", Versus.Mode.LEVEL_RACE: "Fase"}[mode])
+		_detail_row.show_values(values, selected, editable)
+	_about.text = {
+		Versus.Mode.COOP: "Todos no mesmo jogo: as estrelas de cada um valem para o grupo.",
+		Versus.Mode.RACE: "Cada um com as suas estrelas, e os golpes machucam. Vence quem zerar o jogo primeiro.",
+		Versus.Mode.HIDE: "O caçador sorteado escolhe a fase. Encostou, pegou!",
+		Versus.Mode.LEVEL_RACE: "As 7 estrelas da fase, em ordem, e os golpes machucam. Vence quem pegar todas primeiro.",
+	}[mode]
+	primary.text = "Entrar no Jogo" if mode == Versus.Mode.COOP else "Entrar na Partida" if _versus.can_join_running() \
+			else "Começar" if _session.role == Session.Role.HOST else "Aguarde o host"
+
+
+func _can_press_primary() -> bool:
+	if _versus.mode == Versus.Mode.COOP:
+		return PlayerColors.is_valid(_session.get_me().color)
+	return _versus.can_start() or _versus.can_join_running()
+
+
+func _press_primary() -> void:
+	if _versus.mode == Versus.Mode.COOP:
+		_session.request_entry()
+	elif _session.role == Session.Role.HOST:
+		_versus.start()
+	else:
+		_versus.request_join()
+
+
+func _pick_mode(index: int) -> void:
+	_versus.configure(index as Versus.Mode, _versus.course, _versus.minutes, _versus.resume)
+
+
+func _pick_detail(index: int) -> void:
+	match _versus.mode:
+		Versus.Mode.RACE: _versus.configure(_versus.mode, _versus.course, _versus.minutes, index == 1)
+		Versus.Mode.HIDE: _versus.configure(_versus.mode, _versus.course, Versus.MINUTES[index], _versus.resume)
+		Versus.Mode.LEVEL_RACE: _versus.configure(_versus.mode, index + 1, _versus.minutes, _versus.resume)
+
+
+## O cacador escolhe a fase; os outros esperam.
+func _build_pick() -> void:
+	var hunting := _versus.is_seeker()
+	var hunter: String = _session.players.get(_versus.seeker, {}).get("name", "")
+	var column := _add_wide_column("Você é o caçador!" if hunting else "%s é o caçador!" % hunter)
+	_pick_status = UiStyle.label("", 32, UiStyle.GOLD)
+	column.add_child(_pick_status)
+	column.add_child(UiStyle.spacer(16))
+	if hunting:
+		var grid := GridContainer.new()
+		grid.columns = 3
+		grid.add_theme_constant_override("h_separation", 16)
+		grid.add_theme_constant_override("v_separation", 14)
+		column.add_child(grid)
+		for i in Versus.COURSE_NAMES.size():
+			var button := UiStyle.button(Versus.COURSE_NAMES[i], 28)
+			button.custom_minimum_size = Vector2(430, 76)
+			button.pressed.connect(_versus.pick_course.bind(i + 1))
+			grid.add_child(button)
+			if i == 0:
+				primary = button
+		primary.grab_focus()
+	_update_pick()
+
+
+func _update_pick() -> void:
+	_pick_status.text = ("Escolha a fase da partida  (%d s)" if _versus.is_seeker() else "Escolhendo a fase…  (%d s)") % _versus.get_countdown()
+
+
+func _roster_line(id: int, player: Dictionary) -> Control:
+	var line := UiStyle.row(16)
+	line.alignment = BoxContainer.ALIGNMENT_BEGIN
+	line.add_child(UiStyle.dot(PlayerColors.get_color(player.color), 26))
+	var title: String = player.name
+	if id == Session.HOST_ID:
+		title += "  (host)"
+	var name_label := UiStyle.label(title, 30)
+	name_label.custom_minimum_size.x = 250
+	line.add_child(name_label)
+	var status := "Jogando" if player.playing else "Pronto" if player.color != PlayerColors.NONE else "Escolhendo a cor…"
+	line.add_child(UiStyle.label(status, 24, UiStyle.DIM))
+	return line
+
+
+func _on_color_refused(color: int) -> void:
+	if visible:
+		_message.text = "%s acabou de ser escolhido por outro jogador." % PlayerColors.NAMES[color]
+
+
+func _on_session_ended(reason: String) -> void:
+	if not visible:
+		return
+	if page == Page.JOIN:
+		primary.disabled = false
+		primary.grab_focus()
+	else:
+		_show_page(Page.TITLE)
+	_message.text = reason
+
+
+# Pecas
+
+func _add_column(separation: int) -> VBoxContainer:
+	var column := UiStyle.column(separation)
+	column.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
+	column.offset_left = MARGIN
+	column.offset_right = MARGIN + LIST_WIDTH
+	column.alignment = BoxContainer.ALIGNMENT_CENTER
+	_body.add_child(column)
+	return column
+
+
+func _add_wide_column(title: String) -> VBoxContainer:
+	var center := CenterContainer.new()
+	UiStyle.fill(center)
+	center.offset_bottom = -120
+	_body.add_child(center)
+	var column := UiStyle.column(16)
+	center.add_child(column)
+	column.add_child(UiStyle.label(title, 64))
+	return column
+
+
+func _add_button(parent: Control, text: String, action: Callable) -> Button:
+	var button := UiStyle.button(text, 36)
+	button.custom_minimum_size = Vector2(340, 72)
+	button.pressed.connect(action)
+	parent.add_child(button)
+	return button
+
+
+func _add_picker(column: Control, action: Callable) -> void:
+	column.add_child(UiStyle.label("Escolha sua cor", 28))
+	picker = CostumePicker.new()
+	picker.picked.connect(action)
+	column.add_child(picker)
+
+
+func _add_field(parent: Control, title: String, value: String, width: float, max_length: int, characters: String) -> LineEdit:
+	var column := UiStyle.column(6)
+	parent.add_child(column)
+	column.add_child(UiStyle.label(title, 24, UiStyle.DIM))
+	var field := UiStyle.line_edit(value, 32)
+	field.custom_minimum_size = Vector2(width, 64)
+	field.max_length = max_length
+	column.add_child(field)
+	field.text_submitted.connect(func(_text: String) -> void: field.find_next_valid_focus().grab_focus())
+	field.focus_entered.connect(func() -> void:
+		# Quem chega pelo teclado ja pode digitar; pelo controle, A abre as letras
+		if Controls.device == Controls.Device.KEYBOARD:
+			field.edit.call_deferred())
+	field.gui_input.connect(func(event: InputEvent) -> void:
+		if event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_A:
+			field.accept_event()
+			field.unedit()
+			_text_pad.open(field, characters))
+	return field
+
+
+func _add_addresses(column: Control) -> void:
+	var addresses := Session.find_addresses()
+	var line := UiStyle.row(16)
+	line.alignment = BoxContainer.ALIGNMENT_BEGIN
+	column.add_child(line)
+	if addresses.is_empty():
+		line.add_child(UiStyle.label("Nenhuma rede encontrada: abra a Radmin VPN e volte aqui.", 26, UiStyle.GOLD))
+		return
+	var best := addresses[0]
+	line.add_child(UiStyle.label("Seu IP (%s):" % best.network, 26, UiStyle.DIM))
+	line.add_child(UiStyle.label(best.address, 34))
+	var copy := UiStyle.button("Copiar IP", 24)
+	copy.pressed.connect(func() -> void:
+		DisplayServer.clipboard_set(best.address)
+		copy.text = "Copiado!"
+		await get_tree().create_timer(1.5).timeout
+		if is_instance_valid(copy):
+			copy.text = "Copiar IP")
+	line.add_child(copy)
+	if _session.role == Session.Role.HOST:
+		line.add_child(UiStyle.label("  Código da sala:", 26, UiStyle.DIM))
+		line.add_child(UiStyle.label(_session.code, 34, UiStyle.GOLD))
+
+
+## As setas passam dos campos para as cores e delas para as acoes.
+func _link_focus(field: Control, card: Control, action: Control) -> void:
+	field.focus_neighbor_bottom = field.get_path_to(card)
+	for item in picker.cards:
+		item.focus_neighbor_top = item.get_path_to(field)
+		item.focus_neighbor_bottom = item.get_path_to(action)
+	action.focus_neighbor_top = action.get_path_to(card)
+
+
+func _update_footer() -> void:
+	UiStyle.clear(_footer)
+	var stick := "Setas" if Controls.device == Controls.Device.KEYBOARD else "Analógico"
+	var entries := [[stick, "Mover"], [Controls.ACCEPT, "Escolher"]]
+	if page != Page.TITLE:
+		entries.append([Controls.BACK, "Voltar"])
+	_footer.add_child(UiStyle.hints(entries))

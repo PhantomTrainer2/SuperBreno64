@@ -17,6 +17,9 @@ const FLAG_CAP_ON_HEAD := 1 << 4
 const GAITS: Array[Array] = [[&"Walk", 1.15], [&"Run", 9.9], [&"DashFast", 14.7]]
 const ACTION_FLYING := 0x10880899
 const MIN_MOVE_SPEED := 0.4
+## Com menos ticks que isto o jogo nao pisca (mario.c); as regras das partidas
+## protegem o Mario assim, sem o pisca.
+const BLINK_FROM := 3
 
 ## Ossos que seguram o que o Mario carrega; o resto continua andando
 const CARRY_BONES: Array[String] = ["Shoulder", "Arm", "Hand", "Spine2"]
@@ -24,6 +27,18 @@ const CARRY_BONES: Array[String] = ["Shoulder", "Arm", "Hand", "Spine2"]
 const BLINK_SECONDS := 0.1
 
 var model: Node3D
+## Indice em PlayerColors; pode mudar a qualquer momento.
+var costume := PlayerColors.RED:
+	set(value):
+		if value != costume:
+			costume = value
+			_update_outfit()
+## O traje de Mario 64 do Odyssey, no lugar da cor.
+var retro := false:
+	set(value):
+		if value != retro:
+			retro = value
+			_update_outfit()
 
 var _shadow := BlobShadow.new()
 var _wings := CapWings.new()
@@ -32,6 +47,12 @@ var _tree: AnimationTree
 var _transition: AnimationNodeTransition
 var _meshes: Dictionary[StringName, MeshInstance3D] = {}
 var _strides := PackedFloat32Array()
+## As pecas de mario.glb que o traje troca: nome -> [malha, skin]
+var _original_parts: Dictionary[StringName, Array] = {}
+## As que o traje de agora nao tem
+var _absent: Array[StringName] = []
+## [modelo, metal, invisivel] que esta vestido
+var _outfit := []
 
 var _entry := {}
 var _entry_time := 0.0
@@ -61,7 +82,10 @@ func _ready() -> void:
 	_player = model.find_children("*", "AnimationPlayer")[0]
 	_wings.attach(model.find_children("*", "Skeleton3D")[0], _meshes[&"Cap"])
 	_build_tree()
-	_update_eyes(false)
+	# Nos menus nao ha ticks: comeca de bone, com o cabelo que cabe embaixo dele
+	_flags = FLAG_CAP_ON_HEAD
+	_update_outfit()
+	_update_cap()
 
 
 func has_clip(clip: StringName) -> bool:
@@ -82,7 +106,9 @@ func tick(mario: Dictionary) -> void:
 	_invincible = mario.invincibility_timer
 	if _flags != mario.flags:
 		_flags = mario.flags
+		_update_outfit()
 		_update_cap()
+	retro = mario.get("retro", retro)
 
 	var entry := MarioAnimations.find(mario.action, mario.anim_id)
 	if entry != _entry:
@@ -97,7 +123,7 @@ func animate(delta: float) -> void:
 		return
 	_entry_time += delta
 	# Pisca enquanto esta invencivel, como no jogo
-	model.visible = _invincible == 0 or Engine.get_process_frames() / 4 % 2 == 0
+	model.visible = _invincible < BLINK_FROM or Engine.get_process_frames() / 4 % 2 == 0
 
 	var offset: Vector3 = _entry.get("offset", Vector3.ZERO)
 	var turn := deg_to_rad(_entry.get("turn", 0.0))
@@ -216,19 +242,93 @@ func _update_move(speed: float) -> void:
 
 # Aparencia
 
+## Os bones de metal e invisivel vencem a cor e o traje de Mario 64, que voltam quando
+## o efeito acaba. O Mario invisivel e o original, sem o bone, como no Odyssey.
+func _update_outfit() -> void:
+	if model == null:
+		return
+	var metal := _flags & FLAG_METAL_CAP != 0
+	var vanish := _flags & FLAG_VANISH_CAP != 0
+	var path := PlayerColors.METAL_MODEL if metal else "" if vanish else PlayerColors.RETRO_MODEL if retro \
+			else PlayerColors.MODELS[costume]
+	if path in [PlayerColors.METAL_MODEL, PlayerColors.RETRO_MODEL] and not ResourceLoader.exists(path):
+		path = PlayerColors.MODELS[costume]
+	var wanted := [path, metal, vanish]
+	if wanted == _outfit:
+		return
+	_outfit = wanted
+	_wear(path)
+	for mesh: MeshInstance3D in _meshes.values():
+		mesh.material_override = CharacterMaterials.get_vanish(mesh.mesh) if vanish else CharacterMaterials.get_metal() if metal else null
+		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if vanish else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		CharacterMaterials.fade_near(mesh.mesh)
+	_update_cap()
+	_update_eyes(false)
+
+
+## Os trajes tem o esqueleto do Mario; so a malha e os materiais mudam.
+func _wear(path: String) -> void:
+	for part in _original_parts:
+		if _original_parts[part].is_empty():
+			_meshes[part].free()
+			_meshes.erase(part)
+		else:
+			_dress(part, _original_parts[part][0], _original_parts[part][1])
+	_original_parts.clear()
+	_absent.clear()
+	if path == "":
+		return
+	if not ResourceLoader.exists(path) or OS.get_cmdline_user_args().has("--no-costumes"):
+		for part: StringName in [&"Body", &"Cap"]:
+			_original_parts[part] = [_meshes[part].mesh, _meshes[part].skin]
+			_meshes[part].mesh = CharacterMaterials.get_recolored(_meshes[part], PlayerColors.COLORS[costume])
+		return
+	var scene := (load(path) as PackedScene).instantiate()
+	if scene.find_child("Face") != null:
+		# Um corpo inteiro: o que ele nao tem, como o bigode, nao aparece
+		_absent.assign(_meshes.keys().filter(func(part: StringName) -> bool: return scene.find_child(part) == null))
+	for mesh: MeshInstance3D in scene.find_children("*", "MeshInstance3D"):
+		if mesh.name in _meshes:
+			_original_parts[mesh.name] = [_meshes[mesh.name].mesh, _meshes[mesh.name].skin]
+		else:
+			# As luvas do Waluigi tem uma textura para cada mao
+			_original_parts[mesh.name] = []
+			_meshes[mesh.name] = _meshes[&"Hands"].duplicate()
+			_meshes[mesh.name].name = mesh.name
+			_meshes[&"Hands"].get_parent().add_child(_meshes[mesh.name])
+		_dress(mesh.name, mesh.mesh, mesh.skin)
+		CharacterMaterials.prepare(_meshes[mesh.name])
+	scene.free()
+
+
+func _dress(part: StringName, mesh: Mesh, skin: Skin) -> void:
+	_meshes[part].mesh = mesh
+	_meshes[part].skin = skin
+
+
+## Toca uma animacao fora do jogo, como nos menus.
+func show_clip(clip: StringName) -> void:
+	if model != null:
+		_entry = {clip = clip}
+		_play(_entry)
+
+
 func _update_eyes(closed: bool) -> void:
-	_meshes[&"EyelidClosed"].visible = closed
-	_meshes[&"Eyelid"].visible = not closed
-	_meshes[&"Pupil"].visible = not closed
+	_show(&"EyelidClosed", closed)
+	_show(&"Eyelid", not closed)
+	_show(&"Pupil", not closed)
 
 
 func _update_cap() -> void:
 	var on_head := _flags & FLAG_CAP_ON_HEAD != 0
-	_meshes[&"Cap"].visible = on_head
-	_meshes[&"Hair"].visible = on_head
-	_meshes[&"HairNoCap"].visible = not on_head
+	var bare := not on_head or _flags & FLAG_VANISH_CAP != 0
+	_show(&"Cap", not bare)
+	_show(&"Hair", not bare)
+	_show(&"HairNoCap", bare)
+	for part: StringName in [&"Eyeball", &"Mustache"]:
+		_show(part, true)
 	_wings.visible = on_head and _flags & FLAG_WING_CAP != 0
-	var metal := _flags & FLAG_METAL_CAP != 0
-	for mesh: MeshInstance3D in _meshes.values():
-		mesh.material_override = CharacterMaterials.get_metal() if metal else null
-		mesh.transparency = 0.6 if _flags & FLAG_VANISH_CAP else 0.0
+
+
+func _show(part: StringName, shown: bool) -> void:
+	_meshes[part].visible = shown and part not in _absent

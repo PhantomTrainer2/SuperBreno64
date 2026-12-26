@@ -8,6 +8,11 @@
 [ext_resource type="Script" path="res://scripts/core_audio.gd" id="audio"]
 [ext_resource type="Script" path="res://scripts/hud.gd" id="hud"]
 
+[ext_resource type="Script" path="res://scripts/session.gd" id="session"]
+[ext_resource type="Script" path="res://scripts/remote_players.gd" id="remotes"]
+[ext_resource type="Script" path="res://scripts/start_menu.gd" id="menu"]
+[ext_resource type="Script" path="res://scripts/versus.gd" id="versus"]
+
 [node name="Main" type="Node3D"]
 script = ExtResource("main")
 
@@ -35,3 +40,15 @@ script = ExtResource("audio")
 
 [node name="HUD" type="CanvasLayer" parent="."]
 script = ExtResource("hud")
+
+[node name="Session" type="Node" parent="."]
+script = ExtResource("session")
+
+[node name="Remotes" type="Node3D" parent="."]
+script = ExtResource("remotes")
+
+[node name="Versus" type="Node" parent="."]
+script = ExtResource("versus")
+
+[node name="Menu" type="CanvasLayer" parent="."]
+script = ExtResource("menu")

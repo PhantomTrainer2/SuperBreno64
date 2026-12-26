@@ -15,6 +15,24 @@ void headless_on_shadow(Vec3f pos, f32 scale, u8 solidity, s8 type);
 /** If the API asked for a warp, returns true and its level, area and node. */
 s32 headless_take_warp(s16 warp[3]);
 
+/** Act to enter without showing the star select screen, or 0. */
+s32 headless_get_forced_act(void);
+
+/** What follows a game over. */
+extern const LevelScript headless_game_over[];
+
+/** Keeps a warp inside the level the match is locked to. Returns true if it must reload the level. */
+s32 headless_lock_warp(s16 *level, s16 *area, s16 *node);
+
+/** Whether the star with these parameters is not the one the match is about. */
+s32 headless_is_star_hidden(u32 behParams);
+
+struct Camera;
+
+/** The free camera: updates it after the game's, and puts its view in the scene graph. */
+void headless_update_camera(struct Camera *c, s32 justCreated);
+void headless_place_camera(struct GraphNodeCamera *node);
+
 /** Texture speed of a moving texture, in 1/1024 of its width per tick. Defined in moving_texture.c. */
 s32 headless_moving_texture_speed(u32 id, GraphNodeFunc func);
 
