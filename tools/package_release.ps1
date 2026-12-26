@@ -60,9 +60,6 @@ foreach ($name in 'SuperBreno64.exe', 'SuperBreno64.pck', 'sm64_runtime.windows.
     if (-not (Test-Path (Join-Path $dist $name))) { throw "A exportacao nao gerou $name." }
 }
 
-# O codigo do sm64ex, como no repositorio dele, com as nossas alteracoes: nada extraido da ROM
-$source = Join-Path $staging 'sm64ex'
-New-Item -ItemType Directory $source | Out-Null
 $vendor = Join-Path $root 'vendor\sm64ex'
 $commit = (Select-String -Path (Join-Path $PSScriptRoot 'patches\VERSIONS.txt') -Pattern '^sm64ex (\S+)').Matches[0].Groups[1].Value
 # O jogador so refaz a parte de game_data cuja assinatura mudou
@@ -74,27 +71,13 @@ $parts = [ordered]@{
         (Join-Path $project 'scripts\layered_images.gd') + (Join-Path $root 'gdextension\src\block_compressor.cpp'))
 }
 [IO.File]::WriteAllText((Join-Path $setup 'parts.json'), ($parts | ConvertTo-Json))
-# Reaproveitado enquanto o codigo for o mesmo: refeito, teria outro SHA-256 e todos o baixariam de novo
-$cachedSource = Join-Path $root "build\sm64ex-$($parts.core).zip"
-if (-not (Test-Path $cachedSource)) {
-    Invoke-Checked 'O git archive' { git -C $vendor -c core.autocrlf=false archive -o "$staging\source.tar" $commit }
-    Invoke-Checked 'A extracao' { & $tar -xf "$staging\source.tar" -C $source }
-    foreach ($unused in 'tools\ido5.3_compiler', 'doxygen', 'lib\discord') {
-        Remove-Item (Join-Path $source $unused) -Recurse -Force
-    }
-    # Fora de um repositorio, senao o git ignora a pasta por estar dentro deste
-    Invoke-Checked 'A alteracao do codigo' {
-        $env:GIT_CEILING_DIRECTORIES = $staging
-        Push-Location $source
-        try { git -c core.autocrlf=false apply --ignore-whitespace (Join-Path $PSScriptRoot 'patches\sm64ex_headless.patch') } finally { Pop-Location }
-    }
-    Copy-Item (Join-Path $PSScriptRoot 'patches\headless') (Join-Path $source 'src\pc\headless') -Recurse
-    New-Item -ItemType Directory (Join-Path $staging 'include') | Out-Null
-    Copy-Item (Join-Path $root 'gdextension\include\sm64_bridge.h') (Join-Path $staging 'include')
-    Invoke-Checked 'O sm64ex.zip' { & $tar -a -cf "$staging\sm64ex.zip" -C $staging sm64ex include }
-    Move-Item "$staging\sm64ex.zip" $cachedSource
-}
-Copy-Item $cachedSource (Join-Path $setup 'sm64ex.zip')
+# O sm64ex nao vai no pacote: traz textos, modelos e animacoes do jogo. Vao so as nossas
+# alteracoes, e o assistente o baixa do repositorio dele (setup\build_game_data.ps1)
+$core = Join-Path $setup 'core'
+New-Item -ItemType Directory $core, (Join-Path $core 'include') | Out-Null
+Copy-Item (Join-Path $PSScriptRoot 'patches\headless') $core -Recurse
+Copy-Item (Join-Path $root 'gdextension\include\sm64_bridge.h') (Join-Path $core 'include')
+Copy-Item (Join-Path $PSScriptRoot 'patches\sm64ex_headless.patch'), (Join-Path $PSScriptRoot 'patches\VERSIONS.txt') $core
 
 # O leitor de BFRES (GPL 3), so com o que o Windows usa
 $addon = Join-Path $staging 'io_scene_bfres'
@@ -108,7 +91,7 @@ Invoke-Checked 'O io_scene_bfres.zip' { & $tar -a -cf (Join-Path $setup 'io_scen
 
 # O assistente e a conversao
 Copy-Item (Join-Path $PSScriptRoot 'setup\*') $setup
-foreach ($script in Get-ChildItem $setup -Filter '*.sh') { # O bash nao aceita CRLF
+foreach ($script in @(Get-ChildItem $setup -Filter '*.sh') + (Get-Item (Join-Path $core 'sm64ex_headless.patch'))) { # O bash e o patch nao aceitam CRLF
     [IO.File]::WriteAllText($script.FullName, [IO.File]::ReadAllText($script.FullName).Replace("`r`n", "`n"))
 }
 New-Item -ItemType Directory (Join-Path $setup 'smo') | Out-Null
@@ -124,13 +107,13 @@ if ($Zip) {
     Invoke-Checked 'O .zip' { & $tar -a -cf $archive -C (Split-Path $dist) 'SuperBreno64' }
     Write-Host ("{0}: {1:n1} MB" -f $archive, ((Get-Item $archive).Length / 1e6))
 
-    # As atualizacoes: o motor e o codigo do SM64 quase nunca mudam, por isso ficam a parte
+    # As atualizacoes: o motor quase nunca muda, por isso fica a parte
     $update = Join-Path $root 'dist\update'
     if (Test-Path $update) { Remove-Item $update -Recurse -Force }
     New-Item -ItemType Directory $update | Out-Null
     $all = Get-ChildItem $dist -Recurse -File | ForEach-Object { $_.FullName.Substring($dist.Length + 1).Replace('\', '/') }
-    $separate = @{ 'motor.zip' = 'SuperBreno64.exe'; 'codigo.zip' = 'setup/sm64ex.zip' }
-    $packs = foreach ($name in 'jogo.zip', 'codigo.zip', 'motor.zip') {
+    $separate = @{ 'motor.zip' = 'SuperBreno64.exe' }
+    $packs = foreach ($name in 'jogo.zip', 'motor.zip') {
         $inside = if ($separate[$name]) { @($separate[$name]) } else { @($all | Where-Object { $_ -notin $separate.Values }) }
         $pack = Join-Path $update $name
         Invoke-Checked "O $name" { & $tar -a -cf $pack -C $dist $inside }

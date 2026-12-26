@@ -4,7 +4,7 @@
 
 Olha todos os arquivos, tambem dentro dos .zip e na lista do .pck: extensoes, assinaturas
 de formatos do N64 e do Switch, o core compilado e, com --rom, pedacos da propria ROM.
-Os .c e .h do sm64ex sao codigo do projeto de descompilacao, que e publico.
+O sm64ex tambem nao pode ir: o codigo dele traz textos, modelos e animacoes do jogo.
 """
 
 import argparse
@@ -22,6 +22,8 @@ MAGIC = {b"Yaz0": "Yaz0 (.szs)", b"SARC": "SARC", b"FRES    ": "BFRES", b"BNTX":
          b"\x80\x37\x12\x40": "ROM .z64", b"\x37\x80\x40\x12": "ROM .v64", b"\x40\x12\x37\x80": "ROM .n64"}
 # Onde uma imagem importada pode aparecer no .pck: so os icones proprios, em ui/
 OWN_IMAGES = re.compile(rb"(cap|coin|red_coin|heart|key|star|star_empty)\.svg-")
+# Arquivos do sm64ex com conteudo do jogo. As nossas alteracoes ficam em setup/core
+DECOMPILED = re.compile(r"\.inc\.c$|(^|/)dialogs\.h$|(^|[/!])sm64ex[^/]*\.zip$|(^|[/!])sm64ex/")
 PIECE, PIECES = 32, 300
 
 
@@ -52,6 +54,8 @@ def check(name, data, pieces):
     path = Path(name.rsplit("!", 1)[-1])
     if path.suffix.lower() in FORBIDDEN:
         yield f"extensao proibida {path.suffix}"
+    if DECOMPILED.search(name):
+        yield "conteudo do sm64ex"
     if "libsm64_core" in path.name.lower():
         yield "core compilado"
     for magic, kind in MAGIC.items():

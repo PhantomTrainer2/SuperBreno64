@@ -28,7 +28,7 @@ io_scene_bfres 2.3.0, de ranidspace (setup/io_scene_bfres.zip)
     https://extensions.blender.org
     Inclui texture2ddecoder 1.0.6 (MIT).
 
-sm64ex (setup/sm64ex.zip)
-    Código da descompilação do Super Mario 64 e da versão para PC, com as alterações deste
-    projeto já aplicadas. Não contém a ROM nem os arquivos extraídos dela.
+sm64ex
+    Não vem neste pacote. O assistente o baixa do repositório dele, para o seu computador, e
+    aplica as alterações deste projeto, que estão em setup/core.
     https://github.com/sm64pc/sm64ex

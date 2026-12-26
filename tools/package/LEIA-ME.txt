@@ -15,7 +15,8 @@ Computador
   - Windows 11 (ou 10 atualizado) de 64 bits
   - Placa de vídeo com Vulkan. Referência: RTX 2060 em 1080p
   - Uns 8 GB livres no disco C: para instalar os programas e construir o jogo
-  - Internet, só para baixar os programas gratuitos do passo 3
+  - Internet, para baixar os programas gratuitos do passo 3 e, em cada construção, o código
+    do sm64ex (uns 12 MB, de https://github.com/sm64pc/sm64ex)
 
 Arquivos seus (o pacote não ajuda a consegui-los)
   - A ROM do Super Mario 64 americano (US), em formato .z64, com 8 MB

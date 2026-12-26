@@ -12,6 +12,7 @@ const PATHS := "user://setup.cfg"
 const WIDTH := 1500
 const STAGES := {
 	preparar = "Conferindo os arquivos…",
+	baixar = "Baixando o código do sm64ex…",
 	construir = "Compilando o Super Mario 64 e convertendo os modelos do Odyssey…",
 	cozinhar = "Preparando os modelos para a placa de vídeo…",
 	guardar = "Guardando os arquivos…",
@@ -261,7 +262,7 @@ func _find_tools() -> void:
 			var path := drive + programs + "/Blender Foundation/Blender 4.5/blender.exe"
 			if _blender == "" and FileAccess.file_exists(path):
 				_blender = path
-	_has_packages = _msys2 != "" and ["mingw64/bin/gcc.exe", "usr/bin/make.exe", "usr/bin/python3.exe"].all(
+	_has_packages = _msys2 != "" and ["mingw64/bin/gcc.exe", "usr/bin/make.exe", "usr/bin/patch.exe", "usr/bin/python3.exe"].all(
 			func(file: String) -> bool: return FileAccess.file_exists(_msys2.path_join(file)))
 
 

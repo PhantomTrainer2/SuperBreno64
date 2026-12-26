@@ -2,7 +2,8 @@
 .SYNOPSIS
     Constroi game_data a partir dos jogos do proprio jogador. Quem chama e o assistente do jogo.
 .DESCRIPTION
-    1. Compila libsm64_core.dll com o MSYS2, a partir de sm64ex.zip e da ROM
+    1. Baixa o sm64ex do repositorio dele, aplica as alteracoes de core\ e compila
+       libsm64_core.dll com o MSYS2 e a ROM
     2. Extrai do RomFS do Odyssey os arquivos usados e converte os modelos no Blender
     3. Prepara as texturas e malhas para a placa de video, com o proprio jogo sem janela
     Tudo e feito em uma pasta de trabalho, apagada no fim: o caminho do jogo pode ter espacos
@@ -96,8 +97,21 @@ try {
 
     Remove-Work # De uma construcao interrompida
     New-Item -ItemType Directory -Force $Work | Out-Null
-    Invoke-Tool 'A extracao do codigo' "$env:SystemRoot\System32\tar.exe" @('-xf', (Join-Path $PSScriptRoot 'sm64ex.zip'), '-C', $Work)
+    # O endereco leva o commit: e sempre o mesmo codigo
+    Set-Progress 1 'baixar'
+    $changes = Join-Path $PSScriptRoot 'core'
+    $commit, $repository = (Select-String -LiteralPath (Join-Path $changes 'VERSIONS.txt') -Pattern '^sm64ex (\S+) (\S+)\.git').Matches[0].Groups[1, 2].Value
+    $archive = Join-Path $Work 'sm64ex.zip'
+    try {
+        Invoke-Tool 'O download' "$env:SystemRoot\System32\curl.exe" @('-sSL', '--fail', '--retry', '3', '--connect-timeout', '20', '-o', $archive, "$repository/archive/$commit.zip")
+    } catch { throw "Nao foi possivel baixar o codigo do sm64ex de $repository. Confira a internet e tente de novo." }
+    Invoke-Tool 'A extracao do codigo' "$env:SystemRoot\System32\tar.exe" @('-xf', $archive, '-C', $Work)
     $source = Join-Path $Work 'sm64ex'
+    Rename-Item -LiteralPath (Join-Path $Work "sm64ex-$commit") 'sm64ex'
+    Copy-Item -LiteralPath (Join-Path $changes 'headless') (Join-Path $source 'src\pc\headless') -Recurse
+    Copy-Item -LiteralPath (Join-Path $changes 'include') $Work -Recurse
+    Copy-Item -LiteralPath (Join-Path $changes 'sm64ex_headless.patch') $Work
+    Invoke-Tool 'A alteracao do codigo' (Join-Path $Msys2 'usr\bin\patch.exe') @('-p1', '--batch', '--forward', '-d', $source.Replace('\', '/'), '-i', "$Work\sm64ex_headless.patch".Replace('\', '/'))
     Copy-Item -LiteralPath $Rom (Join-Path $source 'baserom.us.z64')
 
     # O core compila enquanto o Blender converte: os dois juntos levam quase o tempo de um
@@ -166,6 +180,8 @@ try {
     [IO.File]::WriteAllText($manifest, $json, (New-Object Text.UTF8Encoding $false))
     Write-Log ('-- tudo pronto em {0:n0} s' -f $clock.Elapsed.TotalSeconds)
     Set-Progress 99 'limpar'
+    # Ate a versao 1.1.1 o codigo vinha no pacote
+    Remove-Item -LiteralPath (Join-Path $PSScriptRoot 'sm64ex.zip') -Force -ErrorAction SilentlyContinue
     $code = 0
 } catch {
     $message = $_.Exception.Message
