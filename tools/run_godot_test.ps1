@@ -8,6 +8,7 @@
     controls: teclado, controle XInput e DualSense por eventos simulados (analogicos, gatilhos,
               rotulos, vibracao, foco e hot-plug); termina na margem do fosso
     menu:    tela inicial e lobby percorridos so com o controle, e um amigo chegando ao jogo
+    solo:    cor do Mario, jogo novo, sair da fase, salvar e sair, continuar e modo speedrun
     showcase: confere os modelos do Odyssey e fotografa Mario parado, em movimento e com um Goomba
               (-Only garden pula Bob-omb Battlefield)
     moves:   executa os golpes do Mario e confere a animacao de cada um (-Only world: arvore e agua)
@@ -20,6 +21,8 @@
     caps:    bones metal e invisivel: traje, volta ao de antes e nenhuma travada
     camera:  camera moderna: giro, altura, paredes, saltos e a volta a classica
     debug:   menu Debug da pausa: todos os destinos, e quem pode abri-lo
+    poses:   animacoes que dependem do lugar, objetos, cenarios e travadas, em folhas de fotos
+             (-Only ceiling,cannon,death,door,slope,bowser,dorrie,mips,piranha,objects,fight,scenery,zones,bubble,shaders)
     security: ataca uma sala aberta neste PC (sem codigo, host falso, mensagens adulteradas,
               inundacao); os ERROR do log sao os ataques sendo recusados
     A partida em grupo tem o proprio teste: run_mp_test.ps1.
@@ -30,7 +33,7 @@
 #>
 param(
     [ValidateSet('garden', 'tour', 'restart', 'controls', 'showcase', 'moves', 'levels', 'doors', 'actions', 'hud', 'menu',
-        'binds', 'caps', 'camera', 'debug', 'security')]
+        'solo', 'binds', 'caps', 'camera', 'debug', 'poses', 'security')]
     [string]$Scenario = 'garden',
     [string]$Godot = 'D:\SteamLibrary\steamapps\common\Godot Engine\godot.windows.opt.tools.64.exe',
     [int]$TimeoutSeconds = 240,

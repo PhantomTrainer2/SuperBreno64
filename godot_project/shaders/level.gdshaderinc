@@ -34,6 +34,7 @@ uniform bool texture_alpha = false;
 uniform ivec2 wrap_mode = ivec2(0);
 // Em repeticoes da textura por segundo
 uniform vec2 scroll = vec2(0.0);
+uniform float contrast = 1.0;
 
 uniform vec3 mean_color : source_color = vec3(0.5);
 uniform vec3 tint = vec3(1.0);
@@ -57,8 +58,14 @@ uniform vec4 sprite_box = vec4(0.0, 0.0, 1.0, 1.0);
 // Quadro: base no plano da tela e estado da onda, vindos do core
 uniform mat4 painting_space = mat4(1.0);
 uniform vec4 ripple = vec4(0.0); // amplitude, frequencia, tempo, alcance por tick
+// Quanto o quadro andou desde que a malha foi montada: o de Dire, Dire Docks recua
+uniform vec3 painting_shift = vec3(0.0);
 uniform vec2 painting_size = vec2(1.0);
 uniform vec2 ripple_origin = vec2(0.0);
+
+#ifdef LAVA
+#include "res://shaders/lava.gdshaderinc"
+#endif
 
 varying vec3 detail_position;
 varying vec2 sprite_position;
@@ -78,6 +85,12 @@ float wrap_coordinate(float coordinate, int mode, float half_texel) {
 }
 
 void vertex() {
+#ifdef PAINTING
+	VERTEX += painting_shift;
+	// Os quadros sao uns 3 cm menores que o nicho, e o vazio aparecia em volta
+	vec2 across = (painting_space * vec4(VERTEX, 1.0)).xy / painting_size - 0.5;
+	VERTEX += transpose(mat3(painting_space)) * vec3(across * 0.1, 0.0);
+#endif
 	// Em metros, preso ao objeto: o detalhe nao desliza quando ele se move
 	detail_position = VERTEX * vec3(length(MODEL_MATRIX[0].xyz), length(MODEL_MATRIX[1].xyz), length(MODEL_MATRIX[2].xyz));
 	sprite_position = (VERTEX.xy - sprite_box.xy) / sprite_box.zw;
@@ -117,6 +130,16 @@ void fragment() {
 	face_normal *= sign(dot(face_normal, VIEW));
 	NORMAL = normalize(mix(face_normal, NORMAL, smoothstep(0.35, 0.75, dot(face_normal, NORMAL))));
 #endif
+#ifdef LIQUID
+	{
+		// As ondas nunca param, e e nelas que o reflexo aparece
+		vec3 place = (painting_space * INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
+		vec2 one = texture(wave_normal, place.xy * 0.09 + vec2(0.017, 0.011) * TIME).xy;
+		vec2 two = texture(wave_normal, place.yx * 0.21 + vec2(-0.023, 0.019) * TIME).xy;
+		vec2 slope = (one + two * 0.6) * 2.0 - 1.6;
+		NORMAL = normalize(NORMAL + mat3(VIEW_MATRIX) * (transpose(mat3(painting_space)) * vec3(slope * 0.55, 0.0)));
+	}
+#endif
 #ifdef TEXTURE_GEN
 	vec2 source_uv = normalize(NORMAL).xy * vec2(0.5, -0.5) + 0.5;
 #else
@@ -150,7 +173,7 @@ void fragment() {
 	vec4 texel = textureGrad(albedo_texture, wrapped_uv, uv_dx, uv_dy);
 
 	vec3 shade = srgb_to_linear(COLOR.rgb);
-	vec3 color = mix(texel.rgb, mean_color, flatten_amount) * tint;
+	vec3 color = max(mean_color + (texel.rgb - mean_color) * (1.0 - flatten_amount) * contrast, vec3(0.0)) * tint;
 	color = mix(vec3(dot(color, vec3(0.2126, 0.7152, 0.0722))), color, saturation);
 	float roughness = base_roughness;
 	float alpha = texture_alpha ? texel.a : 1.0;
@@ -303,19 +326,30 @@ void fragment() {
 		vec3 position = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
 		vec3 facing = abs(mat3(INV_VIEW_MATRIX) * NORMAL);
 		// Nas quedas o fluxo desce; no chao, vagueia
-		vec2 flow_uv = facing.y > 0.6 ? position.xz * 0.045 : vec2(position.x + position.z, position.y * 0.4 + TIME * 1.5) * 0.045;
-		vec2 warp = texture(wave_normal, flow_uv * 0.6 + TIME * 0.004).xy - 0.5;
-		vec2 one = texture(wave_normal, flow_uv + warp * 0.35 + vec2(0.006, 0.004) * TIME).xy - 0.5;
-		vec2 two = texture(wave_normal, flow_uv * 2.7 - warp * 0.3 - vec2(0.009, -0.007) * TIME).xy - 0.5;
-		// Onde as duas camadas se anulam abrem-se os veios
-		float vein = 1.0 - smoothstep(0.01, 0.085, length(one * 1.2 + two * 0.7));
-		float pulse = 0.85 + 0.15 * sin(TIME * 1.3 + position.x * 0.4 + position.z * 0.3);
-		vec3 crust = vec3(0.13, 0.018, 0.008);
-		color = crust;
+		bool falls = facing.y < 0.6;
+		vec2 place = falls ? vec2(position.x + position.z, position.y * 0.6) : position.xz;
+		float hot;
+		vec2 slope;
+		lava(place, falls ? 2.2 : 0.0, TIME, color, light, hot, slope);
 		shade = vec3(1.0);
-		light = mix(vec3(0.22, 0.01, 0.001), vec3(1.2, 0.22, 0.01), vein) * pulse;
-		roughness = mix(0.85, 0.4, vein);
-		NORMAL = normalize(NORMAL + mat3(VIEW_MATRIX) * vec3(one.x + two.x, 0.0, one.y + two.y) * 0.6);
+		roughness = mix(0.8, 0.35, hot);
+		NORMAL = normalize(NORMAL + mat3(VIEW_MATRIX) * vec3(slope.x, 0.0, slope.y));
+	}
+#endif
+
+#ifdef LIQUID
+	{
+		// O desenho do original e o reflexo; aqui ele se soma ao do ambiente
+		// O portal e azul; o outro e metal, que so tem claro e escuro
+		float portal = smoothstep(0.05, 0.2, mean_color.b - mean_color.r);
+		float gleam = dot(texel.rgb, vec3(0.2126, 0.7152, 0.0722));
+		// As faixas claras e escuras de um cromado, que o ceu sozinho nao da
+		vec3 bounce = reflect(-VIEW, NORMAL);
+		float band = 0.5 + 0.5 * sin(bounce.x * 9.0 + bounce.y * 13.0);
+		light = mix(vec3(0.9, 0.95, 1.0) * (gleam * 0.5 + pow(band, 3.0) * 0.55), texel.rgb * 0.75, portal);
+		color = mix(vec3(0.62, 0.65, 0.7), mean_color * 1.2, portal);
+		shade = vec3(1.0);
+		roughness = mix(0.04, 0.2, portal);
 	}
 #endif
 

@@ -6,8 +6,11 @@ extends Node3D
 const WATER_SHADER := preload("res://shaders/water.gdshader")
 const MIST_SHADER := preload("res://shaders/mist.gdshader")
 
-enum Water { NORMAL, GAS, MIST }
+const LAVA_SHADER := preload("res://shaders/lava.gdshader")
+
+enum Water { NORMAL, GAS, MIST, LAVA }
 const WAVES := "res://assets/smo/water_normal.png"
+const LAVA := "res://assets/smo/lava.png"
 const GAS_COLOR := Color(0.75, 0.7, 0.15)
 const GAS_ABSORPTION := Vector3(0.1, 0.12, 0.5)
 
@@ -33,6 +36,7 @@ func rebuild(runtime: SM64Runtime) -> void:
 		if windows != null:
 			instance.add_child(windows)
 		_rooms[room.room] = instance
+	materials.update_paintings(runtime.get_paintings())
 	_build_water(runtime.get_water_boxes())
 
 
@@ -65,7 +69,7 @@ func tick(runtime: SM64Runtime) -> void:
 ## A caixa de agua que contem o ponto, ou vazio.
 func find_water(point: Vector3) -> Dictionary:
 	for box in _boxes:
-		if box.kind != Water.MIST and point.y < box.height and (box.rect as Rect2).has_point(Vector2(point.x, point.z)):
+		if box.kind < Water.MIST and point.y < box.height and (box.rect as Rect2).has_point(Vector2(point.x, point.z)):
 			return box
 	return {}
 
@@ -80,14 +84,19 @@ func _build_water(boxes: Array) -> void:
 		plane.size = rect.size
 		var material := ShaderMaterial.new()
 		material.shader = MIST_SHADER if box.kind == Water.MIST else WATER_SHADER
+		if box.kind == Water.LAVA:
+			material.shader = LAVA_SHADER
+			if ResourceLoader.exists(LAVA):
+				material.set_shader_parameter(&"lava_texture", load(LAVA))
 		if box.kind == Water.GAS:
 			material.set_shader_parameter(&"deep_color", GAS_COLOR)
 			material.set_shader_parameter(&"absorption", GAS_ABSORPTION)
 			material.set_shader_parameter(&"foam_amount", 0.0)
-		if ResourceLoader.exists(WAVES):
+		if box.kind != Water.LAVA and ResourceLoader.exists(WAVES):
 			material.set_shader_parameter(&"wave_normal", load(WAVES))
 		# Antes das outras transparencias, que podem estar na frente da agua
-		material.render_priority = -1
+		if box.kind != Water.LAVA:
+			material.render_priority = -1
 		plane.material = material
 		var instance := MeshInstance3D.new()
 		instance.name = "Water%d" % _water.size()

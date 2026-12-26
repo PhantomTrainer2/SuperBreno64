@@ -41,14 +41,15 @@ func _init() -> void:
 	show_state(PlayerColors.NONE, {})
 
 
-## selected: a cor deste jogador; taken: cor -> apelido de quem ja a tem.
-func show_state(selected: int, taken: Dictionary) -> void:
+## selected: a cor deste jogador; taken: cor -> apelido de quem ja a tem; shared: ha
+## outros jogadores disputando as cores.
+func show_state(selected: int, taken: Dictionary, shared := true) -> void:
 	for color in PlayerColors.COUNT:
 		var blocked := color in taken
 		var card := cards[color]
 		card.disabled = blocked
 		card.focus_mode = Control.FOCUS_NONE if blocked else Control.FOCUS_ALL
-		_status[color].text = str(taken[color]) if blocked else "Sua cor" if color == selected else "Livre"
+		_status[color].text = str(taken[color]) if blocked else "Sua cor" if color == selected else "Livre" if shared else ""
 		_previews[color].modulate = Color(0.32, 0.32, 0.38, 0.75) if blocked else Color.WHITE
 		_style(card, PlayerColors.COLORS[color], color == selected)
 	_link_cards(taken)

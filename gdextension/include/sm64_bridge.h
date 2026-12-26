@@ -23,7 +23,7 @@
 # define SM64_BRIDGE_API
 #endif
 
-#define SM64_BRIDGE_API_VERSION 7
+#define SM64_BRIDGE_API_VERSION 8
 
 #ifdef __cplusplus
 extern "C" {
@@ -37,7 +37,7 @@ enum {
     SM64_BRIDGE_ERR_ALREADY_USED    = -2, /* init repetido: recarregue a DLL */
     SM64_BRIDGE_ERR_INVALID_ARG     = -3,
     SM64_BRIDGE_ERR_FATAL           = -4, /* erro fatal do jogo; ver sm64_bridge_get_last_error() */
-    SM64_BRIDGE_ERR_EXIT_REQUESTED  = -5, /* o jogo pediu para encerrar */
+    SM64_BRIDGE_ERR_EXIT_REQUESTED  = -5, /* o jogador salvou e saiu, ou zerou o jogo */
     SM64_BRIDGE_ERR_NOT_AVAILABLE   = -6  /* dado ainda nao existe (ex.: Mario na tela de titulo) */
 };
 
@@ -123,6 +123,9 @@ typedef struct SM64MarioSnapshot {
     int16_t has_floor;      /* 0 = nenhum piso abaixo do modelo */
     float floor_height;     /* piso sob gfx_pos, onde o jogo projeta a sombra */
     float floor_normal[3];
+    float up[3];            /* para onde aponta a cabeca do modelo: (0, 1, 0), ou a normal
+                             * da ladeira quando o jogo o deita nela */
+    int32_t visible;        /* 0 = o jogo o tirou de cena (dentro do canhao, por exemplo) */
 } SM64MarioSnapshot;
 
 /* ERR_NOT_AVAILABLE (e *out zerado) quando nao ha Mario na cena. */
@@ -191,7 +194,8 @@ SM64_BRIDGE_API const char *sm64_bridge_get_behavior_name(uint32_t behavior_hash
 enum {
     SM64_WATER_NORMAL = 0,
     SM64_WATER_GAS    = 1, /* gas toxico */
-    SM64_WATER_MIST   = 2  /* so visual: nevoa rasteira */
+    SM64_WATER_MIST   = 2, /* so visual: nevoa rasteira */
+    SM64_WATER_LAVA   = 3  /* so visual: a lava dentro do vulcao; quem queima e a colisao */
 };
 
 /* Agua, gas e nevoa da area atual. A altura pode mudar durante o jogo. */
@@ -335,7 +339,8 @@ enum SM64RuleFlags {
     SM64_RULE_FIGHT = 1 << 0,    /* os ataques acertam os outros jogadores */
     SM64_RULE_TOUCH = 1 << 1,    /* encostar em outro jogador e um golpe fatal */
     SM64_RULE_SAFE = 1 << 2,     /* nada machuca o Mario */
-    SM64_RULE_SPECTATE = 1 << 3  /* o Mario sai de cena */
+    SM64_RULE_SPECTATE = 1 << 3, /* o Mario sai de cena */
+    SM64_RULE_SKIP_SAVE = 1 << 4 /* depois de uma estrela, continua sem salvar e sem perguntar */
 };
 
 typedef struct SM64Rules {
@@ -367,6 +372,16 @@ SM64_BRIDGE_API int32_t sm64_bridge_take_hits(SM64Hit *out_buf, int32_t max_coun
 /* Um golpe de outro jogador, vindo de from. Dano, empurrao e protecao depois do golpe
  * sao os do jogo. Devolve 1 se machucou, 0 se o Mario estava protegido. */
 SM64_BRIDGE_API int32_t sm64_bridge_receive_hit(const float from[3], int32_t damage);
+
+/* ---- Trapacas do menu Debug --------------------------------------------- */
+
+enum { SM64_CAP_WING = 1, SM64_CAP_METAL = 2, SM64_CAP_VANISH = 3 };
+
+/* Coloca um dos chapeus no Mario, como o que sai de um bloco, assim que ele puder. */
+SM64_BRIDGE_API int32_t sm64_bridge_give_cap(int32_t cap);
+
+/* Segurar A no ar faz o Mario subir. */
+SM64_BRIDGE_API int32_t sm64_bridge_set_moon_jump(int32_t enabled);
 
 /* ---- Testes ------------------------------------------------------------ */
 
@@ -522,6 +537,10 @@ SM64_BRIDGE_API int32_t sm64_bridge_get_object_shadows(SM64ObjectShadow *out_buf
 /* Geometria de uma parte, em coordenadas locais e sem colisao. Os ponteiros valem
  * ate a proxima chamada a esta funcao ou a sm64_bridge_get_level_mesh(). */
 SM64_BRIDGE_API int32_t sm64_bridge_get_draw_mesh(int32_t mesh_id, SM64LevelMesh *out);
+
+/* Registra as partes de todos os modelos carregados pela fase, tambem as que o jogo ainda
+ * nao desenhou. Retorna quantos mesh_id existem, de 0 em diante. */
+SM64_BRIDGE_API int32_t sm64_bridge_add_model_meshes(void);
 
 /* ---- Audio ------------------------------------------------------------- */
 

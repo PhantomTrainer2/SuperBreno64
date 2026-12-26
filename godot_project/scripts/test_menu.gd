@@ -28,8 +28,14 @@ func run(test: Node) -> void:
 	_test.check(menu._text_pad.visible, "A em um campo abre o teclado na tela")
 	await _shoot("text_pad")
 	await _tap(JOY_BUTTON_A)
+	var strays := 0
+	for direction: JoyButton in [JOY_BUTTON_DPAD_DOWN, JOY_BUTTON_DPAD_RIGHT, JOY_BUTTON_DPAD_UP, JOY_BUTTON_DPAD_LEFT]:
+		for i in 12:
+			await _tap(direction)
+			strays += int(not menu._text_pad.is_ancestor_of(_focus()))
+	_test.check(strays == 0, "o direcional nunca sai do teclado (%d vezes)" % strays)
 	await _tap(JOY_BUTTON_B)
-	_test.check(not menu._text_pad.visible and menu._name_field.text == "BrenoA", "letra digitada e teclado fechado")
+	_test.check(not menu._text_pad.visible and menu._name_field.text == "BrenoA" and _focus() == menu._name_field, "letra digitada e teclado fechado")
 	await _tap(JOY_BUTTON_DPAD_DOWN)
 	_test.check(_focus() in menu.picker.cards, "o foco desce para as cores")
 	await _tap(JOY_BUTTON_DPAD_RIGHT)
@@ -51,8 +57,14 @@ func run(test: Node) -> void:
 	_main.session.request_color(PlayerColors.YELLOW)
 	_test.check(_main.session.get_me().color == PlayerColors.GREEN, "nem o host toma a cor de outro")
 	await _shoot("lobby")
-
-	await _tap(JOY_BUTTON_B)
+	menu._detail_row.picked.emit(1)
+	_test.check(_main.versus.save == Versus.Save.NEW and menu._detail_row._label.text == "Jogo novo", "o host escolhe comecar o co-op do zero")
+	menu.primary.pressed.emit()
+	await _test.wait(1.5)
+	_test.check(_main.runtime.has_mario() and _main.runtime.get_ui_state().stars == 0 and _main.get_meta(&"save_dir") == _main.save_dir + "_room",
+			"e joga em um save a parte")
+	_main.quit_to_menu()
+	await _test.wait(0.3)
 	_test.check(menu.page == StartMenu.Page.TITLE and not _main.session.is_active(), "B sai da sala")
 	await _tap(JOY_BUTTON_DPAD_DOWN)
 	await _tap(JOY_BUTTON_DPAD_DOWN)
@@ -63,6 +75,7 @@ func run(test: Node) -> void:
 	menu.join_room()
 	_test.check(not _main.session.is_active() and "1024" in menu._message.text, "porta invalida e recusada")
 	await _tap(JOY_BUTTON_B)
+	await _tap(JOY_BUTTON_A)
 	await _tap(JOY_BUTTON_A)
 	await _test.wait(1.0)
 	_test.check(not menu.visible and _main.runtime.is_running() and _main.runtime.has_mario(), "Jogar Solo comeca o jogo")

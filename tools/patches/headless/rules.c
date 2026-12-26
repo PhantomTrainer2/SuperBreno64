@@ -7,6 +7,7 @@
 #include "sm64.h"
 
 #include "audio/external.h"
+#include "behavior_data.h"
 #include "engine/math_util.h"
 #include "game/area.h"
 #include "game/ingame_menu.h"
@@ -21,11 +22,13 @@
 #include "headless_internal.h"
 
 extern s16 gMenuMode; // ingame_menu.c
+extern s16 gDialogID;
 // interaction.c
 u32 determine_interaction(struct MarioState *m, struct Object *o);
 u32 determine_knockback_action(struct MarioState *m, s32 arg);
 u32 take_damage_from_interact_object(struct MarioState *m);
 u32 take_damage_and_knock_back(struct MarioState *m, struct Object *o);
+u32 interact_cap(struct MarioState *m, u32 interactType, struct Object *o);
 void bounce_off_object(struct MarioState *m, struct Object *o, f32 velY);
 void bounce_back_from_attack(struct MarioState *m, u32 interaction);
 
@@ -57,6 +60,8 @@ static s32 sRivalCount = 0;
 static SM64Hit sHits[SM64_MAX_RIVALS];
 static s32 sHitCount = 0;
 static s32 sDeathTimer = 0;
+static s32 sPendingCap = 0;
+static bool sMoonJump = false;
 // Stand-ins for the other players, which the game's functions expect as objects
 static struct Object sRivalObject;
 static struct Object sAttacker;
@@ -114,11 +119,43 @@ static void check_rival(struct Rival *rival) {
     }
 }
 
+static bool can_cheat(struct MarioState *m) {
+    return gMenuMode == -1 && gDialogID == -1 && m->health >= 0x100 && !(m->action & ACT_FLAG_INTANGIBLE)
+           && (m->action & ACT_GROUP_MASK) != ACT_GROUP_CUTSCENE;
+}
+
+// As if Mario had touched the cap that comes out of a block
+static void put_on_cap(struct MarioState *m) {
+    static const BehaviorScript *const caps[] = { NULL, bhvWingCap, bhvMetalCap, bhvVanishCap };
+    static struct Object cap;
+    cap.behavior = caps[sPendingCap];
+    sPendingCap = 0;
+    m->flags &= ~(MARIO_VANISH_CAP | MARIO_METAL_CAP | MARIO_WING_CAP);
+    m->capTimer = 0;
+    interact_cap(m, INTERACT_CAP, &cap);
+}
+
+static void update_cheats(struct MarioState *m) {
+    if (!can_cheat(m)) {
+        return;
+    }
+    if (sPendingCap != 0) {
+        put_on_cap(m);
+    }
+    if (sMoonJump && (m->action & ACT_FLAG_AIR)) {
+        m->peakHeight = m->pos[1]; // No fall damage
+        if (m->controller != NULL && (m->controller->buttonDown & A_BUTTON)) {
+            m->vel[1] = 25.0f; // The same as sm64ex's own moon jump
+        }
+    }
+}
+
 void rules_before_step(void) {
     if (!has_mario()) {
         return;
     }
     struct MarioState *m = gMarioState;
+    update_cheats(m);
     if (sRules.level_num != 0 && m->numLives < 4) {
         m->numLives = 4;
     }
@@ -167,6 +204,10 @@ s32 headless_lock_warp(s16 *level, s16 *area, s16 *node) {
     return TRUE;
 }
 
+s32 headless_skips_save_menu(void) {
+    return (sRules.flags & SM64_RULE_SKIP_SAVE) != 0;
+}
+
 s32 headless_is_star_hidden(u32 behParams) {
     return sRules.level_num != 0 && sRules.star != SM64_STAR_ANY
            && (s32) ((behParams >> 24) & 0x1F) != sRules.star;
@@ -179,6 +220,19 @@ int32_t sm64_bridge_set_rules(const SM64Rules *rules) {
         return SM64_BRIDGE_ERR_INVALID_ARG;
     }
     sRules = *rules;
+    return SM64_BRIDGE_OK;
+}
+
+int32_t sm64_bridge_give_cap(int32_t cap) {
+    if (cap < SM64_CAP_WING || cap > SM64_CAP_VANISH) {
+        return SM64_BRIDGE_ERR_INVALID_ARG;
+    }
+    sPendingCap = cap;
+    return SM64_BRIDGE_OK;
+}
+
+int32_t sm64_bridge_set_moon_jump(int32_t enabled) {
+    sMoonJump = enabled != 0;
     return SM64_BRIDGE_OK;
 }
 

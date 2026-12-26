@@ -13,6 +13,13 @@ const GROUP_MASK := 0x1C0
 const GROUP_MOVING := 0x040
 const GROUP_CUTSCENE := 0x100
 
+## A terceira opcao depois de uma estrela: salvar e fechar o programa
+const SAVE_AND_CLOSE := 3
+const SAVE_FILE := "sm64_save_file.bin"
+
+## Os shaders estao prontos: o menu ou a fase ja vai abrir
+signal prepared
+
 @onready var runtime: SM64Runtime = $Runtime
 @onready var level: LevelView = $Level
 @onready var objects: ObjectView = $Objects
@@ -32,6 +39,7 @@ var konami := KonamiCode.new()
 ## Substitui os controles em testes: func(runtime) -> { stick: Vector2, buttons: int }
 var input_override := Callable()
 var save_dir := SAVE_DIR
+var is_prepared := false
 ## Os testes nao podem depender de qual janela esta na frente.
 var follow_focus := true
 var guest_save_dir := GUEST_SAVE_DIR
@@ -43,6 +51,10 @@ var _mark := []
 var _known_players: Dictionary = {}
 ## Em um modo de disputa, que acaba junto com a sala
 var _in_match := false
+## Modo speedrun: ticks desde a largada, ate a estrela final
+var _speedrun := false
+var _run_ticks := 0
+var _run_finished := false
 ## Mantem os trajes carregados, para ninguem engasgar quando um amigo entra
 var _costumes: Array[Resource] = []
 
@@ -59,6 +71,8 @@ func _ready() -> void:
 	versus.phase_changed.connect(_on_phase_changed)
 	menu.setup(session, versus)
 	menu.solo_chosen.connect(play_solo)
+	menu.has_save = func() -> bool: return has_progress(save_dir)
+	menu.has_room_save = func() -> bool: return has_progress(_get_room_save_dir())
 	menu.game_entered.connect(_play_together)
 	controls.pad_changed.connect(_on_pad_changed)
 	hud.pause.controls = controls
@@ -67,6 +81,8 @@ func _ready() -> void:
 	hud.pause.level_chosen.connect(go_to_level)
 	hud.pause.player_chosen.connect(go_to_player)
 	hud.pause.spot_chosen.connect(go_to_spot)
+	hud.pause.cap_chosen.connect(give_cap)
+	hud.pause.moon_jump_chosen.connect(set_moon_jump)
 	hud.pause.end_chosen.connect(versus.return_to_lobby)
 	hud.pause.quit_chosen.connect(quit_to_menu)
 
@@ -78,16 +94,45 @@ func _ready() -> void:
 		add_child(test)
 		starts_playing = test.starts_playing()
 	Settings.load_file()
+	await _warm_up_shaders()
+	objects.start_loading()
+	is_prepared = true
+	prepared.emit()
 	if starts_playing:
 		play_solo()
 	else:
 		menu.open()
 
 
-func play_solo() -> void:
+func _warm_up_shaders() -> void:
+	hud.black_out()
+	var warm_up := ShaderWarmUp.new()
+	var started := Time.get_ticks_msec()
+	warm_up.progressed.connect(func(done: int, total: int) -> void:
+		if Time.get_ticks_msec() - started > 700:
+			hud.show_message("Preparando os gráficos: %d%%\nSó demora na primeira vez." % (100 * done / total)))
+	add_child(warm_up)
+	await warm_up.run()
+	hud.show_message("")
+	camera.make_current()
+	print("  shaders prontos em %d ms" % (Time.get_ticks_msec() - started))
+
+
+func play_solo(start := StartMenu.Solo.CONTINUE) -> void:
 	session.leave()
-	mario.costume = PlayerColors.RED
-	start_core(save_dir)
+	_load_costumes([PlayerColors.MODELS[Settings.color]])
+	mario.costume = Settings.color
+	match start:
+		StartMenu.Solo.CONTINUE:
+			start_core(save_dir)
+		StartMenu.Solo.NEW_GAME:
+			# O save trocado fica ao lado, para quem se arrepender
+			_copy_save(save_dir, save_dir + "_old")
+			_erase_save(save_dir)
+			start_core(save_dir)
+		StartMenu.Solo.SPEEDRUN:
+			_speedrun = true
+			start_core(save_dir + "_speedrun")
 
 
 func _play_together() -> void:
@@ -101,8 +146,14 @@ func _play_together() -> void:
 			_erase_save(match_directory)
 		start_core(match_directory)
 	elif session.role == Session.Role.HOST:
-		_back_up_save()
-		start_core(save_dir)
+		if versus.save == Versus.Save.HOST:
+			# Os amigos somam ao save do host; a copia de antes da partida fica ao lado
+			_copy_save(save_dir, save_dir + "_backup")
+			start_core(save_dir)
+		else:
+			if versus.save == Versus.Save.NEW:
+				_erase_save(_get_room_save_dir())
+			start_core(_get_room_save_dir())
 	else:
 		# Apelidos e cores sao unicos na sala: cada janela deste PC tem a sua pasta
 		var directory := guest_save_dir % color
@@ -145,6 +196,12 @@ func start_core(directory := "") -> void:
 	menu.close()
 	_load_costumes([PlayerColors.RETRO_MODEL, PlayerColors.METAL_MODEL])
 	DirAccess.make_dir_recursive_absolute(directory)
+	if _speedrun:
+		_erase_save(directory)
+	_run_ticks = 0
+	_run_finished = false
+	hud.pause.moon_jump = false
+	hud.save_option = 0
 	level.clear()
 	objects.rebuild()
 	hud.black_out()
@@ -154,6 +211,8 @@ func start_core(directory := "") -> void:
 	_mark = []
 	if runtime.init_core(true, directory, 16.0 / 9.0):
 		versus.begin(runtime)
+		if _speedrun:
+			runtime.set_rules({level_num = 0, act = 0, star = SM64Runtime.STAR_ANY, flags = SM64Runtime.RULE_SKIP_SAVE})
 		_merge_progress()
 		_warm_up_caps()
 		audio.start()
@@ -169,6 +228,8 @@ func quit_to_menu(message := "") -> void:
 
 func _stop_game() -> void:
 	_in_match = false
+	_speedrun = false
+	hud.show_run_time(-1, false)
 	versus.end()
 	audio.stop_core()
 	runtime.shutdown_core()
@@ -203,7 +264,7 @@ func _input(event: InputEvent) -> void:
 				hud.toggle_debug()
 			KEY_F5:
 				# Recomecar tambem leva a outro lugar; depois de uma falha, e a unica saida
-				if not menu.visible and (can_debug() or not runtime.is_running()):
+				if not menu.visible and (can_debug() or _speedrun or not runtime.is_running()):
 					start_core()
 			KEY_F11:
 				var fullscreen := get_window().mode == Window.MODE_FULLSCREEN
@@ -223,6 +284,16 @@ func _input(event: InputEvent) -> void:
 func _close_pause(leaving: bool) -> void:
 	runtime.set_pause_option(2 if leaving else 1, maxi(runtime.get_ui_state().camera_option, 1))
 	_press |= SM64Runtime.BUTTON_START
+
+
+## "Salvar e sair" e o fim do jogo levam ao menu do programa; o do SM64 nao existe aqui.
+func _leave_game() -> void:
+	if hud.save_option == SAVE_AND_CLOSE:
+		session.leave()
+		_stop_game()
+		get_tree().quit()
+	else:
+		quit_to_menu()
 
 
 ## Com a camera moderna, o mouse e dela enquanto se joga pelo teclado.
@@ -266,6 +337,9 @@ func _physics_process(_delta: float) -> void:
 	versus.before_tick(runtime)
 
 	if not runtime.step_frame():
+		if runtime.has_quit():
+			_leave_game()
+			return
 		audio.stop_core()
 		hud.show_message("A simulação parou:\n%s\n\n[F5] reiniciar" % runtime.get_last_error())
 		return
@@ -273,10 +347,14 @@ func _physics_process(_delta: float) -> void:
 	audio.tick(runtime)
 	level.tick(runtime)
 	var state := runtime.get_mario()
-	mario.visible = runtime.has_mario() and state.action != Versus.ACT_DISAPPEARED
+	mario.visible = runtime.has_mario() and state.visible and state.action != Versus.ACT_DISAPPEARED
 	if mario.visible:
 		mario.tick(state)
 	rumble.tick(state)
+	if _speedrun:
+		_run_finished = _run_finished or state.action == Versus.ACT_GRAND_STAR
+		_run_ticks += int(not _run_finished)
+		hud.show_run_time(_run_ticks, _run_finished)
 	hud.pause.can_debug = can_debug()
 	hud.pause.players = _get_others() if hud.pause.is_modal() else {}
 	hud.pause.can_end = session.role == Session.Role.HOST and _in_match
@@ -332,7 +410,7 @@ func _on_area_changed(level_num: int, area_index: int) -> void:
 
 ## So quem joga sozinho ou e o host do co-op. Nos modos de disputa, ninguem.
 func can_debug() -> bool:
-	if _in_match or not runtime.is_running():
+	if _in_match or _speedrun or not runtime.is_running():
 		return false
 	return session.role == Session.Role.NONE or (session.role == Session.Role.HOST and versus.mode == Versus.Mode.COOP)
 
@@ -379,6 +457,16 @@ func go_to_spot(spot: DebugPage.Spot) -> void:
 				return here.distance_squared_to(a.position) < here.distance_squared_to(b.position))
 			runtime.place_mario(stars[0].position + Vector3(0, 0.5, 0))
 	_close_pause(false)
+
+
+func give_cap(cap: int) -> void:
+	if can_debug() and runtime.give_cap(cap):
+		_close_pause(false)
+
+
+func set_moon_jump(enabled: bool) -> void:
+	hud.pause.moon_jump = enabled and can_debug()
+	runtime.set_moon_jump(hud.pause.moon_jump)
 
 
 ## Os amigos que estao em jogo: id -> apelido.
@@ -437,14 +525,27 @@ func _on_pad_changed(pad_name: String, connected: bool) -> void:
 	hud.toast("Controle conectado: %s" % pad_name if connected else "Controle desconectado")
 
 
-## No co-op os amigos somam ao save do host; a copia de antes da partida fica ao lado.
-func _back_up_save() -> void:
-	if not DirAccess.dir_exists_absolute(save_dir):
+## O co-op que comecou do zero tem a sua pasta e nao mexe no save do host.
+func _get_room_save_dir() -> String:
+	return save_dir + "_room"
+
+
+## O core cria o arquivo mesmo sem nada salvo: vale o primeiro jogo dele ter alguma flag
+## (SaveFile.flags em src/game/save_file.h).
+static func has_progress(directory: String) -> bool:
+	var file := FileAccess.open(directory.path_join(SAVE_FILE), FileAccess.READ)
+	if file == null or file.get_length() < 12:
+		return false
+	file.seek(8)
+	return file.get_32() != 0
+
+
+static func _copy_save(from: String, to: String) -> void:
+	if not DirAccess.dir_exists_absolute(from):
 		return
-	var backup := save_dir + "_backup"
-	DirAccess.make_dir_recursive_absolute(backup)
-	for file in DirAccess.get_files_at(save_dir):
-		DirAccess.copy_absolute(save_dir.path_join(file), backup.path_join(file))
+	DirAccess.make_dir_recursive_absolute(to)
+	for file in DirAccess.get_files_at(from):
+		DirAccess.copy_absolute(from.path_join(file), to.path_join(file))
 
 
 static func _erase_save(directory: String) -> void:

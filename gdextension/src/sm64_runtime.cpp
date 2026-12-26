@@ -1,7 +1,10 @@
 #include "sm64_runtime.h"
 
 #include <algorithm>
+#include <array>
 #include <map>
+#include <utility>
+#include <vector>
 
 #include <godot_cpp/classes/project_settings.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
@@ -21,6 +24,7 @@ constexpr float ANGLE = static_cast<float>(Math::TAU) / 65536.0f;
 constexpr float TELEPORT_DISTANCE = 5.0f;
 // From the hands of the SM64 Mario to those of the Odyssey one
 const Vector3 HELD_OFFSET(0.0f, -0.3f, 0.12f);
+constexpr float SNAP_ANGLE = 1.8f; // radians in one tick
 constexpr float CAMERA_CUT_DISTANCE = 8.0f;
 constexpr float CAMERA_CUT_COS = 0.5f; // 60 degrees
 
@@ -34,6 +38,24 @@ Vector3 to_vector(const float *p_v) {
 Quaternion to_rotation(const int16_t *p_angles) {
 	return Basis::from_euler(Vector3(p_angles[0], p_angles[1], p_angles[2]) * ANGLE, EULER_ORDER_YXZ)
 			.get_rotation_quaternion();
+}
+
+// In these the SM64 turns the model around because its animation turns it back
+// (gfx.angle[1] += 0x8000). The Odyssey ones start from where Mario is going.
+bool is_turned_around(const SM64MarioSnapshot &p_state) {
+	constexpr uint32_t ACT_FINISH_TURNING_AROUND = 0x00000444;
+	return p_state.action == ACT_FINISH_TURNING_AROUND || p_state.anim_id == 190 || p_state.anim_id == 191; // SLIDEFLIP
+}
+
+Quaternion to_mario_rotation(const SM64MarioSnapshot &p_state) {
+	const Vector3 up(p_state.up[0], p_state.up[1], p_state.up[2]);
+	const float yaw = p_state.gfx_angle[1] * ANGLE + (is_turned_around(p_state) ? static_cast<float>(Math::PI) : 0.0f);
+	if (up.y > 0.9999f) {
+		return to_rotation(p_state.gfx_angle) * Quaternion(Vector3(0, 1, 0), yaw - p_state.gfx_angle[1] * ANGLE);
+	}
+	// Same as mtxf_align_terrain_triangle()
+	const Vector3 side = up.cross(Vector3(Math::sin(yaw), 0.0f, Math::cos(yaw))).normalized();
+	return Basis(side, up, side.cross(up)).get_rotation_quaternion();
 }
 
 std::wstring to_wide(const String &p_path) {
@@ -84,6 +106,7 @@ bool SM64Runtime::fail(const String &p_message) {
 
 void SM64Runtime::reset_state() {
 	running = false;
+	quit = false;
 	mario[0] = mario[1] = MarioTick();
 	camera[0] = camera[1] = CameraTick();
 	level = {};
@@ -150,7 +173,9 @@ bool SM64Runtime::step_frame() {
 	if (!running) {
 		return false;
 	}
-	if (core.step_frame() != SM64_BRIDGE_OK) {
+	const int32_t result = core.step_frame();
+	if (result != SM64_BRIDGE_OK) {
+		quit = result == SM64_BRIDGE_ERR_EXIT_REQUESTED;
 		return fail(String::utf8(core.get_last_error()));
 	}
 
@@ -176,11 +201,14 @@ void SM64Runtime::read_tick(bool p_area_changed) {
 	MarioTick &m = mario[1];
 	m.valid = core.get_mario_state(&m.state) == SM64_BRIDGE_OK;
 	m.pose.position = to_vector(m.state.gfx_pos);
-	m.pose.rotation = to_rotation(m.state.gfx_angle);
+	m.pose.rotation = m.valid ? to_mario_rotation(m.state) : Quaternion();
 	m.pose.scale = Vector3(1, 1, 1);
 	if (p_area_changed || !mario[0].valid ||
 			mario[0].pose.position.distance_to(m.pose.position) > TELEPORT_DISTANCE) {
 		mario[0].pose = m.pose;
+	} else if (mario[0].pose.rotation.angle_to(m.pose.rotation) > SNAP_ANGLE) {
+		// He faces the other way at once, and the animation shows him turning
+		mario[0].pose.rotation = m.pose.rotation;
 	}
 
 	camera[0] = camera[1];
@@ -284,6 +312,7 @@ int SM64Runtime::get_part_batch(const SM64ObjectDraw &p_draw, uint32_t p_behavio
 	}
 	if (part_batches[id] == -2) {
 		const char *name = core.get_behavior_name(p_behavior_hash);
+		// -2 again: the factory is busy, and gets another chance next tick
 		part_batches[id] = part_factory.is_valid()
 				? static_cast<int>(part_factory.call(p_draw.mesh_id, (p_draw.flags & SM64_DRAW_BILLBOARD) != 0,
 						  StringName(name ? name : "")))
@@ -438,6 +467,7 @@ Dictionary SM64Runtime::mario_to_dictionary(const MarioTick &p_tick) {
 	const SM64MarioSnapshot &s = p_tick.state;
 	Dictionary d;
 	d["valid"] = p_tick.valid;
+	d["visible"] = p_tick.state.visible != 0;
 	d["position"] = to_vector(s.pos);
 	d["velocity"] = to_vector(s.vel) * 30.0f;
 	d["forward_velocity"] = s.forward_vel * SCALE * 30.0f;
@@ -494,16 +524,91 @@ Dictionary SM64Runtime::get_level_info() const {
 	return d;
 }
 
+// The pieces of a level do not always share their edges, and thin cracks show the sky or the
+// next room. Every loose edge of an opaque surface gets a strip that goes a little further,
+// sunk behind the neighbor so that both never fight for the same depth.
+namespace {
+constexpr float SEAM_REACH = 0.03f, SEAM_SINK = 0.012f;
+
+struct SeamCorner {
+	Vector3 position, normal;
+	Vector2 uv;
+	Color color;
+};
+
+typedef std::array<int, 3> SeamKey;
+
+SeamKey corner_key(const Vector3 &p_position) {
+	return { static_cast<int>(Math::round(p_position.x * 100.0f)), static_cast<int>(Math::round(p_position.y * 100.0f)),
+		static_cast<int>(Math::round(p_position.z * 100.0f)) };
+}
+
+std::pair<SeamKey, SeamKey> edge_key(const Vector3 &p_a, const Vector3 &p_b) {
+	const SeamKey a = corner_key(p_a), b = corner_key(p_b);
+	return a < b ? std::make_pair(a, b) : std::make_pair(b, a);
+}
+
+// Appends the strips of the triangles in p_corners (3 each, in Godot's winding)
+void add_seams(std::vector<SeamCorner> &p_corners, const std::map<std::pair<SeamKey, SeamKey>, int> &p_edges) {
+	const size_t count = p_corners.size();
+	for (size_t start = 0; start < count; start += 3) {
+		const SeamCorner triangle[3] = { p_corners[start], p_corners[start + 1], p_corners[start + 2] };
+		const Vector3 face = (triangle[2].position - triangle[0].position).cross(triangle[1].position - triangle[0].position).normalized();
+		for (int side = 0; side < 3; side++) {
+			const SeamCorner &a = triangle[side], &b = triangle[(side + 1) % 3], &c = triangle[(side + 2) % 3];
+			const auto found = p_edges.find(edge_key(a.position, b.position));
+			const Vector3 along = b.position - a.position;
+			const float length = along.length();
+			if (found == p_edges.end() || found->second != 1 || length < 0.01f) {
+				continue;
+			}
+			// Away from the third corner, in the plane of the triangle
+			Vector3 inward = c.position - a.position;
+			inward -= along * (inward.dot(along) / (length * length));
+			const float height = inward.length();
+			if (height < 0.01f) {
+				continue;
+			}
+			const float share = SEAM_REACH / height; // How much of the triangle's height it goes beyond
+			const float foot = (c.position - a.position).dot(along) / (length * length);
+			const Vector2 uv_step = (a.uv + (b.uv - a.uv) * foot - c.uv) * share;
+			const Vector3 step = -inward * share - face * SEAM_SINK;
+			SeamCorner outer_a = a, outer_b = b;
+			outer_a.position += step;
+			outer_a.uv += uv_step;
+			outer_b.position += step;
+			outer_b.uv += uv_step;
+			for (const SeamCorner &corner : { a, outer_a, b, b, outer_a, outer_b }) {
+				p_corners.push_back(corner);
+			}
+		}
+	}
+}
+} // namespace
+
 // Returns:
 //   rooms: Array of { room, mesh: ArrayMesh, materials: PackedInt32Array }, with
 //          one surface per material. Room 0 is always visible.
 //   materials: Array of { id, texture_id, flags, layer, wrap_s, wrap_t, image }
-Dictionary SM64Runtime::geometry_to_dictionary(const SM64LevelMesh &p_mesh) {
+Dictionary SM64Runtime::geometry_to_dictionary(const SM64LevelMesh &p_mesh, bool p_close_seams) {
 	Array room_list, material_list;
 
 	std::map<int, std::map<int, std::vector<int>>> rooms;
 	for (int i = 0; i < p_mesh.visual_count; i++) {
 		rooms[p_mesh.visual[i].room][p_mesh.visual[i].material].push_back(i);
+	}
+
+	const auto is_solid = [&](int p_material) {
+		const SM64MeshMaterial &m = p_mesh.materials[p_material];
+		return m.layer <= 1 && m.painting == 0 && m.scroll == 0.0f;
+	};
+	std::map<std::pair<SeamKey, SeamKey>, int> edges;
+	for (int i = 0; p_close_seams && i < p_mesh.visual_count; i++) {
+		if (is_solid(p_mesh.visual[i].material)) {
+			for (int side = 0; side < 3; side++) {
+				edges[edge_key(to_vector(p_mesh.visual[i].v[side].pos), to_vector(p_mesh.visual[i].v[(side + 1) % 3].pos))]++;
+			}
+		}
 	}
 
 	for (const auto &[room, surfaces] : rooms) {
@@ -512,7 +617,21 @@ Dictionary SM64Runtime::geometry_to_dictionary(const SM64LevelMesh &p_mesh) {
 		PackedInt32Array material_indices;
 
 		for (const auto &[material, triangles] : surfaces) {
-			const int64_t vertex_count = static_cast<int64_t>(triangles.size()) * 3;
+			std::vector<SeamCorner> corners;
+			corners.reserve(triangles.size() * 3);
+			for (const int index : triangles) {
+				// Front faces are counter-clockwise in SM64 and clockwise in Godot
+				for (const int corner : { 0, 2, 1 }) {
+					const SM64MeshVertex &v = p_mesh.visual[index].v[corner];
+					corners.push_back({ to_vector(v.pos), Vector3(v.normal[0], v.normal[1], v.normal[2]), Vector2(v.uv[0], v.uv[1]),
+							Color::from_rgba8(v.color[0], v.color[1], v.color[2], v.color[3]) });
+				}
+			}
+			if (p_close_seams && is_solid(material)) {
+				add_seams(corners, edges);
+			}
+
+			const int64_t vertex_count = static_cast<int64_t>(corners.size());
 			PackedVector3Array positions, normals;
 			PackedVector2Array uvs;
 			PackedColorArray colors;
@@ -524,15 +643,11 @@ Dictionary SM64Runtime::geometry_to_dictionary(const SM64LevelMesh &p_mesh) {
 			Vector2 *uv = uvs.ptrw();
 			Color *color = colors.ptrw();
 
-			for (const int index : triangles) {
-				// Front faces are counter-clockwise in SM64 and clockwise in Godot
-				for (const int corner : { 0, 2, 1 }) {
-					const SM64MeshVertex &v = p_mesh.visual[index].v[corner];
-					*position++ = to_vector(v.pos);
-					*normal++ = Vector3(v.normal[0], v.normal[1], v.normal[2]);
-					*uv++ = Vector2(v.uv[0], v.uv[1]);
-					*color++ = Color::from_rgba8(v.color[0], v.color[1], v.color[2], v.color[3]);
-				}
+			for (const SeamCorner &corner : corners) {
+				*position++ = corner.position;
+				*normal++ = corner.normal;
+				*uv++ = corner.uv;
+				*color++ = corner.color;
 			}
 
 			Array arrays;
@@ -578,7 +693,7 @@ Dictionary SM64Runtime::get_area_geometry() {
 	if (core.is_loaded()) {
 		core.get_level_mesh(&mesh);
 	}
-	return geometry_to_dictionary(mesh);
+	return geometry_to_dictionary(mesh, true);
 }
 
 Dictionary SM64Runtime::get_part_geometry(int p_mesh_id) {
@@ -587,6 +702,11 @@ Dictionary SM64Runtime::get_part_geometry(int p_mesh_id) {
 		core.get_draw_mesh(p_mesh_id, &mesh);
 	}
 	return geometry_to_dictionary(mesh);
+}
+
+// Every part of every model of the level, drawn already or not. Returns how many ids there are.
+int SM64Runtime::add_model_parts() {
+	return core.is_loaded() ? std::max(core.add_model_meshes(), 0) : 0;
 }
 
 Array SM64Runtime::get_paintings() {
@@ -801,6 +921,7 @@ Array SM64Runtime::get_objects() const {
 		d["batch"] = object.batch;
 		d["action"] = object.action;
 		d["anim_id"] = object.anim_id;
+		d["anim_frame"] = object.anim_frame;
 		d["params"] = object.params;
 		result.push_back(d);
 	}
@@ -937,6 +1058,16 @@ Dictionary SM64Runtime::take_hits() {
 	return hits;
 }
 
+bool SM64Runtime::give_cap(int p_cap) {
+	return core.is_loaded() && core.give_cap(p_cap) == SM64_BRIDGE_OK;
+}
+
+void SM64Runtime::set_moon_jump(bool p_enabled) {
+	if (core.is_loaded()) {
+		core.set_moon_jump(p_enabled);
+	}
+}
+
 bool SM64Runtime::receive_hit(const Vector3 &p_from, int p_damage) {
 	const Vector3 position = p_from / SCALE;
 	const float from[3] = { static_cast<float>(position.x), static_cast<float>(position.y), static_cast<float>(position.z) };
@@ -1021,6 +1152,7 @@ void SM64Runtime::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_visible_room"), &SM64Runtime::get_visible_room);
 	ClassDB::bind_method(D_METHOD("get_area_geometry"), &SM64Runtime::get_area_geometry);
 	ClassDB::bind_method(D_METHOD("get_part_geometry", "mesh_id"), &SM64Runtime::get_part_geometry);
+	ClassDB::bind_method(D_METHOD("add_model_parts"), &SM64Runtime::add_model_parts);
 	ClassDB::bind_method(D_METHOD("get_paintings"), &SM64Runtime::get_paintings);
 	ClassDB::bind_method(D_METHOD("get_water_boxes"), &SM64Runtime::get_water_boxes);
 
@@ -1051,6 +1183,9 @@ void SM64Runtime::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_rivals", "ids", "positions"), &SM64Runtime::set_rivals);
 	ClassDB::bind_method(D_METHOD("take_hits"), &SM64Runtime::take_hits);
 	ClassDB::bind_method(D_METHOD("receive_hit", "from", "damage"), &SM64Runtime::receive_hit);
+	ClassDB::bind_method(D_METHOD("give_cap", "cap"), &SM64Runtime::give_cap);
+	ClassDB::bind_method(D_METHOD("set_moon_jump", "enabled"), &SM64Runtime::set_moon_jump);
+	ClassDB::bind_method(D_METHOD("has_quit"), &SM64Runtime::has_quit);
 	ClassDB::bind_method(D_METHOD("warp", "level", "area", "node"), &SM64Runtime::warp);
 	ClassDB::bind_method(D_METHOD("push_audio", "playback"), &SM64Runtime::push_audio);
 	ClassDB::bind_method(D_METHOD("discard_audio"), &SM64Runtime::discard_audio);
@@ -1103,4 +1238,8 @@ void SM64Runtime::_bind_methods() {
 	BIND_CONSTANT(RULE_TOUCH);
 	BIND_CONSTANT(RULE_SAFE);
 	BIND_CONSTANT(RULE_SPECTATE);
+	BIND_CONSTANT(RULE_SKIP_SAVE);
+	BIND_CONSTANT(CAP_WING);
+	BIND_CONSTANT(CAP_METAL);
+	BIND_CONSTANT(CAP_VANISH);
 }

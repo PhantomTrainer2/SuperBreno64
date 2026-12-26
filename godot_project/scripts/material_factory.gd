@@ -24,10 +24,16 @@ class Surface:
 	var mean := Color.WHITE
 
 
-var _shaders: Dictionary[String, Shader] = {}
+## As combinacoes de render_mode e #define que o jogo usa, uma por linha. Os testes acrescentam
+## as que encontrarem; ShaderWarmUp monta todas antes de o jogo comecar.
+const VARIANTS := "res://shaders/level_variants.txt"
+
+static var _shaders: Dictionary[String, Shader] = {}
 var _surfaces: Dictionary[String, Surface] = {}
 var _materials: Dictionary[String, ShaderMaterial] = {}
 var _paintings: Dictionary[int, Array] = {}
+## Onde cada quadro estava quando a malha foi montada
+var _painting_places: Dictionary[int, Vector3] = {}
 var _detail_albedo: TextureLayered
 var _detail_normal: TextureLayered
 var _waves: Texture2D
@@ -72,9 +78,19 @@ func _share_ball_color(mesh: ArrayMesh) -> void:
 		material.set_shader_parameter(&"mean_color", total / balls.size())
 
 
+## As cores lisas de um objeto viram metal polido.
+func make_golden(mesh: ArrayMesh) -> void:
+	for surface in mesh.get_surface_count():
+		var material: ShaderMaterial = mesh.surface_get_material(surface).duplicate()
+		material.set_shader_parameter(&"base_metallic", 0.75)
+		material.set_shader_parameter(&"base_roughness", 0.25)
+		mesh.surface_set_material(surface, material)
+
+
 ## So os quadros da fase atual recebem a ondulacao.
 func clear_paintings() -> void:
 	_paintings.clear()
+	_painting_places.clear()
 
 
 func update_paintings(paintings: Array) -> void:
@@ -82,9 +98,12 @@ func update_paintings(paintings: Array) -> void:
 		if index >= paintings.size():
 			continue
 		var painting: Dictionary = paintings[index]
+		var place: Vector3 = (painting.transform as Transform3D).origin
+		var first: Vector3 = _painting_places.get_or_add(index, place)
 		var space := Projection((painting.transform as Transform3D).affine_inverse())
 		for material: ShaderMaterial in _paintings[index]:
 			material.set_shader_parameter(&"painting_space", space)
+			material.set_shader_parameter(&"painting_shift", place - first)
 			material.set_shader_parameter(&"ripple",
 					Vector4(painting.magnitude, painting.rate, painting.timer, painting.dispersion))
 			material.set_shader_parameter(&"ripple_origin", painting.origin)
@@ -97,6 +116,8 @@ func _get_material(info: Dictionary, sprite_box: AABB, flame: bool, grass: bool)
 		# Cada metade do quadro cobre a textura inteira; repetir mancharia a emenda
 		info.wrap_s = 2
 		info.wrap_t = 2
+	if kind_name == &"sand" and info.scroll != 0.0:
+		kind_name = &"quicksand"
 	var is_sprite := sprite_box.has_surface() or sprite_box.size.length() > 0.0
 	if kind_name == &"vapor" and not is_sprite:
 		kind_name = &"halo"
@@ -133,7 +154,7 @@ func _get_material(info: Dictionary, sprite_box: AABB, flame: bool, grass: bool)
 	material.set_shader_parameter(&"burning", flame)
 	material.set_shader_parameter(&"texture_alpha", flags & SM64Runtime.MATERIAL_TEXTURE_ALPHA != 0)
 	material.set_shader_parameter(&"wrap_mode", Vector2i(info.wrap_s, info.wrap_t))
-	material.set_shader_parameter(&"scroll", info.scroll)
+	material.set_shader_parameter(&"scroll", Vector2(info.scroll, 0.0))
 	if info.image != null:
 		var surface := _get_surface(info, has_relief)
 		material.set_shader_parameter(&"albedo_texture", surface.albedo)
@@ -144,6 +165,7 @@ func _get_material(info: Dictionary, sprite_box: AABB, flame: bool, grass: bool)
 	material.set_shader_parameter(&"tint", _to_vector(source.get("tint", Color.WHITE)))
 	material.set_shader_parameter(&"saturation", source.get("saturation", 1.0))
 	material.set_shader_parameter(&"flatten_amount", source.get("flatten", 0.0))
+	material.set_shader_parameter(&"contrast", source.get("contrast", 1.0))
 	material.set_shader_parameter(&"base_roughness", kind.get("rough", 0.9))
 	material.set_shader_parameter(&"base_metallic", kind.get("metal", 0.0))
 	material.set_shader_parameter(&"base_specular", kind.get("specular", 0.4))
@@ -152,7 +174,12 @@ func _get_material(info: Dictionary, sprite_box: AABB, flame: bool, grass: bool)
 		material.render_priority = 1 # Na frente do proprio clarao
 	material.set_shader_parameter(&"leaf", kind.get("leaf", 0.0))
 	material.set_shader_parameter(&"relief", kind.get("relief", 0.0))
-	if (mode == &"water" or mode == &"lava" or flame) and _waves != null:
+	if mode == &"lava" and ResourceLoader.exists(LevelView.LAVA):
+		material.set_shader_parameter(&"lava_texture", load(LevelView.LAVA))
+	var liquid: bool = info.painting > 0 and flags & SM64Runtime.MATERIAL_TEXTURE_GEN != 0
+	if liquid:
+		material.set_shader_parameter(&"base_metallic", 0.9)
+	if (mode == &"water" or flame or liquid) and _waves != null:
 		material.set_shader_parameter(&"wave_normal", _waves)
 	if has_detail:
 		material.set_shader_parameter(&"detail_albedo", _detail_albedo)
@@ -337,13 +364,40 @@ func _get_shader(info: Dictionary, mode: StringName, detail: bool, relief: bool,
 		defines.append("BILLBOARD")
 	if info.painting > 0:
 		defines.append("PAINTING")
+		if flags & SM64Runtime.MATERIAL_TEXTURE_GEN:
+			defines.append("LIQUID")
 
-	var code := "shader_type spatial;\nrender_mode %s;\n" % ", ".join(modes)
-	for define in defines:
-		code += "#define %s\n" % define
-	code += "#include \"res://shaders/level.gdshaderinc\"\n"
-	if not _shaders.has(code):
+	return get_variant("%s;%s" % [" ".join(modes), " ".join(defines)])
+
+
+static func get_variant(variant: String) -> Shader:
+	if not _shaders.has(variant):
+		var code := "shader_type spatial;\nrender_mode %s;\n" % ", ".join(variant.get_slice(";", 0).split(" "))
+		for define in variant.get_slice(";", 1).split(" ", false):
+			code += "#define %s\n" % define
 		var shader := Shader.new()
-		shader.code = code
-		_shaders[code] = shader
-	return _shaders[code]
+		shader.code = code + "#include \"res://shaders/level.gdshaderinc\"\n"
+		_shaders[variant] = shader
+	return _shaders[variant]
+
+
+static func get_shader_count() -> int:
+	return _shaders.size()
+
+
+static func get_known_variants() -> PackedStringArray:
+	return FileAccess.get_file_as_string(VARIANTS).split("\n", false)
+
+
+## Para os testes: guarda as combinacoes que ainda nao estao na lista. Devolve quantas eram.
+static func remember_variants() -> int:
+	var known := get_known_variants()
+	var added := 0
+	for variant in _shaders:
+		if not known.has(variant):
+			known.append(variant)
+			added += 1
+	if added > 0:
+		known.sort()
+		FileAccess.open(VARIANTS, FileAccess.WRITE).store_string("\n".join(known) + "\n")
+	return added

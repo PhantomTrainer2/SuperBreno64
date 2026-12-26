@@ -8,6 +8,7 @@ Saida em godot_project/assets/smo/ (nao versionada):
   water_normal.png    ondas
   skin_albedo.png     texturas do Reino dos Cogumelos, inteiras; A = onde o desenho cobre o original
   skin_normal.png     como detail_normal
+  lava.png            lava das cavernas da Lua: R = calor, G = distorcao, BA = normal
 As peles ficam na ordem de SKINS, a mesma de SurfaceSkins.Look.
 As camadas ficam empilhadas na ordem de LAYERS, a mesma de SurfaceKinds.Detail.
 """
@@ -25,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[2]
 EXTRACTED = ROOT / "build" / "smo_extracted"
 OUTPUT = ROOT / "godot_project" / "assets" / "smo"
 SIZE = 512
+LAVA = "MoonWorldCaptureParadeStageTexture"
 WATER = ("LakeWorldHomeStageTexture", "WaterNrm")
 
 LAYERS = [
@@ -146,9 +148,18 @@ def save(name, pixels):
     print(f"{name}.glb: {width}x{height}")
 
 
+def save_lava():
+    found = Archive(EXTRACTED, LAVA).textures({"LavaHot_alb", "LavaHot_ind", "LavaHot_nrm"})
+    heat, pull, normal = (found[f"LavaHot_{kind}"] for kind in ("alb", "ind", "nrm"))
+    save("lava", np.dstack([heat[..., 0], pull[..., 0], normal[..., 0], normal[..., 1]]).astype(np.float32))
+
+
 def main():
     enable_addon()
     OUTPUT.mkdir(parents=True, exist_ok=True)
+    save_lava()
+    if "--lava" in sys.argv:
+        return
     wanted = {}
     for _, archive, texture in LAYERS + SKINS:
         wanted.setdefault(archive, set()).update(f"{texture}_{suffix}" for suffix in ("alb", "nrm", "rgh"))

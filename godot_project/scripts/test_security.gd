@@ -49,12 +49,12 @@ func _check_validators() -> void:
 	var home := ["127.0.0.1", "192.168.0.7", "10.1.2.3", "26.44.1.9", "25.1.1.1", "172.16.0.1", "100.100.1.1", "::1", "fe80::1", "0:0:0:0:0:0:0:1"]
 	_test.check(not open.slice(0, 6).any(RoomLock.is_private_address) and home.all(RoomLock.is_private_address), "so redes privadas")
 
-	var good := {mode = 1, course = 1, minutes = 5, resume = false, phase = 0, ids = [1], seeker = 0, caught = [], scores = {1: 3},
+	var good := {mode = 1, course = 1, minutes = 5, save = 0, phase = 0, ids = [1], seeker = 0, caught = [], scores = {1: 3},
 		winner = 0, race_id = "0123abcd", time_left = 3.0}
 	_test.check(Versus.is_valid_state(good), "um estado de partida normal passa")
 	var bad := {mode = [99, -1, "x"], course = [0, 16, 1.5], minutes = [0, 1 << 40], phase = [77, null], ids = [[1, 2, 3, 4, 5], ["x"], {}],
 		scores = [{1: -1}, {1: 999}, {"a": 1}, []], race_id = ["../../..", "..\\..\\x", "0123abcg", "0123ABCD0", 7, "0123abc\n"], time_left = [NAN, INF, -1.0, "x"],
-		resume = [1, null], seeker = ["1", -4], winner = [-1, []], caught = [[0], 3]}
+		save = [3, -1, true, null], seeker = ["1", -4], winner = [-1, []], caught = [[0], 3]}
 	var passed := []
 	for key: String in bad:
 		for value: Variant in bad[key]:

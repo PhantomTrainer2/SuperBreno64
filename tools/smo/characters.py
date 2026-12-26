@@ -72,17 +72,22 @@ MARIO = {
         "EyelidClosed": {"albedo": "MarioEye_alb", "roughness": "MarioEye_rgh"},
         "Hands": {"albedo": "MarioHand_alb", "roughness": "MarioHand_rgh", "normal": "MarioHand_nrm", **GLOVE_LOOK},
     },
+    # As que o Odyssey nao tem, vindas do proprio SM64; ver sm64_anims.py
+    "sm64": {"rig": "mario", "base": "Wait", "size": 1.05, "clips": [
+        1, 3, 10, 16, 21, 25, 26, 29, 30, 31, 32, 33, 34, 37, 38, 39, 40, 42, 44, 46, 47, 48, 49, 50, 54, 55, 56, 57, 62,
+        64, 65, 66, 67, 68, 69, 70, 71, 74, 84, 85, 88, 89, 90, 91, 94, 95, 96, 97, 98, 99, 100, 101, 102, 107, 109,
+        110, 113, 116, 117, 118, 119, 120, 121, 122, 123, 124, 126, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138,
+        139, 140, 141, 143, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 170, 171, 173, 174, 175,
+        176, 177, 179, 180, 181, 182, 183, 184, 185, 186, 200, 201, 205, 206]},
     # As citadas em godot_project/scripts/mario_animations.gd
     "anims": [
-        "Carry", "CarryFront", "CarryFrontStart", "CarryFrontThrow", "Damage", "DamageLand",
-        "DamageSwim", "DamageWait", "DashBrake", "DashFast", "DeadFall", "Fall", "FireRun", "GetShine",
-        "GrabCeilSwing", "GrabCeilWait", "HeadSliding", "HeadSlidingStart", "HipDrop", "HipDropLand",
-        "HipDropStart", "Jump", "Jump2", "Jump3", "JumpBack", "JumpBroad", "JumpTurn", "Kick", "Land",
-        "LandJump3", "PoleClimb", "PoleHandStandStart", "PoleHandStandWait", "PoleWait", "KoopaCapPunchL", "KoopaCapPunchR",
-        "Push", "Rolling", "Run", "Sleep", "Slide", "SlopeSlide", "Snooze", "SpinGroundL",
-        "SpinJumpDownFallL", "SquatEnd", "SquatStart", "SquatWait", "SquatWalk", "SwimSurface",
-        "SwimWait", "TurnPoint", "Wait", "WaitCold", "Walk", "WallCatch", "WallCatchEnd",
-        "WallCatchEndFast", "WallJump", "WallSlideL"
+        "CarryFront", "CarryFrontThrow", "Damage", "DashBrake", "DashFast", "Fall", "FireRun", "GrabCeilSwing",
+        "GrabCeilWait", "HipDrop", "HipDropLand", "HipDropStart", "Jump", "Jump2", "Jump3", "JumpBack", "JumpBroad",
+        "JumpTurn", "Kick", "KoopaCapPunchL", "KoopaCapPunchR", "Land", "LandJump3", "PoleClimb", "PoleHandStandEnd",
+        "PoleHandStandStart", "PoleHandStandWait", "PoleWait", "Push", "Rolling", "Run",
+        "SlopeSlide", "SpinJumpDownFallL", "SquatEnd", "SquatStart", "SquatWait", "SquatWalk", "SwimSurface",
+        "SwimWait", "Turn", "Wait", "WaitCold", "Walk", "WallCatch", "WallCatchEnd", "WallCatchEndFast", "WallJump",
+        "WallSlideL"
     ],
 }
 

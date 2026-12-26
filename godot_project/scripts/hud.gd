@@ -15,6 +15,7 @@ const FLAG_STARS := 0x04
 const FLAG_POWER := 0x08
 const FLAG_KEYS := 0x10
 const FLAG_TIMER := 0x40
+const ACT_IN_CANNON := 0x00001371
 
 ## Um icone e um numero, que salta quando muda.
 class Counter extends HBoxContainer:
@@ -44,6 +45,8 @@ class Counter extends HBoxContainer:
 var pause := PauseMenu.new()
 ## Um menu ou dialogo do SM64 espera resposta
 var in_menu := false
+## A opcao marcada na ultima vez que o jogo perguntou se era para salvar
+var save_option := 0
 
 var _fade := ColorRect.new()
 var _play := Control.new()
@@ -54,6 +57,8 @@ var _red_coins := Counter.new(UiStyle.RED_COIN, 48, 36, "%d / 8")
 var _keys := Counter.new(UiStyle.KEY, 48, 36, "× %d")
 var _power := PowerMeter.new()
 var _timer := UiStyle.label("", 56)
+var _run_time := UiStyle.label("", 48)
+var _crosshair := Crosshair.new()
 var _banner := UiStyle.column(4)
 var _banner_tween: Tween
 var _dialog := DialogBox.new()
@@ -76,6 +81,7 @@ func _ready() -> void:
 	add_child(root)
 
 	root.add_child(UiStyle.fill(_play))
+	_play.add_child(UiStyle.fill(_crosshair))
 	var counters := UiStyle.column(6)
 	counters.position = Vector2(MARGIN, MARGIN - 8)
 	_play.add_child(counters)
@@ -97,6 +103,11 @@ func _ready() -> void:
 	root.add_child(UiStyle.fill(_fade))
 
 	root.add_child(_versus)
+	_run_time.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 24)
+	_run_time.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_run_time.offset_left = MARGIN
+	_run_time.hide()
+	root.add_child(_run_time)
 
 	_notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_notice_panel.add_child(_notice)
@@ -136,6 +147,16 @@ func toast(text: String, color := UiStyle.WHITE) -> void:
 	tween.tween_callback(panel.queue_free)
 
 
+## O cronometro do modo speedrun, em ticks de 30 Hz; negativo para esconder.
+func show_run_time(ticks: int, finished: bool) -> void:
+	_run_time.visible = ticks >= 0
+	if ticks < 0:
+		return
+	var seconds := ticks / 30
+	_run_time.text = "%d:%02d:%02d.%02d" % [seconds / 3600, seconds / 60 % 60, seconds % 60, ticks % 30 * 100 / 30]
+	_run_time.modulate = UiStyle.GOLD if finished else Color.WHITE
+
+
 func toggle_debug() -> void:
 	_debug_panel.visible = not _debug_panel.visible
 
@@ -161,6 +182,8 @@ func tick(runtime: SM64Runtime, session: Session, versus: Versus) -> void:
 	var ui := runtime.get_ui_state()
 
 	in_menu = ui.menu != SM64Runtime.MENU_NONE or ui.dialog_id >= 0
+	if ui.menu == SM64Runtime.MENU_SAVE:
+		save_option = ui.selection
 	_dialog.tick(runtime, ui)
 	pause.tick(runtime, ui)
 	_star_select.tick(runtime, ui)
@@ -175,6 +198,7 @@ func tick(runtime: SM64Runtime, session: Session, versus: Versus) -> void:
 	if not _play.visible:
 		return
 	_banner.visible = ui.dialog_id < 0
+	_crosshair.visible = _mario.action == ACT_IN_CANNON and _mario.action_state == 2
 	_players.tick(runtime, session, versus)
 	_coins.visible = flags & FLAG_COINS != 0
 	_coins.show_value(ui.coins)

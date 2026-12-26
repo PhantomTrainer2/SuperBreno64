@@ -14,11 +14,18 @@ const RIM_BY_MESH: Dictionary[StringName, Vector2] = {
 	&"Eyeball": Vector2.ZERO, &"Pupil": Vector2.ZERO,
 }
 
+## Partes do rosto, coladas umas nas outras: a reducao de detalhe com a distancia deforma
+## cada uma do seu jeito, e a pupila afunda no olho.
+const FULL_DETAIL: Array[String] = ["Eye", "Pupil", "Face", "Head"]
+const FULL_DETAIL_BIAS := 100.0
+
 static var _metal: ShaderMaterial
 static var _vanish: Dictionary[Texture2D, ShaderMaterial] = {}
 
 
 static func prepare(mesh: MeshInstance3D) -> void:
+	if FULL_DETAIL.any(func(part: String) -> bool: return String(mesh.name).contains(part)):
+		mesh.lod_bias = FULL_DETAIL_BIAS
 	var rim: Vector2 = RIM_BY_MESH.get(mesh.name, RIM)
 	for i in mesh.mesh.get_surface_count():
 		var material := mesh.mesh.surface_get_material(i) as BaseMaterial3D

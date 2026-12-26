@@ -6,7 +6,7 @@ from pathlib import Path
 
 changed = 0
 for path in Path(sys.argv[1]).rglob("*.png.import"):
-    if path.name.startswith(("detail_", "skin_", "water_")):
+    if path.name.startswith(("detail_", "skin_", "water_", "lava")):
         continue  # detail.py ja escolhe a compressao delas
     text = original = path.read_text(encoding="utf-8")
     normal = path.name.endswith("_normal.png.import")

@@ -9,11 +9,12 @@ const DELAY := 3.0
 const MAX_SNAPSHOTS := 30
 ## Mais longe que isto por tick foi um teleporte, nao um movimento.
 const MAX_STEP := 1.5
+const MAX_TURN := 1.8
 ## O mesmo para a camera, que gira longe do Mario
 const MAX_CAMERA_STEP := 3.0
 const NAME_HEIGHT := 2.05
 ## Fora de cena: entrando em um quadro, ou pego no esconde-esconde
-const ACT_DISAPPEARED := 0x00001300
+const HIDDEN_ACTIONS: Array[int] = [Versus.ACT_DISAPPEARED, 0x00001371] # e dentro do canhao
 
 var mario := MarioView.new()
 
@@ -99,7 +100,7 @@ func animate(delta: float, info: Dictionary) -> void:
 	# Salas diferentes do castelo nao se enxergam: a geometria da outra nem e desenhada
 	var same_room: bool = from.room == 0 or info.visible_room == 0 or from.room == info.visible_room
 	visible = from.valid and from.level_num == info.level_num and from.area_index == info.area_index and same_room \
-			and from.action != ACT_DISAPPEARED
+			and from.action not in HIDDEN_ACTIONS
 	if not from.valid:
 		return
 	var place := from.model_position as Vector3
@@ -111,7 +112,8 @@ func animate(delta: float, info: Dictionary) -> void:
 		if to.valid and to.level_num == from.level_num and to.area_index == from.area_index \
 				and place.distance_to(to.model_position) < MAX_STEP * ticks:
 			place = place.lerp(to.model_position, fraction)
-			turn = turn.slerp(to.rotation, fraction)
+			# Numa virada ele troca de lado de uma vez, e a animacao mostra o giro
+			turn = turn.slerp(to.rotation, fraction) if turn.angle_to(to.rotation) < MAX_TURN * ticks else to.rotation
 	transform = Transform3D(Basis(turn), place)
 	if visible:
 		# As plaquinhas ficam de pe mesmo com o Mario deitado ou de cabeca para baixo

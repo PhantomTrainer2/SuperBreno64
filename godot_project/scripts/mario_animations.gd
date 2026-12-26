@@ -6,14 +6,28 @@ class_name MarioAnimations
 ##   clip     nome da animacao; MOVE = andar/correr conforme a velocidade
 ##   speed    multiplicador de velocidade (padrao 1)
 ##   fade     duracao da transicao, em segundos (padrao DEFAULT_FADE)
+##   then     o que vem quando a animacao acaba antes da do SM64: outra animacao, MOVE,
+##            ou HOLD para ficar no ultimo quadro. O padrao esta em get_next().
+##   loop     repete uma animacao que nao foi feita para isso
 ##   offset   deslocamento do modelo, em metros, onde a origem das animacoes difere
-##   path     [de, ate, segundos]: percurso que o SM64 guarda na animacao, nao na posicao
-##   turn     giro do modelo, em graus
 ##   carry    os bracos seguram algo, com as pernas livres
-##   eyes     &"closed" para os olhos fechados
+##   eyes     segundos ate os olhos fecharem
+##
+## Sm64_<numero> sao as animacoes do proprio SM64 no esqueleto do Odyssey, para o que ele
+## nao tem (tools/smo/sm64_anims.py). Duram o mesmo que as do jogo.
 
 const MOVE := &"@move"
+const HOLD := &"@hold"
 const DEFAULT_FADE := 0.12
+## Para passar de uma animacao que acabou para a seguinte
+const NEXT_FADE := 0.16
+const SM64_PREFIX := "Sm64_"
+## Animacoes que comecam depois do inicio, em segundos: o preparo do soco do Odyssey
+## vira o Mario de costas por um instante, o que atrasa e estraga o combo do SM64.
+const STARTS: Dictionary[StringName, float] = {&"KoopaCapPunchL": 0.05, &"KoopaCapPunchR": 0.05}
+## O fim da queda, que vai e volta enquanto ele nao toca o chao
+const FALLING := &"FallLoop"
+const FALLING_FROM := 0.25
 
 const NO_OFFSET := Vector3.ZERO
 ## No SM64 a raiz fica no poste a 47 unidades do pe; no Odyssey, na altura das maos.
@@ -23,16 +37,15 @@ const ON_CEILING := Vector3(0, 1.6, 0)
 const HANDSTAND := Vector3(0, 1.05, 0)
 const SWIMMING := Vector3(0, -0.5, 0)
 const FLOATING := Vector3(0, -0.2, 0)
-## Voando, a origem do SM64 e o centro do corpo.
-const FLYING := Vector3(0, -0.46, 0)
 
 ## Acoes (include/sm64.h) em que a animacao do SM64 nao basta para decidir.
 const BY_ACTION := {
 	0x04000440: MOVE, # WALKING: inclui a ponta do pe e o inicio da corrida
 	0x0400044A: MOVE, # DECELERATING
-	0x04000445: {clip = &"DashBrake", fade = 0.08}, # BRAKING
-	0x00000443: {clip = &"DashBrake", fade = 0.08}, # TURNING_AROUND
-	0x00000444: {clip = &"TurnPoint", speed = 1.5, fade = 0.08}, # FINISH_TURNING_AROUND
+	0x04000445: {clip = &"DashBrake", fade = 0.08, then = HOLD}, # BRAKING
+	0x00000443: {clip = &"DashBrake", fade = 0.08, then = HOLD}, # TURNING_AROUND
+	# Comeca de costas, onde a derrapada terminou, e acaba de frente
+	0x00000444: {clip = &"Turn", fade = 0.0, then = MOVE}, # FINISH_TURNING_AROUND
 	0x000008A7: {clip = &"WallSlideL", fade = 0.08}, # AIR_HIT_WALL
 	0x03000886: {clip = &"WallJump", fade = 0.08}, # WALL_KICK_AIR
 	0x04808459: &"SquatWait", # CROUCH_SLIDE
@@ -44,29 +57,30 @@ const BY_ACTION := {
 ## Animacoes do SM64 (include/mario_animation_ids.h).
 const BY_ANIM := {
 	# Parado e olhando em volta
-	14: &"Wait", 48: &"DamageWait", 88: &"Fall", 94: &"Wait", 126: &"Wait", 194: &"Wait",
-	195: &"Wait", 196: &"Wait", 197: &"Wait", 186: &"DamageWait",
-	25: &"WaitCold", 26: &"WaitCold", 27: &"WaitCold",
-	29: &"Wait", 30: &"Wait", 31: &"Wait", 32: &"Wait", 33: &"Wait", 34: &"Wait", 39: &"GetShine",
-	54: &"Wait", 55: &"Wait", 56: &"Wait", 98: &"Wait", 99: &"Wait", 100: &"Wait",
+	14: &"Wait", 48: &"Sm64_48", 88: &"Sm64_88", 94: &"Sm64_94", 126: &"Sm64_126", 194: &"Wait",
+	195: &"Wait", 196: &"Wait", 197: &"Wait", 186: &"Sm64_186",
+	25: &"Sm64_25", 26: &"Sm64_26", 27: &"WaitCold",
+	29: &"Sm64_29", 30: &"Sm64_30", 31: &"Sm64_31", 32: &"Sm64_32", 33: &"Sm64_33", 34: &"Sm64_34", 39: &"Sm64_39",
+	54: &"Sm64_54", 55: &"Sm64_55", 56: &"Sm64_56", 98: &"Sm64_98", 99: &"Sm64_99", 100: &"Sm64_100",
 
 	# Dormir
-	129: &"Wait", 130: &"Wait", 131: &"Wait",
-	132: {clip = &"Snooze", fade = 0.4, eyes = &"closed"}, 133: {clip = &"Snooze", eyes = &"closed"},
-	134: {clip = &"Sleep", fade = 0.4, eyes = &"closed"}, 135: {clip = &"Sleep", eyes = &"closed"},
-	200: {clip = &"SquatEnd", fade = 0.3}, 201: {clip = &"SquatEnd", fade = 0.3},
+	129: &"Sm64_129", 130: &"Sm64_130", 131: &"Sm64_131",
+	132: {clip = &"Sm64_132", eyes = 1.2}, 133: {clip = &"Sm64_133", eyes = 0.0},
+	134: {clip = &"Sm64_134", eyes = 0.0}, 135: {clip = &"Sm64_135", eyes = 0.0},
+	200: {clip = &"Sm64_200", fade = 0.05}, 201: {clip = &"Sm64_201", fade = 0.05},
 
 	# Andar e correr
-	72: MOVE, 114: MOVE, 115: MOVE, 120: MOVE, 127: MOVE, 128: MOVE, 146: MOVE, 202: MOVE, 35: MOVE, 36: MOVE,
-	15: {clip = &"DashBrake", fade = 0.08}, 16: {clip = &"Wait", fade = 0.15},
-	188: {clip = &"DashBrake", fade = 0.08}, 189: {clip = &"TurnPoint", speed = 1.5, fade = 0.08},
-	108: &"Push", 119: &"Wait", 71: &"SquatWait", 109: &"SquatWait", 84: &"SquatWait", 74: &"SquatWait",
+	72: MOVE, 114: MOVE, 115: MOVE, 127: MOVE, 128: MOVE, 146: MOVE, 202: MOVE, 35: MOVE, 36: MOVE,
+	15: {clip = &"DashBrake", fade = 0.08, then = HOLD}, 16: {clip = &"Sm64_16", fade = 0.08},
+	188: {clip = &"DashBrake", fade = 0.08, then = HOLD}, 189: {clip = &"Turn", fade = 0.0, then = MOVE},
+	119: &"Sm64_119", 120: &"Sm64_120",
+	108: &"Push", 109: &"Sm64_109", 71: {clip = &"Sm64_71", fade = 0.08}, 84: &"Sm64_84", 74: &"Sm64_74",
 
 	# Pulos
 	77: {clip = &"Jump", fade = 0.08}, 80: {clip = &"Jump2", fade = 0.08}, 76: {clip = &"Jump2", fade = 0.08},
 	193: {clip = &"Jump3", fade = 0.08}, 208: {clip = &"Jump3", fade = 0.08},
-	4: {clip = &"JumpBack", fade = 0.08}, 191: {clip = &"JumpTurn", fade = 0.08},
-	19: {clip = &"JumpBroad", fade = 0.08}, 20: {clip = &"JumpBroad", fade = 0.08},
+	4: {clip = &"JumpBack", fade = 0.08}, 191: {clip = &"JumpTurn", speed = 1.25, fade = 0.05},
+	19: {clip = &"JumpBroad", speed = 0.6, fade = 0.08, then = FALLING}, 20: {clip = &"JumpBroad", speed = 0.6, fade = 0.08, then = FALLING},
 	203: {clip = &"WallJump", fade = 0.08}, 204: {clip = &"WallSlideL", fade = 0.08},
 	86: &"Fall", 144: &"Fall", 83: &"Fall", 169: &"Fall",
 	73: {clip = &"Rolling", fade = 0.08}, 81: {clip = &"Rolling", fade = 0.08}, 111: {clip = &"Rolling", fade = 0.08},
@@ -79,79 +93,74 @@ const BY_ANIM := {
 	17: {clip = &"SquatWait", fade = 0.1}, 18: {clip = &"SquatWait", fade = 0.1},
 
 	# Agachar e engatinhar
-	151: {clip = &"SquatStart", fade = 0.08}, 152: &"SquatWait", 150: &"SquatEnd",
+	151: {clip = &"SquatStart", fade = 0.08, then = &"SquatWait"}, 152: &"SquatWait", 150: &"SquatEnd",
 	153: {clip = &"SquatWalk", speed = 1.2}, 154: &"SquatWait", 155: &"SquatWait",
 
 	# Bundada, mergulho e escorregoes
-	59: {clip = &"HipDropStart", speed = 1.4, fade = 0.08}, 60: {clip = &"HipDropStart", speed = 1.4, fade = 0.08},
-	61: {clip = &"HipDrop", fade = 0.08}, 58: {clip = &"HipDropLand", fade = 0.05},
-	136: {clip = &"HeadSlidingStart", fade = 0.1}, 137: {clip = &"HeadSlidingStart", fade = 0.1},
-	21: &"HeadSliding", 44: {clip = &"HeadSliding", fade = 0.1}, 90: {clip = &"SquatEnd", speed = 0.5, fade = 0.15},
-	138: &"DamageLand", 140: {clip = &"Slide", fade = 0.08}, 141: &"SquatWait",
-	142: &"SlopeSlide", 143: {clip = &"SquatEnd", speed = 0.7}, 145: &"SlopeSlide",
+	59: {clip = &"HipDropStart", speed = 0.75, fade = 0.05, then = &"HipDrop"},
+	60: {clip = &"HipDropStart", speed = 1.1, fade = 0.05, then = &"HipDrop"},
+	61: {clip = &"HipDrop", fade = 0.05, then = HOLD}, 58: {clip = &"HipDropLand", fade = 0.03, then = HOLD},
+	136: {clip = &"Sm64_136", fade = 0.06}, 137: {clip = &"Sm64_137", fade = 0.06},
+	21: &"Sm64_21", 44: {clip = &"Sm64_44", fade = 0.08}, 90: {clip = &"Sm64_90", fade = 0.08},
+	138: {clip = &"Sm64_138", fade = 0.06}, 140: {clip = &"Sm64_140", fade = 0.06}, 141: {clip = &"Sm64_141", fade = 0.08},
+	142: &"SlopeSlide", 143: {clip = &"Sm64_143", fade = 0.08}, 145: &"SlopeSlide",
 
 	# Golpes
-	103: {clip = &"KoopaCapPunchL", fade = 0.05}, 105: {clip = &"KoopaCapPunchL", fade = 0.05},
-	104: {clip = &"KoopaCapPunchR", fade = 0.05}, 106: {clip = &"KoopaCapPunchR", fade = 0.05},
-	102: {clip = &"Kick", fade = 0.05}, 79: {clip = &"Kick", fade = 0.05},
-	113: {clip = &"SpinGroundL", fade = 0.08},
+	103: {clip = &"KoopaCapPunchL", fade = 0.04}, 105: {clip = &"KoopaCapPunchL", fade = 0.04},
+	104: {clip = &"KoopaCapPunchR", fade = 0.04}, 106: {clip = &"KoopaCapPunchR", fade = 0.04},
+	102: {clip = &"Sm64_102", fade = 0.04}, 79: {clip = &"Kick", fade = 0.04},
+	113: {clip = &"Sm64_113", fade = 0.06},
 
 	# Carregar e arremessar
-	22: {clip = MOVE, carry = true}, 23: {clip = MOVE, carry = true}, 24: {clip = MOVE, carry = true}, 63: &"CarryFront", 64: &"CarryFront", 65: &"CarryFront",
-	66: &"CarryFront", 67: &"CarryFront", 68: &"CarryFront", 69: &"SlopeSlide", 70: &"CarryFront", 139: &"CarryFront",
-	82: {clip = &"CarryFrontThrow", fade = 0.05}, 101: {clip = &"CarryFrontThrow", fade = 0.05},
-	185: {clip = &"CarryFrontThrow", fade = 0.05}, 107: &"CarryFrontStart", 110: {clip = &"CarryFrontStart", speed = -1.0},
-	89: &"CarryFrontStart", 125: &"CarryFront", 187: {clip = MOVE, carry = true},
-	181: &"CarryFrontStart", 182: &"CarryFront", 184: &"CarryFront", 183: &"CarryFrontThrow",
+	22: {clip = MOVE, carry = true}, 23: {clip = MOVE, carry = true}, 24: {clip = MOVE, carry = true}, 187: {clip = MOVE, carry = true},
+	63: &"CarryFront", 125: &"CarryFront", 64: &"Sm64_64", 65: &"Sm64_65", 66: &"Sm64_66", 67: &"Sm64_67", 68: &"Sm64_68",
+	69: &"Sm64_69", 70: &"Sm64_70", 139: &"Sm64_139",
+	82: {clip = &"CarryFrontThrow", fade = 0.05}, 101: {clip = &"Sm64_101", fade = 0.05}, 185: {clip = &"Sm64_185", fade = 0.05},
+	107: &"Sm64_107", 110: &"Sm64_110", 89: &"Sm64_89",
+	181: &"Sm64_181", 182: &"Sm64_182", 184: &"Sm64_184", 183: {clip = &"Sm64_183", fade = 0.05},
 
 	# Beirada: nos dois jogos a origem e o alto da beirada
 	51: &"WallCatch", 0: {clip = &"WallCatchEnd", speed = 0.75, fade = 0.08},
 	52: {clip = &"WallCatchEndFast", fade = 0.08}, 28: {clip = &"WallCatch", fade = 0.15},
 
-	# Teto, postes e arvores
-	53: {clip = &"GrabCeilWait", offset = ON_CEILING}, 92: {clip = &"GrabCeilSwing", speed = 2.0, offset = ON_CEILING},
-	93: {clip = &"GrabCeilSwing", speed = 2.0, offset = ON_CEILING}, 43: {clip = &"GrabCeilWait", offset = ON_CEILING},
+	# Teto (198 e 199 tem nome de bananeira, mas sao a espera pendurado), postes e arvores
+	53: {clip = &"GrabCeilWait", offset = ON_CEILING, fade = 0.05}, 198: {clip = &"GrabCeilWait", offset = ON_CEILING},
+	199: {clip = &"GrabCeilWait", offset = ON_CEILING}, 43: {clip = &"GrabCeilWait", offset = ON_CEILING},
+	92: {clip = &"GrabCeilSwing", speed = 1.54, loop = true, offset = ON_CEILING},
+	93: {clip = &"GrabCeilSwing", speed = 1.54, loop = true, offset = ON_CEILING},
 	5: {clip = &"PoleClimb", offset = Vector3(0, 0.25, 0.04)},
 	6: {clip = &"PoleWait", offset = ON_POLE, fade = 0.08}, 7: {clip = &"PoleWait", offset = ON_POLE, fade = 0.08},
 	8: {clip = &"PoleWait", offset = ON_POLE, fade = 0.08}, 13: {clip = &"PoleWait", offset = ON_POLE},
-	9: {clip = &"PoleHandStandWait", offset = HANDSTAND}, 198: {clip = &"PoleHandStandWait", offset = HANDSTAND},
-	199: {clip = &"PoleHandStandWait", offset = HANDSTAND},
-	11: {clip = &"PoleHandStandStart", offset = HANDSTAND}, 12: {clip = &"PoleHandStandStart", offset = HANDSTAND},
-	10: {clip = &"Jump3", offset = HANDSTAND, fade = 0.08},
+	9: {clip = &"PoleHandStandWait", offset = HANDSTAND},
+	11: {clip = &"PoleHandStandStart", offset = HANDSTAND, then = &"PoleHandStandWait"},
+	12: {clip = &"PoleHandStandEnd", offset = HANDSTAND, then = HOLD},
+	10: {clip = &"Sm64_10", fade = 0.05},
 
 	# Agua
-	178: {clip = &"SwimWait", offset = FLOATING}, 164: {clip = &"SwimWait", offset = FLOATING},
-	173: {clip = &"SwimWait", offset = FLOATING, fade = 0.15}, 162: {clip = &"SwimWait", offset = FLOATING, fade = 0.15},
-	170: {clip = &"SwimSurface", speed = 1.4, offset = SWIMMING}, 171: {clip = &"SwimSurface", speed = 1.4, offset = SWIMMING},
-	172: {clip = &"SwimSurface", speed = 1.8, offset = SWIMMING}, 159: {clip = &"SwimSurface", offset = SWIMMING},
-	160: {clip = &"SwimSurface", offset = SWIMMING}, 161: {clip = &"SwimSurface", speed = 1.8, offset = SWIMMING},
-	163: {clip = &"SwimWait", offset = FLOATING}, 174: {clip = &"SwimWait", offset = FLOATING},
-	175: {clip = &"SwimWait", offset = FLOATING}, 176: {clip = &"SwimWait", offset = FLOATING},
-	177: {clip = &"SwimWait", offset = FLOATING},
-	158: {clip = &"DamageSwim", offset = FLOATING}, 168: {clip = &"DamageSwim", offset = FLOATING},
-	165: {clip = &"DamageSwim", offset = FLOATING}, 166: {clip = &"DamageSwim", offset = FLOATING, eyes = &"closed"},
-	167: {clip = &"DamageSwim", offset = FLOATING, eyes = &"closed"},
-	179: {clip = &"GetShine", offset = FLOATING}, 180: {clip = &"SwimWait", offset = FLOATING},
+	178: {clip = &"SwimWait", offset = FLOATING}, 172: {clip = &"SwimSurface", speed = 1.8, offset = SWIMMING},
+	170: &"Sm64_170", 171: &"Sm64_171", 173: &"Sm64_173", 159: &"Sm64_159", 160: &"Sm64_160", 161: &"Sm64_161",
+	162: &"Sm64_162", 163: &"Sm64_163", 164: &"Sm64_164", 174: &"Sm64_174", 175: &"Sm64_175", 176: &"Sm64_176",
+	177: &"Sm64_177", 158: &"Sm64_158", 168: &"Sm64_168",
+	165: &"Sm64_165", 166: {clip = &"Sm64_166", eyes = 0.0}, 167: {clip = &"Sm64_167", eyes = 0.0},
+	179: &"Sm64_179", 180: &"Sm64_180",
 
 	# Dano e morte
-	2: {clip = &"Damage", fade = 0.05}, 45: {clip = &"Damage", fade = 0.05}, 116: {clip = &"Damage", fade = 0.05},
-	117: {clip = &"Damage", fade = 0.05}, 123: {clip = &"DamageLand", fade = 0.08}, 124: {clip = &"DamageLand", fade = 0.08},
-	121: {clip = &"Damage", fade = 0.05}, 122: {clip = &"Damage", fade = 0.05}, 41: &"FireRun", 40: &"DamageLand",
-	57: &"HeadSliding", 62: &"SlopeSlide", 85: &"Wait",
-	1: {clip = &"DeadFall", fade = 0.15}, 3: {clip = &"DeadFall", eyes = &"closed"},
-	46: {clip = &"HeadSliding", speed = 0.3, eyes = &"closed"}, 47: {clip = &"DeadFall", fade = 0.15, eyes = &"closed"},
-	50: {clip = &"DeadFall", fade = 0.15}, 118: {clip = &"DamageWait", eyes = &"closed"},
+	2: {clip = &"Damage", fade = 0.05}, 45: {clip = &"Damage", fade = 0.05},
+	116: {clip = &"Sm64_116", fade = 0.05}, 117: {clip = &"Sm64_117", fade = 0.05},
+	123: {clip = &"Sm64_123", fade = 0.05}, 124: {clip = &"Sm64_124", fade = 0.05},
+	121: {clip = &"Sm64_121", fade = 0.05}, 122: {clip = &"Sm64_122", fade = 0.05}, 41: &"FireRun", 40: &"Sm64_40",
+	57: &"Sm64_57", 62: &"Sm64_62", 85: &"Sm64_85",
+	1: &"Sm64_1", 3: {clip = &"Sm64_3", eyes = 1.2}, 46: {clip = &"Sm64_46", eyes = 1.0},
+	47: {clip = &"Sm64_47", eyes = 2.0}, 50: {clip = &"Sm64_50", eyes = 2.6}, 118: {clip = &"Sm64_118", eyes = 2.4},
 
 	# Voo
-	42: {clip = &"HeadSliding", offset = FLYING}, 91: {clip = &"HeadSliding", offset = FLYING},
+	42: &"Sm64_42", 91: {clip = &"Sm64_91", fade = 0.05},
 
-	# Portas: o percurso esta na animacao do SM64, com a posicao do Mario parada
-	95: {clip = MOVE, path = [Vector3(0, 0, -1.1), Vector3(0, 0, 3.0), 2.0]},
-	96: {clip = MOVE, path = [Vector3(0, 0, 0.9), Vector3(0, 0, -3.0), 1.67], turn = 180.0},
-	97: {clip = &"CarryFrontStart", offset = Vector3(0, 0, -1.1)}, 49: &"GetShine",
+	# Portas: o jogo leva o Mario pelo percurso da animacao
+	95: {clip = &"Sm64_95", fade = 0.05}, 96: {clip = &"Sm64_96", fade = 0.05}, 97: &"Sm64_97", 49: &"Sm64_49",
 
 	# Estrelas
-	205: &"GetShine", 206: &"Wait", 156: &"GetShine", 157: &"Wait", 37: &"GetShine", 38: &"GetShine",
+	205: &"Sm64_205", 206: &"Sm64_206", 156: &"Sm64_156", 157: &"Sm64_157", 37: &"Sm64_37", 38: &"Sm64_38",
 }
 
 # Bits de m->action
@@ -182,12 +191,26 @@ static func get_fallback(action: int) -> Variant:
 	return &"Wait"
 
 
+## O que mostrar quando a animacao da entrada acaba e o SM64 segue no mesmo estado, para
+## o Mario nunca congelar na ultima pose.
+static func get_next(entry: Dictionary, clip: StringName, action: int, speed: float) -> StringName:
+	if clip == &"Fall":
+		return FALLING
+	if entry.has("then"):
+		return entry.then
+	if String(entry.clip).begins_with(SM64_PREFIX):
+		return HOLD
+	if action & _FLAG_AIR or String(entry.clip).contains("Jump") and not String(entry.clip).begins_with("Land"):
+		return &"Fall"
+	return MOVE if speed > 1.0 and action & _FLAG_MOVING else &"Wait"
+
+
 ## Todas as animacoes citadas, sem repetir.
 static func get_clips() -> Array[StringName]:
-	var clips: Array[StringName] = [&"Wait", &"Fall", &"SwimWait"]
+	var clips: Array[StringName] = [&"Wait", &"Fall", &"SwimWait", FALLING]
 	for table: Dictionary in [BY_ACTION, BY_ANIM]:
 		for entry: Variant in table.values():
-			var clip: StringName = entry if entry is StringName else entry.clip
-			if clip != MOVE and not clips.has(clip):
-				clips.append(clip)
+			for clip: StringName in [entry] if entry is StringName else [entry.clip, entry.get("then", HOLD)]:
+				if clip != MOVE and clip != HOLD and not clips.has(clip):
+					clips.append(clip)
 	return clips

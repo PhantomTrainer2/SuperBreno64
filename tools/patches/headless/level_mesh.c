@@ -12,10 +12,14 @@
 #include "engine/math_util.h"
 #include "engine/surface_load.h"
 #include "game/area.h"
+#include "game/geo_misc.h"
+#include "game/level_update.h"
 #include "game/moving_texture.h"
 #include "game/object_helpers.h"
 #include "game/object_list_processor.h"
 #include "game/paintings.h"
+#include "game/rendering_graph_node.h"
+#include "game/save_file.h"
 
 #include "headless_internal.h"
 
@@ -107,6 +111,7 @@ struct DrawEntry {
     s16 room;
     u8 painting; // Index in sPaintings + 1
     f32 scroll;
+    const u8 *envMap; // Texture that reflects the surroundings, or NULL
 };
 
 struct LoadedVertex {
@@ -514,27 +519,83 @@ static void queue_painting(struct GraphNodeGenerated *node, Mat4 parent, s16 roo
     if (entry != NULL && added != NULL) {
         *added = painting;
         entry->painting = sPaintings.count;
+        if (painting->textureType == PAINTING_ENV_MAP) {
+            entry->envMap = segmented_to_virtual(((u8 **) segmented_to_virtual(painting->textureArray))[0]);
+        }
     }
+}
+
+// The liquid metal and the Dire, Dire Docks portal: their list at rest has no texture, which
+// the game only loads for the ripples that never stop. See painting_ripple_env_mapped().
+static void set_env_map(const u8 *texture) {
+    static const Gfx combine[] = { gsDPSetCombineMode(G_CC_DECALRGB, G_CC_DECALRGB) };
+    sState.geometryMode |= G_LIGHTING | G_TEXTURE_GEN;
+    sState.combine[0] = (u32) combine[0].words.w0 & 0xFFFFFF;
+    sState.combine[1] = (u32) combine[0].words.w1;
+    sState.loaded[0].addr = texture;
+    sState.loaded[0].size = 32 * 32 * 2;
+    sState.tileFmt = G_IM_FMT_RGBA;
+    sState.tileSiz = G_IM_SIZ_16b;
+    sState.tileCms = sState.tileCmt = G_TX_WRAP;
+    sState.uls = sState.ult = 0;
+    sState.lrs = sState.lrt = 31 << G_TEXTURE_IMAGE_FRAC;
+}
+
+// The light in the lobby that hints at the Tower of the Wing Cap
+static bool shows_castle_light(void) {
+    return gCurrLevelNum == LEVEL_CASTLE && gHudDisplay.stars >= 10
+           && !(save_file_get_flags() & SAVE_FLAG_HAVE_WING_CAP);
+}
+
+bool level_mesh_is_geometry(const struct GraphNodeGenerated *node) {
+    const GraphNodeFunc func = node->fnNode.func;
+    return func == (GraphNodeFunc) geo_movtex_draw_nocolor || func == (GraphNodeFunc) geo_movtex_draw_colored
+           || func == (GraphNodeFunc) geo_movtex_draw_colored_no_update
+           || func == (GraphNodeFunc) geo_movtex_draw_colored_2_no_update
+           || func == (GraphNodeFunc) geo_exec_flying_carpet_create;
+}
+
+Gfx *level_mesh_generate(const struct GraphNodeGenerated *node, f32 *scroll) {
+    Mat4 identity;
+    mtxf_identity(identity);
+    // The carpet reads the object it is part of, and notes who is on it
+    struct GraphNodeObject *object = gCurGraphNodeObject;
+    const s8 carpet = gFlyingCarpetState;
+    if (node->fnNode.func == (GraphNodeFunc) geo_exec_flying_carpet_create) {
+        if (gMarioObject == NULL) {
+            return NULL;
+        }
+        gCurGraphNodeObject = &gMarioObject->header.gfx;
+    } else {
+        *scroll = headless_moving_texture_speed(node->parameter, node->fnNode.func) / 1024.0f;
+    }
+    // Equal counters keep the textures where they are
+    const s16 counter = gMovtexCounterPrev;
+    gMovtexCounterPrev = gMovtexCounter;
+    Gfx *list = node->fnNode.func(GEO_CONTEXT_RENDER, (struct GraphNode *) &node->fnNode.node, identity);
+    gMovtexCounterPrev = counter;
+    gCurGraphNodeObject = object;
+    gFlyingCarpetState = carpet;
+    return list;
 }
 
 // Waterfalls, lava and quicksand: the game rebuilds their vertices every frame to
 // scroll the texture. Water is described by the water boxes instead.
 static void queue_moving_texture(struct GraphNodeGenerated *node, Mat4 mtx, s16 room) {
     const GraphNodeFunc func = node->fnNode.func;
-    if (func != (GraphNodeFunc) geo_movtex_draw_nocolor && func != (GraphNodeFunc) geo_movtex_draw_colored
-        && func != (GraphNodeFunc) geo_movtex_draw_colored_no_update
-        && func != (GraphNodeFunc) geo_movtex_draw_colored_2_no_update) {
+    if (func == (GraphNodeFunc) geo_exec_inside_castle_light) {
+        Gfx *light = func(GEO_CONTEXT_RENDER, &node->fnNode.node, mtx); // Also sets the layer
+        queue_display_list(&node->fnNode.node, light, mtx, room);
         return;
     }
-    // Equal counters keep the textures where they are
-    const s16 counter = gMovtexCounterPrev;
-    gMovtexCounterPrev = gMovtexCounter;
-    Gfx *list = func(GEO_CONTEXT_RENDER, &node->fnNode.node, mtx);
-    gMovtexCounterPrev = counter;
-
+    if (!level_mesh_is_geometry(node)) {
+        return;
+    }
+    f32 scroll = 0.0f;
+    Gfx *list = level_mesh_generate(node, &scroll);
     struct DrawEntry *entry = queue_display_list(&node->fnNode.node, list, mtx, room);
     if (entry != NULL) {
-        entry->scroll = headless_moving_texture_speed(node->parameter, func) / 1024.0f;
+        entry->scroll = scroll;
     }
 }
 
@@ -679,6 +740,10 @@ static void begin_visual_mesh(void) {
     sState.numLights = 1;
     memset(sState.lights[0].col, 255, 3);
     memset(sState.lights[1].col, 127, 3);
+    // Without its own combiner a part takes the color of its light, not white
+    static const Gfx combine[] = { gsDPSetCombineMode(G_CC_SHADE, G_CC_SHADE) };
+    sState.combine[0] = (u32) combine[0].words.w0 & 0xFFFFFF;
+    sState.combine[1] = (u32) combine[0].words.w1;
 }
 
 static void build_visual_mesh(struct GraphNode *root) {
@@ -703,6 +768,15 @@ static void build_visual_mesh(struct GraphNode *root) {
                 sState.room = entries[i].room;
                 sState.painting = entries[i].painting;
                 sState.scroll = entries[i].scroll;
+                if (entries[i].envMap != NULL) {
+                    const u32 mode = sState.geometryMode;
+                    const u32 combine[2] = { sState.combine[0], sState.combine[1] };
+                    set_env_map(entries[i].envMap);
+                    run_display_list(entries[i].displayList, 0);
+                    sState.geometryMode = mode;
+                    memcpy(sState.combine, combine, sizeof(combine));
+                    continue;
+                }
                 run_display_list(entries[i].displayList, 0);
             }
         }
@@ -778,6 +852,7 @@ struct AreaKey {
     const void *root;
     const void *terrain;
     s32 levelNum;
+    s32 light; // shows_castle_light(), which can change without leaving the castle
 };
 
 static struct AreaKey sAreaKey;
@@ -792,6 +867,7 @@ void level_mesh_update(void) {
         key.root = gCurrentArea->unk04;
         key.terrain = gCurrentArea->terrainData;
         key.levelNum = gCurrLevelNum;
+        key.light = shows_castle_light();
     }
     if (memcmp(&key, &sAreaKey, sizeof(key)) != 0) {
         sAreaKey = key;
@@ -828,7 +904,8 @@ static bool sets_own_state(const Gfx *cmd) {
     }
 }
 
-void level_mesh_get_lists(const Gfx *const *lists, s32 count, s16 layer, SM64LevelMesh *out) {
+void level_mesh_get_lists(const Gfx *const *lists, s32 count, s16 layer, f32 scroll,
+                          SM64LevelMesh *out) {
     // Shares the arrays with the area, which has to be extracted again if needed
     sDirty = true;
     begin_visual_mesh();
@@ -838,6 +915,7 @@ void level_mesh_get_lists(const Gfx *const *lists, s32 count, s16 layer, SM64Lev
     }
     for (s32 i = first; i >= 0; i--) {
         sState.silent = i > 0;
+        sState.scroll = i > 0 ? 0.0f : scroll;
         sState.layer = layer;
         sState.mtxDepth = 0;
         mtxf_identity(sState.mtx[0]);

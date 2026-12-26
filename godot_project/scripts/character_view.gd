@@ -16,6 +16,9 @@ class Actor:
 	var model_id := -1
 	var bodies: Dictionary[StringName, MeshInstance3D] = {}
 	var blink := 0.0
+	## Quadro da animacao do SM64 nos dois ultimos ticks, e o tick em que foi lido
+	var frames := Vector2.ZERO
+	var tick := -1
 
 
 var batch := -1
@@ -46,8 +49,38 @@ func get_slots() -> Array:
 	return _by_slot.keys()
 
 
+func get_facing(slot: int) -> Basis:
+	return _by_slot[slot].root.global_basis.orthonormalized() if _by_slot.has(slot) else Basis.IDENTITY
+
+
 func get_clip(slot: int) -> StringName:
 	return _by_slot[slot].clip if _by_slot.has(slot) else &""
+
+
+## Montar um modelo leva alguns milissegundos: no maximo uma leva por quadro.
+const BUDGET_USEC := 4000
+
+static var _frame_started := 0
+static var _waiting := false
+static var _was_waiting := false
+
+
+static func start_frame() -> void:
+	_frame_started = Time.get_ticks_usec()
+	_was_waiting = _waiting
+	_waiting = false
+
+
+## Ainda ha personagens da fase por montar?
+static func is_busy() -> bool:
+	return _waiting or _was_waiting
+
+
+func get_models() -> Array[String]:
+	var models: Array[String] = [MODEL_PATH % _info.model]
+	if _info.has("attached"):
+		models.append(MODEL_PATH % _info.attached[0])
+	return models
 
 
 func update(fraction: float, delta: float) -> void:
@@ -59,17 +92,20 @@ func update(fraction: float, delta: float) -> void:
 		for object: Dictionary in _runtime.get_batch_objects(batch, fraction):
 			var actor: Actor = _by_slot.get(object.slot)
 			if actor == null:
+				if _free.is_empty() and Time.get_ticks_usec() - _frame_started > BUDGET_USEC:
+					_waiting = true
+					continue
 				actor = _take()
 				_by_slot[object.slot] = actor
 			actor.used = true
-			_pose(actor, object, delta)
+			_pose(actor, object, fraction, delta)
 	for slot: int in _by_slot.keys():
 		if not _by_slot[slot].used:
 			_release(_by_slot[slot])
 			_by_slot.erase(slot)
 
 
-func _pose(actor: Actor, object: Dictionary, delta: float) -> void:
+func _pose(actor: Actor, object: Dictionary, fraction: float, delta: float) -> void:
 	var place: Transform3D = object.transform
 	var size: float = place.basis.get_scale().y * _info.scale
 	if object.held:
@@ -80,9 +116,16 @@ func _pose(actor: Actor, object: Dictionary, delta: float) -> void:
 	object.size = size
 	var next: Array = _info.clips.call(object)
 	actor.players[0].speed_scale = next[1]
-	if next[0] != actor.clip:
+	var player := actor.players[0]
+	var changed: bool = next[0] != actor.clip
+	if changed:
 		actor.clip = next[0]
-		actor.players[0].play(next[0], FADE)
+		player.play(next[0], FADE)
+	elif next.size() == 2 and Characters.AFTER.has(actor.clip) and player.current_animation == "" \
+			and player.has_animation(Characters.AFTER[actor.clip]):
+		player.play(Characters.AFTER[actor.clip], FADE)
+	if next.size() > 2:
+		_follow(actor, object.anim_frame, fraction, changed)
 
 	if actor.model_id != object.model_id:
 		actor.model_id = object.model_id
@@ -92,6 +135,22 @@ func _pose(actor: Actor, object: Dictionary, delta: float) -> void:
 				actor.bodies[body].visible = object.model_id in bodies[body]
 	if _id == &"goomba":
 		_blink(actor, object, delta)
+
+
+## Poe a animacao no quadro em que a do SM64 esta, mesmo quando ela volta para tras.
+func _follow(actor: Actor, frame: int, fraction: float, changed: bool) -> void:
+	var tick := Engine.get_physics_frames()
+	if changed:
+		actor.frames = Vector2(frame, frame)
+	elif tick != actor.tick:
+		# Recomecou: nao passa por todos os quadros de tras para a frente
+		var jumped := absf(frame - actor.frames.y) > 4.0
+		actor.frames = Vector2(maxf(frame - 1.0, 0.0) if jumped else actor.frames.y, frame)
+	actor.tick = tick
+	var player := actor.players[0]
+	if player.current_animation == "":
+		player.play(actor.clip)
+	player.seek(minf(lerpf(actor.frames.x, actor.frames.y, fraction) / 30.0, player.current_animation_length - 0.001))
 
 
 func _blink(actor: Actor, object: Dictionary, delta: float) -> void:
@@ -124,6 +183,10 @@ func _take() -> Actor:
 	actor.root.show()
 	for player in actor.players:
 		player.active = true
+		if player.has_animation(&"Wait"):
+			AnimationBase.apply(player, &"Wait")
+	if _info.has("make"):
+		_info.make.call(actor.players[0])
 	actor.clip = &""
 	actor.model_id = -1
 	actor.blink = randf_range(0.5, 4.0)

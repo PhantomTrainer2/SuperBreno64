@@ -18,6 +18,7 @@
 	X(get_objects)             \
 	X(get_behavior_name)       \
 	X(get_draw_mesh)           \
+	X(add_model_meshes)        \
 	X(get_object_draws)        \
 	X(get_object_shadows)      \
 	X(get_paintings)           \
@@ -34,6 +35,8 @@
 	X(set_rivals)              \
 	X(take_hits)               \
 	X(receive_hit)             \
+	X(give_cap)                \
+	X(set_moon_jump)           \
 	X(warp)                    \
 	X(place_mario)             \
 	X(get_level_info)          \

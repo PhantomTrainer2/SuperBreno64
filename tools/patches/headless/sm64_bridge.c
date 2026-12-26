@@ -102,6 +102,8 @@ void send_display_list(UNUSED struct SPTask *spTask) {
 
 enum BridgeState { BRIDGE_UNUSED, BRIDGE_RUNNING, BRIDGE_STOPPED, BRIDGE_SHUT_DOWN };
 
+// Where Mario's head points, as the renderer last drew him
+static Vec3f sMarioUp = { 0.0f, 1.0f, 0.0f };
 static enum BridgeState sState = BRIDGE_UNUSED;
 static void *sMainPool = NULL;
 
@@ -322,6 +324,7 @@ int32_t sm64_bridge_step_frame(void) {
         return SM64_BRIDGE_ERR_NOT_INITIALIZED;
     }
     object_draws_begin_frame();
+    vec3f_set(sMarioUp, 0.0f, 1.0f, 0.0f);
     if (!headless_run_guarded(step_game)) {
         sState = BRIDGE_STOPPED;
         return headless_error_code();
@@ -364,6 +367,12 @@ int32_t sm64_bridge_read_audio(int16_t *out, int32_t max_frames) {
 
 // Snapshots. Once stopped, the last simulated state can still be read.
 
+
+void headless_on_mario_matrix(Mat4 mtx) {
+    vec3f_copy(sMarioUp, mtx[1]);
+    vec3f_normalize(sMarioUp);
+}
+
 static bool has_state(void) {
     return sState == BRIDGE_RUNNING || sState == BRIDGE_STOPPED;
 }
@@ -404,6 +413,9 @@ int32_t sm64_bridge_get_mario_state(SM64MarioSnapshot *out) {
     out->invinc_timer = m->invincTimer;
     memcpy(out->gfx_pos, gfx->pos, sizeof(out->gfx_pos));
     memcpy(out->gfx_angle, gfx->angle, sizeof(out->gfx_angle));
+
+    memcpy(out->up, sMarioUp, sizeof(out->up));
+    out->visible = (gfx->node.flags & GRAPH_RENDER_ACTIVE) != 0;
 
     // Same query the game makes to place Mario's shadow
     struct FloorGeometry *floor = NULL;
@@ -518,6 +530,13 @@ int32_t sm64_bridge_get_object_shadows(SM64ObjectShadow *out_buf, int32_t max_co
     return gCurrentArea != NULL ? object_shadows_get(out_buf, max_count) : 0;
 }
 
+int32_t sm64_bridge_add_model_meshes(void) {
+    if (!has_state()) {
+        return SM64_BRIDGE_ERR_NOT_INITIALIZED;
+    }
+    return gCurrentArea != NULL ? object_draws_add_models() : 0;
+}
+
 int32_t sm64_bridge_get_draw_mesh(int32_t mesh_id, SM64LevelMesh *out) {
     if (out == NULL) {
         return SM64_BRIDGE_ERR_INVALID_ARG;
@@ -598,6 +617,24 @@ static s32 find_model_id(const struct GraphNode *model) {
     return -1;
 }
 
+// The game keeps the number of the animation only for Mario; for the others it is the place
+// of the current one in their table. The tables have no size, and the longest has 27.
+static s32 find_anim_id(const struct Object *obj) {
+    const struct Animation *current = obj->header.gfx.unk38.curAnim;
+    if (current == NULL) {
+        return -1;
+    }
+    if (obj != gMarioObject && obj->oAnimations != NULL) {
+        struct Animation **table = segmented_to_virtual(obj->oAnimations);
+        for (s32 i = 0; i < 27; i++) {
+            if (segmented_to_virtual(table[i]) == current) {
+                return i;
+            }
+        }
+    }
+    return obj->header.gfx.unk38.animID;
+}
+
 int32_t sm64_bridge_get_objects(SM64ObjectSnapshot *out_buf, int32_t max_count) {
     if (max_count < 0) {
         return SM64_BRIDGE_ERR_INVALID_ARG;
@@ -622,7 +659,7 @@ int32_t sm64_bridge_get_objects(SM64ObjectSnapshot *out_buf, int32_t max_count) 
             memcpy(out->rot, gfx->angle, sizeof(out->rot));
             memcpy(out->scale, gfx->scale, sizeof(out->scale));
             out->active_flags = obj->activeFlags;
-            out->anim_id = gfx->unk38.curAnim != NULL ? gfx->unk38.animID : -1;
+            out->anim_id = find_anim_id(obj);
             out->anim_frame = gfx->unk38.animFrame;
             out->model_id = find_model_id(gfx->sharedChild);
             out->action = obj->oAction;
@@ -652,6 +689,10 @@ int32_t sm64_bridge_get_water_boxes(SM64WaterBox *out_buf, int32_t max_count) {
     for (s32 i = 0; i < count && out_buf != NULL && i < max_count; i++, p += 6) {
         out_buf[i].id = p[0];
         out_buf[i].kind = p[0] < 50 ? SM64_WATER_NORMAL : p[0] % 10 == 0 ? SM64_WATER_GAS : SM64_WATER_MIST;
+        // The box in the volcano is there for the lava that geo_movtex_draw_water_regions() draws
+        if (gCurrLevelNum == LEVEL_LLL && out_buf[i].kind == SM64_WATER_NORMAL) {
+            out_buf[i].kind = SM64_WATER_LAVA;
+        }
         // Same rule as geo_movtex_draw_water_regions()
         out_buf[i].visible = gCurrLevelNum != LEVEL_JRB || out_buf[i].kind != SM64_WATER_MIST
                              || !(save_file_get_star_flags(gCurrSaveFileNum - 1, COURSE_JRB - 1) & 1);
@@ -732,7 +773,7 @@ int32_t sm64_bridge_get_ui_state(SM64UiState *out) {
             out->menu = SM64_MENU_PAUSE_CASTLE;
         }
     } else if (gMenuMode == 2 || gMenuMode == 3) {
-        const bool choosing = gDialogBoxState == DIALOG_STATE_VERTICAL;
+        const bool choosing = gDialogBoxState == DIALOG_STATE_VERTICAL && !headless_skips_save_menu();
         out->menu = choosing ? SM64_MENU_SAVE : SM64_MENU_COURSE_COMPLETE;
         out->selection = gDialogLineNum;
         out->option_count = choosing ? 4 : 0;

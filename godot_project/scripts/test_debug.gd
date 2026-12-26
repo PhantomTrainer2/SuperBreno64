@@ -19,6 +19,7 @@ func run(test: Node) -> void:
 	if part == 0:
 		await _open_page()
 		await _check_spots()
+		await _check_powers()
 		await _check_core()
 		_check_gate()
 	if part > 0 or _test.get_option("part", "") == "":
@@ -56,6 +57,33 @@ func _check_spots() -> void:
 	_main.go_to_spot(DebugPage.Spot.RETURN)
 	await _test.wait(0.6)
 	_test.check(_runtime.get_mario().position.distance_to(start) < 1.0, "volta ao lugar marcado")
+
+
+func _check_powers() -> void:
+	# MARIO_*_CAP (include/sm64.h)
+	for cap: Array in [[SM64Runtime.CAP_WING, 0x08, "asas"], [SM64Runtime.CAP_METAL, 0x04, "metal"], [SM64Runtime.CAP_VANISH, 0x02, "invisivel"]]:
+		_test.pilot.press = SM64Runtime.BUTTON_START
+		await _test.wait(0.6)
+		_main.hud.pause.cap_chosen.emit(cap[0])
+		await _test.wait(2.0)
+		_test.check(_runtime.get_mario().flags & 0x0E == cap[1] and not _main.hud.pause.is_open(), "chapeu: %s" % cap[2])
+	var ground: float = _runtime.get_mario().position.y
+	var jump := func(_core: SM64Runtime) -> Dictionary:
+		return {stick = Vector2.ZERO, buttons = SM64Runtime.BUTTON_A if Engine.get_physics_frames() % 70 > 5 else 0}
+	var heights: Array[float] = []
+	for enabled: bool in [false, true]:
+		_main.set_moon_jump(enabled)
+		var top := ground
+		_main.input_override = jump
+		for i in 75:
+			await get_tree().physics_frame
+			top = maxf(top, _runtime.get_mario().position.y)
+		heights.append(top - ground)
+		_main.input_override = _test.pilot.get_input
+		await _test.wait(4.0)
+	_test.check(heights[0] < 5.0 and heights[1] > heights[0] + 5.0, "moon jump: %.1f m em vez de %.1f m" % [heights[1], heights[0]])
+	_test.check(_runtime.get_ui_state().health == 8, "e a queda depois dele nao machuca")
+	_main.set_moon_jump(false)
 
 
 ## Escolhe a primeira estrela e fecha os textos de entrada.

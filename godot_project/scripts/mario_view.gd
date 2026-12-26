@@ -13,8 +13,12 @@ const FLAG_METAL_CAP := 1 << 2
 const FLAG_WING_CAP := 1 << 3
 const FLAG_CAP_ON_HEAD := 1 << 4
 
-## Pontos do BlendSpace1D de andar: [animacao, m/s em que o pe nao desliza]
-const GAITS: Array[Array] = [[&"Walk", 1.15], [&"Run", 9.9], [&"DashFast", 14.7]]
+## Pontos do BlendSpace1D de andar: [animacao, m/s em que ela aparece inteira, m/s em que o
+## pe nao desliza]. O SM64 corre no maximo a 9,6 m/s; ali o Mario ja vai com os bracos para
+## tras, como o do Odyssey em disparada.
+const GAITS: Array[Array] = [[&"Walk", 1.15, 1.15], [&"Run", 5.0, 9.9], [&"DashFast", 8.2, 14.7]]
+## Quanto acelerar as passadas largas da corrida, para parecerem com as do Odyssey
+const RUN_HASTE := 1.25
 const ACTION_FLYING := 0x10880899
 const MIN_MOVE_SPEED := 0.4
 ## Com menos ticks que isto o jogo nao pisca (mario.c); as regras das partidas
@@ -57,8 +61,12 @@ var _outfit := []
 var _entry := {}
 var _entry_time := 0.0
 var _clip := &""
+## Quanto da animacao ja passou, e se ela ja deu lugar a seguinte
+var _clip_time := 0.0
+var _finished := false
+var _anim_id := -1
+var _anim_frame := 0
 var _offset := Vector3.ZERO
-var _turn := 0.0
 var _speed := 0.0
 var _action := 0
 var _carry := 0.0
@@ -81,6 +89,10 @@ func _ready() -> void:
 		CharacterMaterials.prepare(mesh)
 	_player = model.find_children("*", "AnimationPlayer")[0]
 	_wings.attach(model.find_children("*", "Skeleton3D")[0], _meshes[&"Cap"])
+	AnimationBase.apply(_player, &"Wait")
+	for clip in MarioAnimations.STARTS:
+		AnimationBase.trim(_player, clip, MarioAnimations.STARTS[clip])
+	AnimationBase.add_ending(_player, &"Fall", MarioAnimations.FALLING, MarioAnimations.FALLING_FROM)
 	_build_tree()
 	# Nos menus nao ha ticks: comeca de bone, com o cabelo que cabe embaixo dele
 	_flags = FLAG_CAP_ON_HEAD
@@ -111,10 +123,15 @@ func tick(mario: Dictionary) -> void:
 	retro = mario.get("retro", retro)
 
 	var entry := MarioAnimations.find(mario.action, mario.anim_id)
-	if entry != _entry:
+	# O SM64 pode recomecar a mesma animacao, como em dois golpes seguidos
+	var again: bool = mario.anim_id == _anim_id and mario.anim_frame < _anim_frame - 1 and not _loops(entry.clip)
+	_anim_id = mario.anim_id
+	_anim_frame = mario.anim_frame
+	if entry != _entry or again:
 		_entry_time = 0.0
-	_entry = entry
-	_play(entry)
+		_finished = false
+		_entry = entry
+		_play(entry.clip, entry.get("fade", MarioAnimations.DEFAULT_FADE), entry.get("speed", 1.0), again)
 
 
 func animate(delta: float) -> void:
@@ -125,29 +142,27 @@ func animate(delta: float) -> void:
 	# Pisca enquanto esta invencivel, como no jogo
 	model.visible = _invincible < BLINK_FROM or Engine.get_process_frames() / 4 % 2 == 0
 
+	_clip_time += delta * _entry.get("speed", 1.0)
+	if not _finished and not _loops(_clip) and _clip_time > _get_length(_clip) - MarioAnimations.NEXT_FADE * 0.5:
+		var next := MarioAnimations.get_next(_entry, _clip, _action, _speed)
+		if next != MarioAnimations.HOLD:
+			# Numa queda longa, o comeco dela ainda da lugar ao laco
+			_finished = next != &"Fall"
+			_play(next, MarioAnimations.NEXT_FADE)
+
 	var offset: Vector3 = _entry.get("offset", Vector3.ZERO)
-	var turn := deg_to_rad(_entry.get("turn", 0.0))
-	var speed := _speed
-	if _entry.has("path"):
-		var path: Array = _entry.path
-		offset = path[0].lerp(path[1], minf(_entry_time / path[2], 1.0))
-		speed = path[0].distance_to(path[1]) / path[2] if _entry_time < path[2] else 0.0
-		_offset = offset
-		_turn = turn
 	var weight := 1.0 - exp(-delta * 3.0 / _entry.get("fade", MarioAnimations.DEFAULT_FADE))
 	_offset = _offset.lerp(offset, weight)
-	_turn = lerp_angle(_turn, turn, weight)
 	model.position = _offset
-	model.rotation.y = _turn
 
 	_carry = move_toward(_carry, 1.0 if _entry.get("carry", false) else 0.0, delta * 8.0)
 	_tree["parameters/carry/blend_amount"] = _carry
-	_update_move(speed)
+	_update_move(_speed)
 	_wings.animate(delta, _action == ACTION_FLYING)
 	_blink_timer -= delta
 	if _blink_timer < -BLINK_SECONDS:
 		_blink_timer = randf_range(2.0, 5.0)
-	_update_eyes(_blink_timer < 0.0 or _entry.get("eyes", &"") == &"closed")
+	_update_eyes(_blink_timer < 0.0 or _entry_time > _entry.get("eyes", INF))
 
 
 # Animacao
@@ -169,11 +184,17 @@ func _build_tree() -> void:
 		node.stretch_time_scale = true
 		node.loop_mode = Animation.LOOP_LINEAR
 		gaits.add_blend_point(node, gait[1], -1, gait[0])
-		_strides.append(gait[1] * animation.length)
+		_strides.append(gait[2] * animation.length)
 
 	_transition = AnimationNodeTransition.new()
 	var clips := MarioAnimations.get_clips()
 	_transition.input_count = clips.size() + 1
+	_transition.allow_transition_to_self = true
+	# Sem curva, um quadro mais longo que o fim da transicao extrapola a pose; a curva a limita
+	var ease_curve := Curve.new()
+	ease_curve.add_point(Vector2.ZERO)
+	ease_curve.add_point(Vector2.ONE)
+	_transition.xfade_curve = ease_curve
 	root.add_node(&"gaits", gaits)
 	root.add_node(&"move", AnimationNodeTimeScale.new())
 	root.add_node(&"state", _transition)
@@ -193,6 +214,10 @@ func _build_tree() -> void:
 	root.connect_node(&"carry", 1, &"carry_pose")
 	_transition.set_input_name(0, String(MarioAnimations.MOVE))
 	root.connect_node(&"state", 0, &"carry")
+	for table: Dictionary in [MarioAnimations.BY_ACTION, MarioAnimations.BY_ANIM]:
+		for entry: Variant in table.values():
+			if entry is Dictionary and entry.get("loop", false) and _player.has_animation(entry.clip):
+				_player.get_animation(entry.clip).loop_mode = Animation.LOOP_LINEAR
 	for i in clips.size():
 		if not _player.has_animation(clips[i]):
 			push_error("animacao %s nao existe em mario.glb" % clips[i])
@@ -217,27 +242,36 @@ func _animation_node(clip: StringName) -> AnimationNodeAnimation:
 	return node
 
 
-func _play(entry: Dictionary) -> void:
-	var clip: StringName = entry.clip
-	_tree["parameters/speed/scale"] = entry.get("speed", 1.0)
-	if clip == _clip:
+func _play(clip: StringName, fade: float, speed := 1.0, restart := false) -> void:
+	_tree["parameters/speed/scale"] = speed
+	if clip == _clip and not restart:
 		return
 	_clip = clip
-	_transition.xfade_time = entry.get("fade", MarioAnimations.DEFAULT_FADE)
+	_clip_time = 0.0
+	_transition.xfade_time = fade
 	_tree["parameters/state/transition_request"] = String(clip)
+
+
+func _loops(clip: StringName) -> bool:
+	return not _player.has_animation(clip) or _player.get_animation(clip).loop_mode != Animation.LOOP_NONE
+
+
+func _get_length(clip: StringName) -> float:
+	return _player.get_animation(clip).length
 
 
 ## Mistura andar e correr e ajusta o passo para o pe acompanhar o chao.
 func _update_move(speed: float) -> void:
-	speed = clampf(speed, MIN_MOVE_SPEED, GAITS[-1][1])
+	speed = maxf(speed, MIN_MOVE_SPEED)
 	var stride := _strides[-1]
 	for i in GAITS.size() - 1:
 		if speed <= GAITS[i + 1][1]:
 			var weight := clampf(inverse_lerp(GAITS[i][1], GAITS[i + 1][1], speed), 0.0, 1.0)
 			stride = lerpf(_strides[i], _strides[i + 1], weight)
 			break
-	_tree["parameters/gaits/blend_position"] = speed
-	_tree["parameters/move/scale"] = speed / stride
+	_tree["parameters/gaits/blend_position"] = minf(speed, GAITS[-1][1])
+	var haste := remap(clampf(speed, GAITS[0][1], GAITS[-1][1]), GAITS[0][1], GAITS[-1][1], 1.0, RUN_HASTE)
+	_tree["parameters/move/scale"] = speed / stride * haste
 
 
 # Aparencia
@@ -310,7 +344,7 @@ func _dress(part: StringName, mesh: Mesh, skin: Skin) -> void:
 func show_clip(clip: StringName) -> void:
 	if model != null:
 		_entry = {clip = clip}
-		_play(_entry)
+		_play(clip, MarioAnimations.DEFAULT_FADE)
 
 
 func _update_eyes(closed: bool) -> void:

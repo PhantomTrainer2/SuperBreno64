@@ -2,7 +2,7 @@ extends Node
 ## Executa os golpes do Mario com os botoes de verdade, no Jardim do Castelo, e
 ## confere a animacao de cada um. Junta as poses em tools/last_frame_moves.png.
 
-const TILE := Vector2i(480, 400)
+const TILE := Vector2i(300, 250)
 const COLUMNS := 6
 
 const A := SM64Runtime.BUTTON_A
@@ -19,7 +19,7 @@ var _moves: Array[Array] = [
 	["andar", [&"@move"], [[25, 0.35, 0]]],
 	["correr", [&"@move"], [[45, 1, 0]]],
 	["frear", [&"DashBrake"], [[45, 1, 0], [12, 0, 0]]],
-	["meia-volta", [&"DashBrake", &"TurnPoint"], [[45, 1, 0], [20, -1, 0]]],
+	["meia-volta", [&"Turn"], [[45, 1, 0], [30, -1, 0]]],
 	["pulo", [&"Jump"], [[12, 0, A], [30, 0, 0]]],
 	["pulo duplo", [&"Jump2"], [[30, 1, 0], [6, 1, A], [LAND, 1, 0], [12, 1, A], [20, 1, 0]]],
 	["pulo triplo", [&"Jump3"], [[30, 1, 0], [2, 1, A], [LAND, 1, 0], [2, 1, A], [LAND, 1, 0], [12, 1, A], [20, 1, 0]]],
@@ -29,9 +29,9 @@ var _moves: Array[Array] = [
 	["pulo longo", [&"JumpBroad"], [[30, 1, 0], [2, 1, Z], [4, 1, Z | A], [35, 1, 0]]],
 	["mortal lateral", [&"JumpTurn"], [[45, 1, 0], [5, -1, 0], [12, -1, A], [25, -1, 0]]],
 	["bundada", [&"HipDropStart", &"HipDrop"], [[12, 0, A], [2, 0, 0], [3, 0, Z], [30, 0, 0]]],
-	["soco", [&"KoopaCapPunchL"], [[2, 0, B], [12, 0, 0]]],
-	["chute", [&"Kick"], [[2, 0, B], [3, 0, 0], [2, 0, B], [3, 0, 0], [2, 0, B], [20, 0, 0]]],
-	["mergulho", [&"HeadSlidingStart"], [[45, 1, 0], [2, 1, B], [30, 1, 0]]],
+	["soco", [&"KoopaCapPunchL"], [[2, 0, B], [30, 0, 0]]],
+	["chute", [&"Sm64_102"], [[2, 0, B], [3, 0, 0], [2, 0, B], [3, 0, 0], [2, 0, B], [40, 0, 0]]],
+	["mergulho", [&"Sm64_136"], [[45, 1, 0], [2, 1, B], [60, 1, 0]]],
 	["voadora", [&"Kick"], [[8, 0, A], [2, 0, 0], [3, 0, B], [15, 0, 0]]],
 	["cair", [&"Land"], [[2, 0, A], [35, 0, 0]]],
 ]
@@ -56,13 +56,41 @@ func run(test: Node) -> void:
 	add_child(_camera)
 	await test.wait(1.0)
 	var part: String = test.get_option("only", "")
-	if part == "world":
+	if part.begins_with("film:"):
+		await _run_film(part.trim_prefix("film:"))
+	elif part == "world":
 		await _run_world()
 	else:
 		await _run_moves()
 	_main.input_override = test.pilot.get_input
-	var path: String = test.get_shot_path().replace(".png", "_moves%s.png" % ("_" + part if part else ""))
+	var path: String = test.get_shot_path().replace(".png", "_moves%s.png" % ("_" + part.get_slice(":", 0) if part else ""))
 	test.check(_sheet.save_png(path) == OK, "poses em %s" % path)
+
+
+## Um golpe quadro a quadro: uma foto a cada --every ticks, em tools/last_frame_moves_film.png.
+func _run_film(title: String) -> void:
+	var found := _moves.filter(func(move: Array) -> bool: return move[0] == title.replace("_", " "))
+	if not _test.check(not found.is_empty(), "golpe %s" % title):
+		return
+	_direction = Vector2.LEFT
+	await _test.pilot.follow([Vector2(-13.3, 38.0)], 5.0)
+	await _test.wait(0.7)
+	var every := int(_test.get_option("every", "3"))
+	var skip := int(_test.get_option("skip", "0"))
+	_script = found[0][2] + [[40, 0, 0]]
+	_step = -1
+	_ticks_left = 0
+	_main.input_override = _get_input
+	var tick := 0
+	var shot := 0
+	while _step < _script.size() and shot < COLUMNS * 4:
+		await get_tree().physics_frame
+		tick += 1
+		if tick > skip and tick % every == 0:
+			var mario := _runtime.get_mario()
+			print("    %d: %s anim %d quadro %d, %s" % [shot, SM64Names.ACTIONS.get(mario.action), mario.anim_id, mario.anim_frame, _main.mario.get_clip()])
+			await _shoot(shot)
+			shot += 1
 
 
 ## Arvore e agua, que dependem do lugar.
@@ -160,7 +188,7 @@ func _run_moves() -> void:
 			held = held + 1 if clip in move[1] else 0
 			var last := _step == _script.size() - 1
 			# As animacoes de locomocao precisam embalar; as outras, so da transicao
-			if not captured and held >= 6 and (move[1] != [&"@move"] or (last and _ticks_left < 5)):
+			if not captured and held >= (3 if move[0] in ["meia-volta", "soco"] else 6) and (move[1] != [&"@move"] or (last and _ticks_left < 5)):
 				captured = true
 				await _shoot(i)
 		test.check(captured, "%s: %s" % [move[0], seen.keys()])

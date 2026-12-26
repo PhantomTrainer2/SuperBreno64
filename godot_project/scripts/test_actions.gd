@@ -12,6 +12,7 @@ const WING_CAP_TOWER := 29
 
 const A := SM64Runtime.BUTTON_A
 const B := SM64Runtime.BUTTON_B
+const HURT: Array[StringName] = [&"Damage", &"Sm64_116", &"Sm64_117", &"Sm64_121", &"Sm64_122"]
 
 var _test: Node
 var _main: Main
@@ -64,10 +65,10 @@ func _hurt_and_stomp() -> void:
 		if goomba.is_empty():
 			break
 		_runtime.place_mario(goomba.position + Vector3(1.3, 0.1, 0))
-		if await _wait_clip([&"Damage"], 2.0, 4):
+		if await _wait_clip(HURT, 2.0, 4):
 			clip = &"Damage"
 			break
-	await _shoot("dano (Damage)", clip != &"")
+	await _shoot("dano", clip != &"")
 	await _test.wait(3.5)
 
 	goomba = await _go_near(&"bhvGoomba", Vector3(4, 1, 0))
@@ -122,7 +123,7 @@ func _carry() -> void:
 	_heading = Vector2.ZERO
 	await _test.wait(0.6)
 	_buttons = B
-	var threw := await _wait_clip([&"CarryFrontThrow"], 1.5, 3)
+	var threw := await _wait_clip([&"CarryFrontThrow", &"Sm64_101", &"Sm64_64", &"Sm64_65"], 1.5, 3)
 	_buttons = 0
 	await _shoot("arremessando", threw)
 	await _test.wait(1.5)

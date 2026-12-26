@@ -24,6 +24,8 @@ const KINDS: Dictionary[StringName, Dictionary] = {
 	&"grass": {detail = Detail.GRASS, tiles = 0.32, color = 0.75, bump = 1.0, flatten = 0.9, rough = 0.9, specular = 0.25, tint = Color(0.8, 0.8, 0.5)},
 	&"dirt": {detail = Detail.DIRT, tiles = 0.35, color = 1.0, bump = 1.0, relief = 0.5, flatten = 0.6, rough = 0.95, specular = 0.2},
 	&"sand": {detail = Detail.SAND, tiles = 0.3, color = 1.0, bump = 1.0, relief = 0.3, flatten = 0.6, rough = 0.9, specular = 0.25},
+	# A areia comum, quando escorre: mais escura, funda e com as ondas do original
+	&"quicksand": {detail = Detail.SAND, tiles = 0.22, color = 0.5, bump = 0.35, relief = 1.6, contrast = 1.15, rough = 0.7, specular = 0.3, tint = Color(0.8, 0.7, 0.55)},
 	&"rock": {detail = Detail.ROCK, tiles = 0.16, color = 0.6, bump = 1.0, relief = 0.6, flatten = 0.55, saturation = 0.72, rough = 0.85, specular = 0.3},
 	&"cobble": {detail = Detail.STONE, tiles = 0.5, color = 0.8, bump = 0.8, relief = 1.4, rough = 0.8, specular = 0.35},
 	&"stone": {detail = Detail.STONE, tiles = 0.5, color = 0.8, bump = 0.7, relief = 1.1, rough = 0.78, specular = 0.4},
@@ -50,6 +52,7 @@ const KINDS: Dictionary[StringName, Dictionary] = {
 	&"flame": {mode = &"unlit", glow = 1.6},
 	&"vapor": {mode = &"unlit"},
 	&"halo": {mode = &"unlit", glow = 0.22, add = true}, # Clarao pintado na parede
+	&"beam": {mode = &"unlit", glow = 0.4, add = true, tint = Color(1.0, 0.88, 0.6)}, # Raio de sol
 	&"smoke": {mode = &"unlit"},
 	&"foam": {mode = &"unlit"},
 	&"shadow": {mode = &"unlit"},
@@ -168,6 +171,7 @@ const TEXTURES: Dictionary[StringName, Array] = {
 	&"glass": [
 		4948790466442570573, -8314104385681313675,
 	],
+	&"beam": [-7209457652359526811],
 	&"glow": [
 		-403362167576247754, -1872111862069046451, 7371570428770994284, 4177987261934626241, -8743510483997982770,
 		-3182428376376462183, 2725630167646945211, -2707406107299132237, 7604561358952150075, 4055416194581477926,
@@ -212,6 +216,9 @@ const TEXTURES: Dictionary[StringName, Array] = {
 		-5005770755262539603,
 	],
 	&"picture": [
+		-2135744094060463315, 8472977205599286630, -5560177188875227159, 2875907761576156103, 2527903404399619376,
+		5614743853645009534, 901348146895451662, -629562875125764668, 7253269749123979701, -5182559898781050844,
+		-7529552663113182903, 4178741330127664301, -6128243990856335159, -5198712627732300837, # O Bowser do quebra-cabeca
 		2864335632601287723, 1223706029063314397, -2262494793653003255, -6160458118123781501, -6968081714541974183,
 		-281510475647581321, -774501151232755402, -938862454538804875, -4645021755705573641, 9126556095436916062,
 		-4084959264364649962, 4581204454320706350, -3180821432764386675, -7044481133917285844, -1190743514936724809,

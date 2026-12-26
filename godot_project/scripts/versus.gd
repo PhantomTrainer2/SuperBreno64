@@ -11,6 +11,9 @@ signal phase_changed
 enum Mode { COOP, RACE, HIDE, LEVEL_RACE }
 enum Phase { LOBBY, PICK, LOADING, COUNTDOWN, HIDING, RUNNING, RESULTS }
 
+## Com que save o co-op comeca: o do host, um do zero, ou o ultimo que comecou do zero
+enum Save { HOST, NEW, LAST_NEW }
+
 const MODE_NAMES: Array[String] = ["Co-op", "Corrida", "Esconde-Esconde", "Corrida na Fase"]
 const MINUTES: Array[int] = [2, 3, 5]
 const COURSE_NAMES: Array[String] = [
@@ -59,8 +62,7 @@ enum Arrival { NONE, WARP, TRAVEL, SETTLE, DONE }
 var mode := Mode.COOP
 var course := 1
 var minutes := 3
-## Corrida: seguir com o progresso da ultima em vez de comecar outra
-var resume := false
+var save := Save.HOST
 var phase := Phase.LOBBY
 ## Quem participa
 var ids: Array[int] = []
@@ -204,20 +206,20 @@ func can_join_running() -> bool:
 ## Pasta do save desta partida: nenhum destes modos mexe no save de verdade.
 func get_save_dir(base: String) -> String:
 	if mode == Mode.RACE:
-		# Quem voltar outro dia com o mesmo apelido continua de onde parou
+		# Quem cair e voltar a mesma corrida, com o mesmo apelido, continua de onde parou
 		return "%s_race/%s_%08x" % [base, race_id, str(_session.get_me().name).hash()]
 	return "%s_match_%d" % [base, _session.get_me().color]
 
 
 # Preparo, no host
 
-func configure(new_mode: Mode, new_course: int, new_minutes: int, new_resume: bool) -> void:
+func configure(new_mode: Mode, new_course: int, new_minutes: int, new_save: Save) -> void:
 	if not can_configure():
 		return
 	mode = new_mode
 	course = clampi(new_course, 1, COURSE_LEVELS.size())
 	minutes = new_minutes
-	resume = new_resume and Settings.race_id != ""
+	save = new_save
 	_broadcast()
 
 
@@ -236,10 +238,7 @@ func start() -> void:
 			seeker = ids.pick_random()
 			_enter(Phase.PICK, PICK_SECONDS)
 		Mode.RACE:
-			if not resume:
-				Settings.race_id = "%08x" % randi()
-				Settings.save_file()
-			race_id = Settings.race_id
+			race_id = "%08x" % randi()
 			_start_in(course)
 		_:
 			_start_in(course)
@@ -349,6 +348,7 @@ func _reset() -> void:
 	ids.clear()
 	caught.clear()
 	scores.clear()
+	save = Save.HOST
 	seeker = 0
 	winner = 0
 	_arrival = Arrival.NONE
@@ -358,7 +358,7 @@ func _reset() -> void:
 
 func _broadcast() -> void:
 	var state := {
-		mode = mode, course = course, minutes = minutes, resume = resume, phase = phase, ids = ids, seeker = seeker,
+		mode = mode, course = course, minutes = minutes, save = save, phase = phase, ids = ids, seeker = seeker,
 		caught = caught, scores = scores, winner = winner, race_id = race_id, time_left = get_time_left(),
 	}
 	for id: int in _session.players:
@@ -375,7 +375,7 @@ func _sync(state: Dictionary) -> void:
 	mode = state.mode
 	course = state.course
 	minutes = state.minutes
-	resume = state.resume
+	save = state.save
 	phase = state.phase
 	ids.assign(state.ids)
 	seeker = state.seeker
@@ -393,7 +393,7 @@ func _sync(state: Dictionary) -> void:
 ## race_id vira nome de pasta: so letras e numeros, para nunca sair da dos saves.
 static func is_valid_state(state: Dictionary) -> bool:
 	for limits: Array in [["mode", 0, Mode.size() - 1], ["course", 1, COURSE_LEVELS.size()], ["minutes", 1, 60],
-			["phase", 0, Phase.size() - 1], ["seeker", 0, 0x7FFFFFFF], ["winner", 0, 0x7FFFFFFF]]:
+			["phase", 0, Phase.size() - 1], ["save", 0, Save.size() - 1], ["seeker", 0, 0x7FFFFFFF], ["winner", 0, 0x7FFFFFFF]]:
 		var number: Variant = state.get(limits[0])
 		if not number is int or number < limits[1] or number > limits[2]:
 			return false
@@ -407,7 +407,7 @@ static func is_valid_state(state: Dictionary) -> bool:
 		return false
 	var time: Variant = state.get("time_left")
 	var id: Variant = state.get("race_id")
-	return state.get("resume") is bool and time is float and is_finite(time) and time >= 0.0 and time <= 7200.0 \
+	return time is float and is_finite(time) and time >= 0.0 and time <= 7200.0 \
 			and id is String and (id == "" or (id.length() == 8 and not RegEx.create_from_string("[^0-9a-f]").search(id)))
 
 

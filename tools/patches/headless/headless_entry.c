@@ -9,6 +9,7 @@
 
 #include "levels/scripts.h"
 
+#include "headless_hooks.h"
 #include "headless_internal.h"
 
 #define level_script_entry headless_original_entry
@@ -19,6 +20,15 @@ s32 gHeadlessSkipIntro = FALSE;
 
 s32 headless_boot_mode(UNUSED s16 arg, UNUSED s32 reg) {
     return gHeadlessSkipIntro;
+}
+
+extern void game_exit(void); // pc_main.c
+
+s32 headless_leave_game(UNUSED s16 arg, UNUSED s32 reg) {
+    if (gHeadlessSkipIntro) {
+        game_exit();
+    }
+    return 0;
 }
 
 // Same tail as level_main_menu_entry_1 after a file is selected.

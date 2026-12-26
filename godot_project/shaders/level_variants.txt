@@ -1,0 +1,65 @@
+diffuse_burley cull_back blend_add shadows_disabled;UNLIT
+diffuse_burley cull_back blend_add shadows_disabled;UNLIT DECAL
+diffuse_burley cull_back blend_add shadows_disabled;UNLIT TEXTURE_GEN
+diffuse_burley cull_back shadows_disabled;UNLIT
+diffuse_burley cull_back shadows_disabled;UNLIT BILLBOARD
+diffuse_burley cull_back shadows_disabled;UNLIT DECAL
+diffuse_burley cull_back shadows_disabled;UNLIT DECAL BILLBOARD
+diffuse_burley cull_back;
+diffuse_burley cull_back;ALPHA_TEST
+diffuse_burley cull_back;ALPHA_TEST BILLBOARD
+diffuse_burley cull_back;ALPHA_TEST DETAIL RELIEF
+diffuse_burley cull_back;ALPHA_TEST DETAIL RELIEF BILLBOARD
+diffuse_burley cull_back;ALPHA_TEST RELIEF
+diffuse_burley cull_back;ALPHA_TEST RELIEF BILLBOARD
+diffuse_burley cull_back;ALPHA_TEST SKIN
+diffuse_burley cull_back;BALL BILLBOARD
+diffuse_burley cull_back;DECAL DETAIL RELIEF
+diffuse_burley cull_back;DECAL SKIN
+diffuse_burley cull_back;DETAIL
+diffuse_burley cull_back;DETAIL PAINTING
+diffuse_burley cull_back;DETAIL RELIEF
+diffuse_burley cull_back;LAVA
+diffuse_burley cull_back;PAINTING
+diffuse_burley cull_back;RELIEF
+diffuse_burley cull_back;SKIN
+diffuse_burley cull_back;SKIN PAINTING
+diffuse_burley cull_back;TEXTURE_GEN DETAIL
+diffuse_burley cull_back;TEXTURE_GEN DETAIL PAINTING LIQUID
+diffuse_burley cull_back;TRANSPARENT
+diffuse_burley cull_back;TRANSPARENT BILLBOARD
+diffuse_burley cull_back;TRANSPARENT DECAL
+diffuse_burley cull_back;TRANSPARENT DECAL BILLBOARD
+diffuse_burley cull_back;TRANSPARENT DECAL DETAIL RELIEF
+diffuse_burley cull_back;TRANSPARENT DECAL SKIN
+diffuse_burley cull_back;TRANSPARENT DETAIL RELIEF
+diffuse_burley cull_back;TRANSPARENT DETAIL RELIEF BILLBOARD
+diffuse_burley cull_back;TRANSPARENT SKIN
+diffuse_burley cull_back;TRANSPARENT TEXTURE_GEN DETAIL
+diffuse_burley cull_back;TRANSPARENT TEXTURE_GEN DETAIL BILLBOARD
+diffuse_burley cull_back;TRANSPARENT TEXTURE_GEN DETAIL PAINTING LIQUID
+diffuse_burley cull_disabled blend_add shadows_disabled;UNLIT
+diffuse_burley cull_disabled blend_add shadows_disabled;UNLIT DECAL
+diffuse_burley cull_disabled shadows_disabled;UNLIT
+diffuse_burley cull_disabled shadows_disabled;UNLIT BILLBOARD
+diffuse_burley cull_disabled shadows_disabled;UNLIT DECAL BILLBOARD
+diffuse_burley cull_disabled;
+diffuse_burley cull_disabled;ALPHA_TEST
+diffuse_burley cull_disabled;ALPHA_TEST BILLBOARD
+diffuse_burley cull_disabled;ALPHA_TEST DETAIL RELIEF
+diffuse_burley cull_disabled;ALPHA_TEST DETAIL RELIEF BILLBOARD
+diffuse_burley cull_disabled;ALPHA_TEST RELIEF
+diffuse_burley cull_disabled;ALPHA_TEST RELIEF BILLBOARD
+diffuse_burley cull_disabled;ALPHA_TEST SKIN
+diffuse_burley cull_disabled;BILLBOARD
+diffuse_burley cull_disabled;DETAIL
+diffuse_burley cull_disabled;DETAIL RELIEF
+diffuse_burley cull_disabled;LAVA
+diffuse_burley cull_disabled;SKIN
+diffuse_burley cull_disabled;TRANSPARENT
+diffuse_burley cull_disabled;TRANSPARENT BILLBOARD
+diffuse_burley cull_disabled;TRANSPARENT DETAIL RELIEF
+diffuse_burley cull_disabled;TRANSPARENT DETAIL RELIEF BILLBOARD
+diffuse_burley cull_disabled;TRANSPARENT RELIEF
+diffuse_burley cull_disabled;TRANSPARENT RELIEF BILLBOARD
+diffuse_burley cull_disabled;WATER TRANSPARENT

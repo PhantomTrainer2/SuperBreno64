@@ -77,6 +77,10 @@ public:
 		RULE_TOUCH = SM64_RULE_TOUCH,
 		RULE_SAFE = SM64_RULE_SAFE,
 		RULE_SPECTATE = SM64_RULE_SPECTATE,
+		RULE_SKIP_SAVE = SM64_RULE_SKIP_SAVE,
+		CAP_WING = SM64_CAP_WING,
+		CAP_METAL = SM64_CAP_METAL,
+		CAP_VANISH = SM64_CAP_VANISH,
 	};
 
 	~SM64Runtime() override;
@@ -105,6 +109,7 @@ public:
 	int get_visible_room() const { return level.visible_room; }
 	godot::Dictionary get_area_geometry();
 	godot::Dictionary get_part_geometry(int p_mesh_id);
+	int add_model_parts();
 	godot::Array get_paintings();
 	godot::Array get_water_boxes();
 
@@ -133,6 +138,9 @@ public:
 	void set_rivals(const godot::PackedInt32Array &p_ids, const godot::PackedVector3Array &p_positions);
 	godot::Dictionary take_hits();
 	bool receive_hit(const godot::Vector3 &p_from, int p_damage);
+	bool give_cap(int p_cap);
+	void set_moon_jump(bool p_enabled);
+	bool has_quit() const { return quit; }
 
 	int push_audio(const godot::Ref<godot::AudioStreamGeneratorPlayback> &p_playback);
 	void discard_audio();
@@ -206,6 +214,7 @@ private:
 
 	CoreLibrary core;
 	bool running = false;
+	bool quit = false;
 	godot::String last_error;
 
 	// [0] is the previous tick, [1] the current one
@@ -240,7 +249,7 @@ private:
 	static void upload(ObjectBatch &p_batch, int p_count);
 	static void reserve(ObjectBatch &p_batch, int p_count);
 	int classify(const SM64ObjectSnapshot &p_object);
-	static godot::Dictionary geometry_to_dictionary(const SM64LevelMesh &p_mesh);
+	static godot::Dictionary geometry_to_dictionary(const SM64LevelMesh &p_mesh, bool p_close_seams = false);
 
 	static Pose blend(const Pose &p_from, const Pose &p_to, float p_fraction);
 	static godot::Dictionary mario_to_dictionary(const MarioTick &p_tick);

@@ -50,6 +50,16 @@ var _batch_by_model: Dictionary[String, int] = {}
 var _meshes: Dictionary[String, Mesh] = {}
 var _shadows := MultiMesh.new()
 var _needs_undergrowth := false
+## Quando comecou a montagem das pecas deste tick, e em que tick
+var _parts_started := 0
+var _parts_tick := -1
+## Os modelos, lidos em segundo plano para nenhum travar a fase ao aparecer
+var _loading: Array[String] = []
+var _loaded: Array[Resource] = []
+
+## Quanto tempo gastar por tick montando pecas novas; o resto fica para o tick seguinte
+const PARTS_BUDGET_USEC := 5000
+const PART_LATER := -2
 var _level := 0
 
 
@@ -85,11 +95,39 @@ func rebuild() -> void:
 
 func update(fraction: float, delta: float) -> void:
 	_runtime.update_object_batches(fraction)
+	CharacterView.start_frame()
 	for view: CharacterView in characters.values():
 		view.update(fraction, delta)
-	if _needs_undergrowth:
+	_keep_loading()
+	if _needs_undergrowth and not CharacterView.is_busy():
 		_needs_undergrowth = false
 		_plant_undergrowth()
+
+
+## Um modelo por vez: o disco e a memoria de video tambem servem a fase.
+func start_loading() -> void:
+	for view: CharacterView in characters.values():
+		_loading.append_array(view.get_models())
+	for props: Dictionary in [PROPS, PROPS_BY_BEHAVIOR]:
+		for prop: Dictionary in props.values():
+			_loading.append(ASSETS % prop.model)
+	for plant: Array in UNDERGROWTH:
+		_loading.append(ASSETS % plant[0])
+	var seen := {}
+	_loading.assign(_loading.filter(func(path: String) -> bool:
+		var is_new := not seen.has(path)
+		seen[path] = true
+		return is_new and ResourceLoader.exists(path)))
+	if not _loading.is_empty():
+		ResourceLoader.load_threaded_request(_loading[0])
+
+
+func _keep_loading() -> void:
+	if _loading.is_empty() or ResourceLoader.load_threaded_get_status(_loading[0]) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+		return
+	_loaded.append(ResourceLoader.load_threaded_get(_loading.pop_front()))
+	if not _loading.is_empty():
+		ResourceLoader.load_threaded_request(_loading[0])
 
 
 func get_character_count(id: StringName) -> int:
@@ -123,11 +161,19 @@ func _classify(behavior: StringName, model_id: int, _animated: bool) -> int:
 
 ## Uma peca do modelo original, na primeira vez em que o jogo a desenha.
 func _create_part(mesh_id: int, billboard: bool, behavior: StringName) -> int:
+	var tick := Engine.get_physics_frames()
+	if tick != _parts_tick:
+		_parts_tick = tick
+		_parts_started = Time.get_ticks_usec()
+	elif Time.get_ticks_usec() - _parts_started > PARTS_BUDGET_USEC:
+		return PART_LATER
 	var geometry := _runtime.get_part_geometry(mesh_id)
 	if geometry.rooms.is_empty():
 		return -1
 	var room: Dictionary = geometry.rooms[0]
 	_materials.apply(room.mesh, room.materials, geometry.materials, billboard, billboard and String(behavior).contains("Flame"))
+	if String(behavior).contains("BowserKey"):
+		_materials.make_golden(room.mesh)
 	if String(behavior).contains("Door"):
 		room.mesh = _round_knobs(room.mesh)
 	var batch := _add_batch(room.mesh, "%s %d" % [String(behavior).trim_prefix("bhv"), mesh_id], true)
@@ -209,9 +255,57 @@ func _get_prop_mesh(prop: Dictionary, key: String) -> Mesh:
 			# Brilho proprio, para se destacar tambem na sombra
 			material.emission_enabled = true
 			material.emission = Color(1.0, 0.62, 0.1)
-			material.emission_energy_multiplier = 0.35
+			material.emission_energy_multiplier = 0.22
+			material.metallic_specular = 0.8
+			material.rim_enabled = true
+			material.rim = 0.6
+	if prop.model == "sign":
+		_add_writing(mesh, place)
 	_meshes[key] = mesh
 	return mesh
+
+
+## Rabiscos no meio da placa, para indicar que ha um texto para ler.
+func _add_writing(mesh: ArrayMesh, place: Transform3D) -> void:
+	var quad := QuadMesh.new()
+	quad.size = Vector2(1.7, 1.2)
+	var tool := SurfaceTool.new()
+	tool.append_from(quad, 0, place * Transform3D(Basis.IDENTITY, Vector3(-0.256, 1.455, 0.232)))
+	tool.commit(mesh)
+	var material := StandardMaterial3D.new()
+	material.albedo_texture = _draw_writing()
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.roughness = 0.9
+	mesh.surface_set_material(mesh.get_surface_count() - 1, material)
+
+
+static func _draw_writing() -> ImageTexture:
+	var image := Image.create_empty(340, 240, false, Image.FORMAT_RGBA8)
+	var ink := Color(0.16, 0.09, 0.04)
+	image.fill(Color(ink, 0.0))
+	var dice := RandomNumberGenerator.new()
+	dice.seed = 64
+	for line in 4:
+		var y := 36.0 + line * 56.0
+		var end := 200.0 if line == 3 else 322.0
+		var word_end := 0.0
+		var x := 18.0
+		var phase := 0.0
+		while x < end:
+			if x > word_end: # Outra palavra
+				x += 16.0
+				word_end = x + dice.randf_range(40.0, 90.0)
+			phase += dice.randf_range(0.1, 0.3)
+			var at := Vector2(x + sin(phase * 2.0) * 3.0, y + sin(phase) * 13.0)
+			for dy in range(-4, 5):
+				for dx in range(-4, 5):
+					var spot := Vector2i(at) + Vector2i(dx, dy)
+					if Rect2i(Vector2i.ZERO, image.get_size()).has_point(spot):
+						var amount := clampf(4.0 - (Vector2(spot) - at).length(), 0.0, 1.0)
+						image.set_pixelv(spot, Color(ink, maxf(image.get_pixelv(spot).a, amount * 0.9)))
+			x += 0.8
+	image.generate_mipmaps()
+	return ImageTexture.create_from_image(image)
 
 
 ## Junta as malhas da cena numa so, ja na posicao e no tamanho certos.

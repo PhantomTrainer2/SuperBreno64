@@ -121,7 +121,7 @@ func _close_dialogs() -> void:
 	for i in 300:
 		await get_tree().physics_frame
 		quiet = quiet + 1 if _runtime.get_ui_state().dialog_id < 0 else 0
-		if quiet > 20:
+		if quiet > 60:
 			break
 	_main.input_override = _get_input
 

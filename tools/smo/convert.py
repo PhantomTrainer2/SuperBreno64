@@ -21,6 +21,7 @@ from bfres_data import Archive, Shape, Skeleton, enable_addon, euler_to_matrix  
 from characters import CHARACTERS  # noqa: E402
 from glb import Glb  # noqa: E402
 from models import MODELS  # noqa: E402
+from sm64_anims import transfer  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 EXTRACTED = ROOT / "build" / "smo_extracted"
@@ -444,6 +445,32 @@ def add_cycles(glb, parts, bones, character):
         glb.add_animation(name + "-loop", frames / FPS, tracks)
 
 
+def add_sm64_clips(glb, parts, bones, character):
+    """Animacoes do proprio SM64, no esqueleto do Odyssey: Sm64_<numero>."""
+    config = character.get("sm64")
+    if not config:
+        return
+    base = np.empty((len(bones), 4, 4))
+    for part in parts:
+        anim = find_anim(part, config["base"])
+        locals_ = part.skeleton.rest_local[:, None] if anim is None else part.skeleton.sample(anim, np.zeros(1))
+        for i, index in enumerate(part.bones):
+            base[index] = part.placement @ locals_[i, 0] if part.skeleton.parents[i] < 0 else locals_[i, 0]
+    life = None
+    if "eyes_closed" in config:
+        # So para personagens de uma parte: o respiro da animacao de base e os olhos fechados de outra
+        part = parts[0]
+        order = np.argsort(part.bones)
+        anim = find_anim(part, config["base"])
+        life = {"idle": part.skeleton.sample(anim, np.arange(anim.frame_cnt, dtype=float))[order],
+                "closed": part.skeleton.sample(find_anim(part, config["eyes_closed"]), np.zeros(1))[order][:, 0]}
+    clips = transfer(config["rig"], config["clips"], [b.name for b in bones], [b.parent for b in bones],
+                     np.array([b.rest_world for b in bones]), base, config["size"], life)
+    for number, (times, locals_, loops) in clips.items():
+        tracks = {bone.name: decompose(locals_[i]) for i, bone in enumerate(bones) if bone.used}
+        glb.add_animation(f"Sm64_{number}" + ("-loop" if loops else ""), times, tracks)
+
+
 def check_rest_pose(glb, bones):
     """O Blender nao pode ter alterado a pose de descanso."""
     for bone in bones:
@@ -527,7 +554,7 @@ def auto_character(name):
     missing = [a for a in config.get("anims", []) if a not in available]
     if missing:
         print(f"{name}.glb: animacoes ausentes: {missing}")
-    return {"parts": [part], "materials": materials, "size": config.get("size", 512), "cycles": config.get("cycles", {}),
+    return {"parts": [part], "materials": materials, "size": config.get("size", 512), "cycles": config.get("cycles", {}), "sm64": config.get("sm64"),
             "anims": [a for a in config.get("anims", []) if a in available]}
 
 
@@ -563,6 +590,7 @@ def convert(name):
     if armature is not None:
         add_animations(glb, parts, bones, character)
         add_cycles(glb, parts, bones, character)
+        add_sm64_clips(glb, parts, bones, character)
     glb.save(path)
     vertices = sum(len(s.position) for shapes in groups.values() for s in shapes)
     triangles = sum(len(s.triangles) for shapes in groups.values() for s in shapes)

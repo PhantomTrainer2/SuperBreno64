@@ -12,6 +12,8 @@ signal quit_chosen
 signal level_chosen(level_num: int)
 signal player_chosen(id: int)
 signal spot_chosen(spot: DebugPage.Spot)
+signal cap_chosen(cap: int)
+signal moon_jump_chosen(enabled: bool)
 
 enum Page { MAIN, CONTROLS, DEBUG }
 
@@ -23,6 +25,7 @@ const OPEN_SPEED := 7.0
 
 ## Quem joga sozinho ou e o host do co-op pode se teleportar
 var can_debug := false
+var moon_jump := false
 ## Os outros em jogo, que o host pode encontrar: id -> apelido
 var players: Dictionary = {}
 ## O host pode encerrar a partida e levar todos ao lobby
@@ -98,10 +101,12 @@ func tick(runtime: SM64Runtime, ui: Dictionary) -> void:
 	_buttons.clear()
 	_controls_page = null
 	if _page == Page.DEBUG:
-		var debug := DebugPage.new(players)
+		var debug := DebugPage.new(players, moon_jump)
 		debug.level_chosen.connect(level_chosen.emit)
 		debug.player_chosen.connect(player_chosen.emit)
 		debug.spot_chosen.connect(spot_chosen.emit)
+		debug.cap_chosen.connect(cap_chosen.emit)
+		debug.moon_jump_chosen.connect(moon_jump_chosen.emit)
 		debug.closed.connect(go_back)
 		_content.add_child(debug)
 		debug.focus_first()
@@ -181,8 +186,14 @@ func _build_course(runtime: SM64Runtime, ui: Dictionary) -> void:
 	_content.add_child(UiStyle.spacer(8))
 	var list := _list()
 	_add_button(list, "Continuar", resume_chosen.emit.bind(false))
-	if ui.option_count > 0:
-		_add_button(list, "Sair da fase", resume_chosen.emit.bind(true))
+	_add_button(list, "Sair da fase", resume_chosen.emit.bind(true))
+	if ui.option_count == 0:
+		# A regra e do jogo: so sai quem esta parado
+		_buttons[-1].disabled = true
+		_buttons[-1].focus_mode = Control.FOCUS_NONE
+		var reason := UiStyle.label("Para sair da fase, pare o Mario no chão antes de pausar.", 22, UiStyle.DIM)
+		reason.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		list.add_child(reason)
 	if ui.option_count >= 3 and not Settings.modern_camera:
 		var option: int = ui.camera_option
 		_add_button(list, "Botão da câmera: %s" % ["Mario", "Parada"][clampi(option - 1, 0, 1)], camera_chosen.emit.bind(3 - option), "camera")

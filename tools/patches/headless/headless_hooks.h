@@ -10,6 +10,10 @@
 /** Every display list the scene graph draws, with its matrix in camera space. */
 void headless_on_display_list(void *displayList, s16 layer, Mat4 mtx);
 void headless_set_billboard(s32 active);
+/** The node whose function built the next display list, or NULL. */
+void headless_set_generated(const struct GraphNodeGenerated *node);
+/** The matrix that lays Mario on a slope, in the world. */
+void headless_on_mario_matrix(Mat4 mtx);
 void headless_on_shadow(Vec3f pos, f32 scale, u8 solidity, s8 type);
 
 /** If the API asked for a warp, returns true and its level, area and node. */
@@ -17,6 +21,12 @@ s32 headless_take_warp(s16 warp[3]);
 
 /** Act to enter without showing the star select screen, or 0. */
 s32 headless_get_forced_act(void);
+
+/** The end of the game or "save and quit": the title screen belongs to the program. */
+s32 headless_leave_game(s16 arg, s32 reg);
+
+/** Whether the menu after a star answers itself with "continue, don't save". */
+s32 headless_skips_save_menu(void);
 
 /** What follows a game over. */
 extern const LevelScript headless_game_over[];

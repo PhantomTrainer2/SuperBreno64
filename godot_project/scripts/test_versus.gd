@@ -142,8 +142,7 @@ func _run_race() -> void:
 	await _finish_match("race")
 	_test.check(not DirAccess.dir_exists_absolute(_main.save_dir), "o save de verdade nao foi tocado")
 	if _slot == 0:
-		_test.check(_versus.resume == false and Settings.race_id != "" and _main.menu._detail_row._values.size() == 2,
-				"a corrida pode ser continuada outro dia")
+		_test.check(not _main.menu._detail_row.visible, "a proxima corrida tambem comeca do zero")
 
 
 ## Breno ataca Luisa: soco, pulo na cabeca e bundada.
@@ -430,6 +429,8 @@ func _hide() -> void:
 
 
 func _touch(id: int) -> void:
+	# So agora, de olhos abertos, o cacador recebe onde os outros estao
+	await _until(func() -> bool: return id in _main.remotes.views and _main.remotes.views[id].position != Vector3.ZERO, 2.0)
 	var view := _main.remotes.views[id]
 	_main.runtime.place_mario(view.position + Vector3(0.5, 0.2, 0))
 	_test.check(await _until(func() -> bool: return id in _versus.caught, 3.0), "pegou %s" % _session.players[id].name)

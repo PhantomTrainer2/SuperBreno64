@@ -2,11 +2,12 @@ class_name StartMenu
 extends CanvasLayer
 ## Tela inicial e lobby da partida em grupo. Funciona com mouse, teclado ou controle.
 
-signal solo_chosen
+signal solo_chosen(start: Solo)
 ## O host aceitou a entrada: hora de abrir o jogo.
 signal game_entered
 
-enum Page { TITLE, HOST, JOIN, LOBBY, PICK }
+enum Page { TITLE, SOLO, HOST, JOIN, LOBBY, PICK }
+enum Solo { CONTINUE, NEW_GAME, SPEEDRUN }
 
 const MARGIN := 110
 const LIST_WIDTH := 640
@@ -14,6 +15,9 @@ const LIST_WIDTH := 640
 var page := Page.TITLE
 var picker: CostumePicker
 var primary: Button # A acao principal da pagina
+## Main diz se ha um save para continuar, e se ha um co-op comecado do zero
+var has_save := func() -> bool: return false
+var has_room_save := func() -> bool: return false
 
 var _session: Session
 var _versus: Versus
@@ -34,6 +38,7 @@ var _port_field: LineEdit
 var _roster: VBoxContainer
 var _host_color := PlayerColors.RED
 var _device := -1
+var _new_game: Button
 
 
 func setup(session: Session, versus: Versus) -> void:
@@ -142,6 +147,7 @@ func _show_page(new_page: Page) -> void:
 	_root.move_child(_body, 1)
 	match page:
 		Page.TITLE: _build_title()
+		Page.SOLO: _build_solo()
 		Page.HOST: _build_host()
 		Page.JOIN: _build_join()
 		Page.LOBBY: _build_lobby()
@@ -160,11 +166,55 @@ func _build_title() -> void:
 	column.add_child(UiStyle.label("SM64", 150))
 	column.add_child(UiStyle.label("ODYSSEY REMAKE", 54, UiStyle.GOLD))
 	column.add_child(UiStyle.spacer(34))
-	primary = _add_button(column, "Jogar Solo", func() -> void: solo_chosen.emit())
+	primary = _add_button(column, "Jogar Solo", _show_page.bind(Page.SOLO))
 	_add_button(column, "Multiplayer — Criar Sala", _show_page.bind(Page.HOST))
 	_add_button(column, "Multiplayer — Entrar na Sala", _show_page.bind(Page.JOIN))
 	_add_button(column, "Sair", func() -> void: get_tree().quit())
 	primary.grab_focus()
+
+
+func _build_solo() -> void:
+	var column := _add_wide_column("Jogar Solo")
+	_add_picker(column, _pick_solo_color)
+	picker.show_state(Settings.color, {}, false)
+	column.add_child(UiStyle.spacer(6))
+	var actions := UiStyle.row(20)
+	column.add_child(actions)
+	var saved: bool = has_save.call()
+	if saved:
+		primary = _add_button(actions, "Continuar", solo_chosen.emit.bind(Solo.CONTINUE))
+	_new_game = _add_button(actions, "Novo Jogo", _press_new_game.bind(saved))
+	if not saved:
+		primary = _new_game
+	_add_button(actions, "Modo Speedrun", solo_chosen.emit.bind(Solo.SPEEDRUN))
+	_add_button(actions, "Voltar", back)
+	var about := UiStyle.label("Speedrun: jogo do zero, com cronômetro. As estrelas não perguntam se é para salvar, e o seu save não muda.",
+			24, Color(1, 1, 1, 0.85))
+	about.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	column.add_child(about)
+	for item in picker.cards:
+		item.focus_neighbor_bottom = item.get_path_to(primary)
+	for action: Button in actions.get_children():
+		action.focus_neighbor_top = action.get_path_to(picker.cards[Settings.color])
+	primary.grab_focus()
+
+
+func _pick_solo_color(color: int) -> void:
+	Settings.color = color
+	Settings.save_file()
+	picker.show_state(color, {}, false)
+
+
+## Com um save guardado, um jogo novo pede um segundo toque.
+func _press_new_game(saved: bool) -> void:
+	if saved and _new_game.text != "Confirmar":
+		_new_game.text = "Confirmar"
+		_message.text = "O jogo novo toma o lugar do save atual. Aperte de novo para confirmar."
+		_new_game.focus_exited.connect(func() -> void:
+			_new_game.text = "Novo Jogo"
+			_message.text = "", CONNECT_ONE_SHOT)
+		return
+	solo_chosen.emit(Solo.NEW_GAME)
 
 
 func _build_host() -> void:
@@ -349,11 +399,11 @@ func _update_rules() -> void:
 	var values: Array[String] = []
 	var selected := 0
 	match mode:
-		Versus.Mode.RACE:
-			values.append("Nova corrida")
-			if Settings.race_id != "" or _versus.resume:
-				values.append("Continuar a última")
-			selected = int(_versus.resume)
+		Versus.Mode.COOP:
+			values.assign(["Save do host", "Jogo novo"])
+			if _versus.save == Versus.Save.LAST_NEW or (_session.role == Session.Role.HOST and has_room_save.call()):
+				values.append("Último jogo novo")
+			selected = _versus.save
 		Versus.Mode.HIDE:
 			for minutes in Versus.MINUTES:
 				values.append("%d minutos" % minutes)
@@ -363,11 +413,11 @@ func _update_rules() -> void:
 			selected = _versus.course - 1
 	_detail_row.visible = not values.is_empty()
 	if _detail_row.visible:
-		_detail_row.set_title({Versus.Mode.RACE: "Save", Versus.Mode.HIDE: "Tempo", Versus.Mode.LEVEL_RACE: "Fase"}[mode])
+		_detail_row.set_title({Versus.Mode.COOP: "Save", Versus.Mode.HIDE: "Tempo", Versus.Mode.LEVEL_RACE: "Fase"}[mode])
 		_detail_row.show_values(values, selected, editable)
 	_about.text = {
 		Versus.Mode.COOP: "Todos no mesmo jogo: as estrelas de cada um valem para o grupo.",
-		Versus.Mode.RACE: "Cada um com as suas estrelas, e os golpes machucam. Vence quem zerar o jogo primeiro.",
+		Versus.Mode.RACE: "Todos do zero, cada um com as suas estrelas, e os golpes machucam. Vence quem zerar o jogo primeiro.",
 		Versus.Mode.HIDE: "O caçador sorteado escolhe a fase. Encostou, pegou!",
 		Versus.Mode.LEVEL_RACE: "As 7 estrelas da fase, em ordem, e os golpes machucam. Vence quem pegar todas primeiro.",
 	}[mode]
@@ -391,14 +441,14 @@ func _press_primary() -> void:
 
 
 func _pick_mode(index: int) -> void:
-	_versus.configure(index as Versus.Mode, _versus.course, _versus.minutes, _versus.resume)
+	_versus.configure(index as Versus.Mode, _versus.course, _versus.minutes, _versus.save)
 
 
 func _pick_detail(index: int) -> void:
 	match _versus.mode:
-		Versus.Mode.RACE: _versus.configure(_versus.mode, _versus.course, _versus.minutes, index == 1)
-		Versus.Mode.HIDE: _versus.configure(_versus.mode, _versus.course, Versus.MINUTES[index], _versus.resume)
-		Versus.Mode.LEVEL_RACE: _versus.configure(_versus.mode, index + 1, _versus.minutes, _versus.resume)
+		Versus.Mode.COOP: _versus.configure(_versus.mode, _versus.course, _versus.minutes, index as Versus.Save)
+		Versus.Mode.HIDE: _versus.configure(_versus.mode, _versus.course, Versus.MINUTES[index], _versus.save)
+		Versus.Mode.LEVEL_RACE: _versus.configure(_versus.mode, index + 1, _versus.minutes, _versus.save)
 
 
 ## O cacador escolhe a fase; os outros esperam.
@@ -516,7 +566,7 @@ func _add_field(parent: Control, title: String, value: String, width: float, max
 		if event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_A:
 			field.accept_event()
 			field.unedit()
-			_text_pad.open(field, characters))
+			_text_pad.open(field, characters, _body))
 	return field
 
 

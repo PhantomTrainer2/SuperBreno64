@@ -36,7 +36,12 @@ uint32_t level_mesh_generation(void);
 void level_mesh_get(SM64LevelMesh *out);
 void level_mesh_get_view(SM64LevelInfo *out);
 /** Extracts lists[0]; the others are the ones drawn before it, most recent first. */
-void level_mesh_get_lists(const Gfx *const *lists, s32 count, s16 layer, SM64LevelMesh *out);
+/** Whether the list this node builds every frame is geometry, and not just state for the next ones. */
+bool level_mesh_is_geometry(const struct GraphNodeGenerated *node);
+/** Builds the list of such a node, at rest. scroll gets its texture speed. */
+Gfx *level_mesh_generate(const struct GraphNodeGenerated *node, f32 *scroll);
+void level_mesh_get_lists(const Gfx *const *lists, s32 count, s16 layer, f32 scroll,
+                          SM64LevelMesh *out);
 int32_t level_mesh_get_paintings(SM64PaintingState *out, int32_t max);
 void level_mesh_free(void);
 
@@ -46,6 +51,7 @@ void level_mesh_free(void);
 void object_draws_begin_frame(void);
 /** Forgets the meshes, which belong to the previous area. */
 void object_draws_reset(void);
+int32_t object_draws_add_models(void);
 int32_t object_draws_get(SM64ObjectDraw *out, int32_t max);
 int32_t object_shadows_get(SM64ObjectShadow *out, int32_t max);
 bool object_draws_get_mesh(int32_t mesh_id, SM64LevelMesh *out);

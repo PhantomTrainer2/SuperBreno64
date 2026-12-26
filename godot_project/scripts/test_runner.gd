@@ -1,11 +1,12 @@
 extends Node
 ## Validacao automatica, usada por tools/run_godot_test.ps1:
-##   godot --path godot_project -- --test [--scenario=garden|tour|restart|controls|showcase|moves|levels|doors|actions|hud|menu|mp|versus|binds|caps|camera] [--shot=arquivo.png]
+##   godot --path godot_project -- --test [--scenario=garden|tour|restart|controls|showcase|moves|levels|doors|actions|hud|menu|solo|mp|versus|binds|caps|camera|poses] [--shot=arquivo.png]
 ## Imprime as metricas, salva uma captura e sai com 0 se tudo passar.
 
 const WARMUP_SECONDS := 2.0
 const MIN_FPS_1_PERCENT_LOW := 60.0
 const LEVEL_CASTLE_GROUNDS := 16
+const MAX_STILL_SECONDS := 0.35
 
 
 ## Um erro de script interrompe a funcao em que ocorre, e com ela o resto das
@@ -30,12 +31,18 @@ var _worst_frame := 0.0
 var _marked_underruns := 0
 var _checks := 0
 var _script_errors := ScriptErrors.new()
+## Pose do Mario no ultimo quadro, ha quanto tempo ela nao muda e o que ja congelou
+var _pose: Array[Transform3D] = []
+var _still := 0.0
+var _frozen := {}
 
 
 func _enter_tree() -> void:
 	OS.add_logger(_script_errors)
 	main = get_parent()
-	main.save_dir = "user://sm64_save_test"
+	# O de poses ganha estrelas, o que mudaria os outros testes
+	# Cada execucao com --object tem o proprio save, para rodarem juntas
+	main.save_dir = "user://sm64_save_%s%s" % ["poses" if get_option("scenario", "") == "poses" else "test", get_option("object", "")]
 	main.follow_focus = false
 	Settings.persistent = false
 
@@ -48,16 +55,22 @@ func _ready() -> void:
 	main.input_override = pilot.get_input
 	var scenario: String = get_option("scenario", "garden")
 	print("== Teste: %s" % scenario)
+	if not main.is_prepared:
+		await main.prepared
 	await get_tree().process_frame
 	match scenario:
 		"garden": await _run_garden()
-		"tour", "showcase", "moves", "levels", "doors", "actions", "hud", "menu", "mp", "versus", "binds", "caps", "camera", "debug", "security":
+		"tour", "showcase", "moves", "levels", "doors", "actions", "hud", "menu", "solo", "mp", "versus", "binds", "caps", "camera", "debug", "security", "poses":
 			await _run_script("test_%s.gd" % scenario)
 		"restart": await _run_restart()
 		"controls": await _run_controls()
 		_: check(false, "cenario desconhecido")
+	check(_frozen.is_empty(), "nenhuma pose do Mario congelada: %s" % _frozen)
 	if _checks == 0 or _script_errors.count > 0:
 		check(false, "%d verificacoes, %d erros de script" % [_checks, _script_errors.count])
+	var variants := MaterialFactory.remember_variants()
+	if variants > 0:
+		print("  %d combinacoes novas em level_variants.txt" % variants)
 	print("RESULTADO: %s" % ("PASSOU" if failures == 0 else "FALHOU (%d)" % failures))
 	get_tree().quit(0 if failures == 0 else 1)
 
@@ -68,11 +81,31 @@ func _process(_delta: float) -> void:
 		_frame_times.append((now - _last_frame) / 1000.0)
 	_worst_frame = maxf(_worst_frame, (now - _last_frame) / 1000.0)
 	_last_frame = now
+	_watch_pose(_delta)
+
+
+## As animacoes do SM64 nunca param por muito tempo: uma pose imovel e uma animacao que
+## acabou antes da hora. Fora ficam as que o proprio jogo segura no ultimo quadro.
+func _watch_pose(delta: float) -> void:
+	if not main.mario.visible or main.mario.model == null or not main.runtime.is_running():
+		_still = 0.0
+		return
+	var skeleton: Skeleton3D = main.mario.model.find_children("*", "Skeleton3D")[0]
+	var pose: Array[Transform3D] = []
+	for bone in skeleton.get_bone_count():
+		pose.append(skeleton.get_bone_pose(bone))
+	_still = _still + delta if pose == _pose else 0.0
+	_pose = pose
+	var clip := main.mario.get_clip()
+	if _still > MAX_STILL_SECONDS and not String(clip).begins_with(MarioAnimations.SM64_PREFIX):
+		var mario := main.runtime.get_mario()
+		var key := "%s anim %d %s" % [SM64Names.ACTIONS.get(mario.action), mario.anim_id, clip]
+		_frozen[key] = maxf(_frozen.get(key, 0.0), snappedf(_still, 0.01))
 
 
 ## O menu e a partida em grupo comecam na tela inicial.
 func starts_playing() -> bool:
-	return get_option("scenario", "garden") not in ["menu", "mp", "versus", "security"]
+	return get_option("scenario", "garden") not in ["menu", "solo", "mp", "versus", "security"]
 
 
 func check(ok: bool, what: String) -> bool:

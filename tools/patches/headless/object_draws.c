@@ -21,7 +21,8 @@
 #define MAX_MESHES 1024
 
 struct DrawMesh {
-    const Gfx *displayList;
+    const Gfx *displayList; // Or the node, if it builds the list every frame
+    const struct GraphNodeGenerated *generated;
     s16 layer;
     s16 previous; // Drawn just before this one, or -1
 };
@@ -38,6 +39,7 @@ static const struct Object *sLastObject;
 static s32 sLastMesh;
 static u8 sEnvColor[4];
 static bool sBillboard;
+static const struct GraphNodeGenerated *sGenerated;
 
 void object_draws_begin_frame(void) {
     sNumDraws = 0;
@@ -71,7 +73,7 @@ static s32 find_or_add_mesh(const Gfx *displayList, s16 layer, s32 previous) {
     if (sNumMeshes == MAX_MESHES) {
         return -1;
     }
-    sMeshes[sNumMeshes] = (struct DrawMesh){ displayList, layer, previous };
+    sMeshes[sNumMeshes] = (struct DrawMesh){ displayList, sGenerated, layer, previous };
     return sNumMeshes++;
 }
 
@@ -113,7 +115,12 @@ void headless_on_display_list(void *displayList, s16 layer, Mat4 mtx) {
         sLastMesh = -1;
         memset(sEnvColor, 255, sizeof(sEnvColor));
     }
-    if (read_dynamic_list(displayList) || sNumDraws == MAX_DRAWS) {
+    if (sGenerated != NULL) {
+        displayList = (void *) sGenerated;
+    } else if (read_dynamic_list(displayList)) {
+        return;
+    }
+    if (sNumDraws == MAX_DRAWS) {
         return;
     }
     const s32 mesh = find_or_add_mesh(displayList, layer, sLastMesh);
@@ -136,6 +143,10 @@ void headless_set_billboard(s32 active) {
     sBillboard = active;
 }
 
+void headless_set_generated(const struct GraphNodeGenerated *node) {
+    sGenerated = node != NULL && level_mesh_is_geometry(node) ? node : NULL;
+}
+
 void headless_on_shadow(Vec3f pos, f32 scale, u8 solidity, s8 type) {
     const struct Object *obj = current_object();
     if (obj == NULL || obj == gMarioObject || sNumShadows == MAX_SHADOWS) {
@@ -149,7 +160,58 @@ void headless_on_shadow(Vec3f pos, f32 scale, u8 solidity, s8 type) {
     shadow->is_square = type >= 10; // SHADOW_SQUARE_PERMANENT and the rectangles
 }
 
+static void add_nodes(struct GraphNode *first, s32 *previous) {
+    struct GraphNode *node = first;
+    do {
+        const Gfx *list = NULL;
+        switch (node->type) {
+            case GRAPH_NODE_TYPE_OBJECT_PARENT:
+            case GRAPH_NODE_TYPE_OBJECT:
+                continue;
+            case GRAPH_NODE_TYPE_TRANSLATION_ROTATION:
+                list = ((struct GraphNodeTranslationRotation *) node)->displayList;
+                break;
+            case GRAPH_NODE_TYPE_ANIMATED_PART:
+                list = ((struct GraphNodeAnimatedPart *) node)->displayList;
+                break;
+            case GRAPH_NODE_TYPE_TRANSLATION:
+                list = ((struct GraphNodeTranslation *) node)->displayList;
+                break;
+            case GRAPH_NODE_TYPE_ROTATION:
+                list = ((struct GraphNodeRotation *) node)->displayList;
+                break;
+            case GRAPH_NODE_TYPE_SCALE:
+                list = ((struct GraphNodeScale *) node)->displayList;
+                break;
+            case GRAPH_NODE_TYPE_BILLBOARD:
+                list = ((struct GraphNodeBillboard *) node)->displayList;
+                break;
+            case GRAPH_NODE_TYPE_DISPLAY_LIST:
+                list = ((struct GraphNodeDisplayList *) node)->displayList;
+                break;
+        }
+        if (list != NULL) {
+            const s32 mesh = find_or_add_mesh(list, node->flags >> 8, *previous);
+            *previous = mesh >= 0 ? mesh : *previous;
+        }
+        if (node->children != NULL) {
+            add_nodes(node->children, previous);
+        }
+    } while ((node = node->next) != first);
+}
+
 // API
+
+int32_t object_draws_add_models(void) {
+    sGenerated = NULL;
+    for (s32 i = 0; i < 256; i++) {
+        s32 previous = -1;
+        if (gLoadedGraphNodes[i] != NULL) {
+            add_nodes(gLoadedGraphNodes[i], &previous);
+        }
+    }
+    return sNumMeshes;
+}
 
 int32_t object_draws_get(SM64ObjectDraw *out, int32_t max) {
     if (out != NULL) {
@@ -180,12 +242,24 @@ bool object_draws_get_mesh(int32_t mesh_id, SM64LevelMesh *out) {
     // Parts that rely on the state left by the one before are rare and shallow
     const Gfx *lists[8];
     s32 count = 0;
+    f32 scroll = 0.0f;
     if (mesh_id < 0 || mesh_id >= sNumMeshes) {
         return false;
     }
     for (s32 i = mesh_id; i >= 0 && count < 8; i = sMeshes[i].previous) {
+        // A generated list sets everything it needs, and leaves the state as it was
+        if (sMeshes[i].generated != NULL) {
+            if (i == mesh_id) {
+                lists[count++] = level_mesh_generate(sMeshes[i].generated, &scroll);
+                break;
+            }
+            continue;
+        }
         lists[count++] = sMeshes[i].displayList;
     }
-    level_mesh_get_lists(lists, count, sMeshes[mesh_id].layer, out);
+    if (lists[0] == NULL) {
+        return false;
+    }
+    level_mesh_get_lists(lists, count, sMeshes[mesh_id].layer, scroll, out);
     return true;
 }
