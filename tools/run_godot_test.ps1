@@ -25,6 +25,7 @@
              (-Only ceiling,cannon,death,door,slope,bowser,dorrie,mips,piranha,objects,fight,scenery,zones,bubble,shaders)
     security: ataca uma sala aberta neste PC (sem codigo, host falso, mensagens adulteradas,
               inundacao); os ERROR do log sao os ataques sendo recusados
+    -Package testa o jogo exportado, ja construido, em vez do projeto.
     A partida em grupo tem o proprio teste: run_mp_test.ps1.
     Abre em tela cheia e com V-Sync desligado. Nao use o PC durante o teste.
 .EXAMPLE
@@ -37,22 +38,25 @@ param(
     [string]$Scenario = 'garden',
     [string]$Godot = 'D:\SteamLibrary\steamapps\common\Godot Engine\godot.windows.opt.tools.64.exe',
     [int]$TimeoutSeconds = 240,
-    [string]$Only = ''
+    [string]$Only = '',
+    [string]$Package = '' # Pasta com SuperBreno64.exe e game_data
 )
 
 $ErrorActionPreference = 'Stop'
 
 $project = Join-Path (Split-Path -Parent $PSScriptRoot) 'godot_project'
+if ($Package) { $Godot = Join-Path $Package 'SuperBreno64.exe' }
 if (-not (Test-Path $Godot)) {
     throw "Godot nao encontrado em '$Godot'. Use -Godot para indicar o executavel."
 }
-if (-not (Test-Path (Join-Path $project '.godot'))) {
+if (-not $Package -and -not (Test-Path (Join-Path $project '.godot'))) {
     # A primeira abertura registra as classes e a extensao
     & $Godot --headless --path $project --import | Out-Null
 }
 
 $log = Join-Path ([IO.Path]::GetTempPath()) "sm64_godot_$Scenario.log"
-$arguments = "--path `"$project`" --log-file `"$log`" -- --test --scenario=$Scenario --only=$Only"
+$where = if ($Package) { "" } else { "--path `"$project`" " }
+$arguments = "$where--log-file `"$log`" -- --test --scenario=$Scenario --only=$Only"
 $process = Start-Process $Godot $arguments -PassThru
 $null = $process.Handle # Sem isto o ExitCode vem vazio
 if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {

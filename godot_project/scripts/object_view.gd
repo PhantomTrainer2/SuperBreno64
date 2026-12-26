@@ -8,7 +8,6 @@ extends Node3D
 ##     por peca, com material PBR
 ## Se um modelo do Odyssey nao foi convertido, o objeto usa as pecas originais.
 
-const ASSETS := "res://assets/smo/%s.glb"
 
 ## Itens do Odyssey por model_id (include/model_ids.h), so os que valem em todas
 ## as fases. offset e em metros e scale no tamanho do objeto do SM64.
@@ -110,9 +109,9 @@ func start_loading() -> void:
 		_loading.append_array(view.get_models())
 	for props: Dictionary in [PROPS, PROPS_BY_BEHAVIOR]:
 		for prop: Dictionary in props.values():
-			_loading.append(ASSETS % prop.model)
+			_loading.append(GameFiles.model(prop.model))
 	for plant: Array in UNDERGROWTH:
-		_loading.append(ASSETS % plant[0])
+		_loading.append(GameFiles.model(plant[0]))
 	var seen := {}
 	_loading.assign(_loading.filter(func(path: String) -> bool:
 		var is_new := not seen.has(path)
@@ -151,7 +150,7 @@ func _classify(behavior: StringName, model_id: int, _animated: bool) -> int:
 				view.batch = _runtime.add_object_batch(RID())
 			return view.batch
 	var prop: Dictionary = PROPS_BY_BEHAVIOR.get(behavior, PROPS.get(model_id, {}))
-	if prop.is_empty() or not ResourceLoader.exists(ASSETS % prop.model):
+	if prop.is_empty() or not ResourceLoader.exists(GameFiles.model(prop.model)):
 		return SM64Runtime.OBJECT_ORIGINAL
 	var key := "%s %s" % [prop.model, prop.get("coin", prop.get("ghost", ""))]
 	if not _batch_by_model.has(key):
@@ -310,7 +309,7 @@ static func _draw_writing() -> ImageTexture:
 
 ## Junta as malhas da cena numa so, ja na posicao e no tamanho certos.
 static func bake(model: String, place: Transform3D) -> ArrayMesh:
-	var scene := (load(ASSETS % model) as PackedScene).instantiate()
+	var scene := (load(GameFiles.model(model)) as PackedScene).instantiate()
 	var result := ArrayMesh.new()
 	for instance: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
 		var local := place * instance.transform
@@ -356,7 +355,7 @@ func _plant_undergrowth() -> void:
 	if trunks.is_empty():
 		return
 	for plant: Array in UNDERGROWTH:
-		if not ResourceLoader.exists(ASSETS % plant[0]):
+		if not ResourceLoader.exists(GameFiles.model(plant[0])):
 			continue
 		if not _meshes.has(plant[0]):
 			_meshes[plant[0]] = bake(plant[0], Transform3D(Basis.from_scale(Vector3.ONE * plant[1])))

@@ -7,17 +7,20 @@
     Feche o editor do Godot antes: ele mantem a DLL da extensao aberta.
 .EXAMPLE
     .\tools\build_gdextension.ps1
-    .\tools\build_gdextension.ps1 -Target template_release
+    .\tools\build_gdextension.ps1 -Release
 #>
 param(
     [ValidateSet('template_debug', 'template_release')]
     [string]$Target = 'template_debug', # a que o editor do Godot carrega
+    # O mesmo que -Target template_release: otimizada e sem simbolos, para o jogo exportado
+    [switch]$Release,
     [string]$Msys2Root = 'C:\msys64',
     [int]$Jobs = [Environment]::ProcessorCount,
     [switch]$Clean
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Release) { $Target = 'template_release' }
 
 $root = Split-Path -Parent $PSScriptRoot
 $bash = Join-Path $Msys2Root 'usr\bin\bash.exe'

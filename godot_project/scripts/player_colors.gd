@@ -14,13 +14,13 @@ const COLORS: Array[Color] = [
 	Color(0.92, 0.1, 0.13), Color(0.16, 0.72, 0.25), Color(1.0, 0.8, 0.1), Color(0.6, 0.28, 0.92),
 ]
 ## So as pecas que mudam; o vermelho e o proprio mario.glb.
-const MODELS: Array[String] = [
-	"", "res://assets/smo/mario_green.glb", "res://assets/smo/mario_yellow.glb", "res://assets/smo/mario_purple.glb",
+static var MODELS: Array[String] = [
+	"", GameFiles.model("mario_green"), GameFiles.model("mario_yellow"), GameFiles.model("mario_purple"),
 ]
 
 ## Trajes que valem para qualquer cor: o do easter egg e o do bone de metal.
-const RETRO_MODEL := "res://assets/smo/mario_64.glb"
-const METAL_MODEL := "res://assets/smo/mario_metal.glb"
+static var RETRO_MODEL := GameFiles.model("mario_64")
+static var METAL_MODEL := GameFiles.model("mario_metal")
 
 
 static func is_valid(color: int) -> bool:

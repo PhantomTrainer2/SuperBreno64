@@ -1,0 +1,149 @@
+﻿SM64 ODYSSEY REMAKE
+===================
+
+O Super Mario 64 de verdade, com a aparência do Super Mario Odyssey, sozinho ou com até
+4 jogadores pela internet.
+
+Este pacote NÃO traz nenhum arquivo da Nintendo. Na primeira vez, o jogo é construído no
+seu computador a partir das SUAS cópias dos dois jogos.
+
+
+1. O QUE VOCÊ PRECISA TER ANTES
+-------------------------------
+
+Computador
+  - Windows 11 (ou 10 atualizado) de 64 bits
+  - Placa de vídeo com Vulkan. Referência: RTX 2060 em 1080p
+  - Uns 8 GB livres no disco C: para instalar os programas e construir o jogo
+  - Internet, só para baixar os programas gratuitos do passo 3
+
+Arquivos seus (o pacote não ajuda a consegui-los)
+  - A ROM do Super Mario 64 americano (US), em formato .z64, com 8 MB
+      SHA-1: 9bef1128717f958171a4afac3ed78ee2bb4e86ce
+      A europeia, a japonesa, a Shindou e ROMs modificadas não servem.
+  - O RomFS do Super Mario Odyssey: a pasta com o conteúdo do jogo, extraída do seu
+      console. Dentro dela precisa haver uma pasta chamada ObjectData.
+
+Programas gratuitos (o assistente instala os que faltarem)
+  - MSYS2 com o MinGW64 e o Python
+  - Blender 4.5
+
+
+2. ABRIR O JOGO
+---------------
+
+  1. Extraia o .zip INTEIRO para uma pasta sua, por exemplo C:\Jogos\SuperBreno64.
+     Não abra de dentro do .zip nem use a pasta "Arquivos de Programas".
+  2. Abra SuperBreno64.exe.
+     O Windows pode avisar que não conhece o programa, porque ele não é assinado:
+     clique em "Mais informações" e em "Executar assim mesmo".
+
+
+3. PRIMEIRA VEZ: CONSTRUIR O JOGO
+---------------------------------
+
+O assistente abre sozinho.
+
+  1. "Selecionar ROM do Mario 64 (.z64)": escolha a sua ROM. Ela é conferida na hora.
+  2. "Selecionar pasta RomFS do Mario Odyssey": escolha a pasta que contém ObjectData.
+  3. Se algum pré-requisito aparecer como "falta", clique em "Instalar pré-requisitos
+     automaticamente". Ao clicar, você aceita as licenças do MSYS2 e do Blender. O Windows
+     pode pedir permissão para os instaladores: responda "Sim".
+  4. "Construir Jogo". Leva de 10 a 20 minutos (uns 8 em um i7 de 8 núcleos);
+     dá para acompanhar na barra e no registro.
+  5. "Jogar". Nas próximas vezes o jogo abre direto no menu.
+
+Na primeira abertura aparece "Preparando os gráficos" por cerca de um minuto. Nas próximas
+são poucos segundos.
+
+Para trocar de ROM ou de RomFS, use "Reconstruir / Alterar ROMs" no menu inicial.
+
+
+4. CONTROLES
+------------
+
+Funcionam controles XInput (Xbox e compatíveis) e DualSense/DualShock 4, por cabo ou
+Bluetooth. Ligue o controle a qualquer momento. Tudo pode ser trocado em Pausa > Controller
+Binds, onde também fica a escolha entre a câmera clássica e a moderna.
+
+                       Xbox            DualSense          Teclado
+  Andar                Analógico esq.  Analógico esq.     W A S D
+  Pular / confirmar    A               Cruz               Espaço
+  Atacar / pegar       X ou B          Quadrado ou Bola   Shift ou mouse esquerdo
+  Agachar              LT RT LB RB     L2 R2 L1 R1        Ctrl
+  Câmera               Analógico dir.  Analógico dir.     Setas (mouse na moderna)
+  Centralizar câmera   RS              R3                 E
+  Primeira pessoa      Y               Triângulo          F
+  Pausar               Start           Options            Enter ou Esc
+
+  F11 liga e desliga a tela cheia.
+
+
+5. JOGAR ONLINE COM UM AMIGO
+----------------------------
+
+Os dois precisam ter o jogo já construído, da mesma versão do pacote.
+
+Preparar a Radmin VPN (uma vez só)
+  1. Baixem e instalem a Radmin VPN, gratuita: https://www.radmin-vpn.com
+  2. Um de vocês: Rede > Criar rede. Escolha um nome e uma senha e passe ao amigo.
+  3. O outro: Rede > Ingressar em uma rede, com o mesmo nome e senha.
+  4. Confiram se um aparece para o outro na lista, com a bolinha acesa.
+
+Quem HOSPEDA
+  1. Deixe a Radmin VPN aberta e abra o jogo.
+  2. "Multiplayer — Criar Sala", escreva o apelido, escolha a cor e "Criar Sala".
+     Se o Firewall do Windows perguntar, permita em redes privadas E públicas: a Radmin
+     costuma contar como pública.
+  3. O lobby mostra o SEU IP (da Radmin, começa com 26.) e o CÓDIGO DA SALA. Mande os dois
+     ao amigo. O código muda a cada sala.
+  4. Escolha o modo: co-op, corrida, esconde-esconde ou Level Race.
+  5. Quando todos aparecerem prontos, "Entrar no Jogo".
+
+Quem ENTRA
+  1. Deixe a Radmin VPN aberta e abra o jogo.
+  2. "Multiplayer — Entrar na Sala".
+  3. Escreva o apelido, o IP do host e o código da sala, e "Conectar".
+  4. Escolha uma cor que ninguém pegou e espere o host.
+
+Na mesma casa não é preciso VPN: use o IP da rede local que aparece no lobby.
+
+Não conectou?
+  - Confiram o IP e o código: um código errado é recusado, e errar muitas vezes bloqueia por
+    um tempo.
+  - A porta é a 27015 UDP, e precisa ser a mesma nos dois.
+  - No PC do host: Segurança do Windows > Firewall > Permitir um aplicativo > SuperBreno64,
+    marcado em Privada e Pública.
+  - Versões diferentes do pacote não jogam juntas.
+
+
+6. PROBLEMAS
+------------
+
+  "Não é a ROM americana (US) original"
+      O arquivo é de outra região, está modificado ou em outro formato (.n64, .v64).
+  "Não há uma pasta ObjectData"
+      Escolha a pasta de cima: a que contém ObjectData, ou a que contém romfs.
+  A instalação automática falhou
+      Instale à mão e volte ao assistente:
+        Blender 4.5:  https://www.blender.org/download/lts/4-5/
+        MSYS2:        https://www.msys2.org  (na pasta C:\msys64)
+        depois, no terminal "MSYS2 MINGW64":
+        pacman -S --needed base-devel python mingw-w64-x86_64-gcc
+  A construção falhou
+      O motivo aparece no assistente, e o registro completo fica em game_data\setup.log.
+      Veja também se o antivírus bloqueou algum arquivo e tente de novo.
+  Onde ficam os saves
+      %APPDATA%\Godot\app_userdata\SM64 Odyssey Remake
+      Apagar ou mover a pasta do jogo não apaga os saves.
+
+
+7. ANTES DE PASSAR PARA OUTRA PESSOA
+------------------------------------
+
+Mande o .zip original. A pasta game_data, criada na construção, contém conteúdo extraído dos
+SEUS jogos e não pode ser compartilhada. Se for copiar a pasta do jogo, apague game_data
+antes: cada amigo constrói a dele, com as próprias cópias.
+
+Projeto de fã, gratuito e sem ligação com a Nintendo. Super Mario 64 e Super Mario Odyssey
+são da Nintendo. As licenças do que vem no pacote estão em LICENCAS.txt.

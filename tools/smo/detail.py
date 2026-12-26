@@ -13,6 +13,7 @@ As peles ficam na ordem de SKINS, a mesma de SurfaceSkins.Look.
 As camadas ficam empilhadas na ordem de LAYERS, a mesma de SurfaceKinds.Detail.
 """
 
+import os
 import sys
 from pathlib import Path
 
@@ -23,8 +24,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bfres_data import Archive, enable_addon  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-EXTRACTED = ROOT / "build" / "smo_extracted"
-OUTPUT = ROOT / "godot_project" / "assets" / "smo"
+EXTRACTED = Path(os.environ.get("SMO_EXTRACTED") or ROOT / "build" / "smo_extracted")
+OUTPUT = Path(os.environ.get("SMO_OUTPUT") or ROOT / "godot_project" / "assets" / "smo")
 SIZE = 512
 LAVA = "MoonWorldCaptureParadeStageTexture"
 WATER = ("LakeWorldHomeStageTexture", "WaterNrm")
@@ -145,7 +146,7 @@ def save(name, pixels):
         type="CompressedTexture2DArray" if array else "CompressedTexture2D",
         extra=f"slices/horizontal=1\nslices/vertical={len(layers)}\n" if array else "",
         high="true" if name in ("detail_normal", "skin_normal", "skin_albedo") else "false"), encoding="utf-8", newline="\n")
-    print(f"{name}.glb: {width}x{height}")
+    print(f"{name}.glb: {width}x{height}", flush=True)
 
 
 def save_lava():

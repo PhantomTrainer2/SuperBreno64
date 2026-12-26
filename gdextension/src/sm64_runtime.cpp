@@ -125,7 +125,7 @@ bool SM64Runtime::init_core(bool p_skip_intro, const String &p_save_dir, float p
 	last_error = String();
 
 	ProjectSettings *settings = ProjectSettings::get_singleton();
-	const String library_path = settings->globalize_path("res://bin/libsm64_core.dll");
+	const String library_path = settings->globalize_path(core_path);
 	std::string error;
 	if (!core.load(to_wide(library_path), error)) {
 		return fail(vformat("nao foi possivel carregar '%s': %s", library_path, String::utf8(error.c_str())));
@@ -149,6 +149,17 @@ bool SM64Runtime::init_core(bool p_skip_intro, const String &p_save_dir, float p
 	}
 	running = true;
 	return true;
+}
+
+bool SM64Runtime::is_setup_complete() {
+	if (core.is_loaded()) {
+		return true;
+	}
+	std::string error;
+	CoreLibrary probe; // Checks the version too: an old DLL has to be rebuilt
+	const bool usable = probe.load(to_wide(ProjectSettings::get_singleton()->globalize_path(core_path)), error);
+	probe.unload();
+	return usable;
 }
 
 void SM64Runtime::shutdown_core() {
@@ -1137,6 +1148,9 @@ void SM64Runtime::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("shutdown_core"), &SM64Runtime::shutdown_core);
 	ClassDB::bind_method(D_METHOD("is_running"), &SM64Runtime::is_running);
 	ClassDB::bind_method(D_METHOD("get_last_error"), &SM64Runtime::get_last_error);
+	ClassDB::bind_method(D_METHOD("set_core_path", "path"), &SM64Runtime::set_core_path);
+	ClassDB::bind_method(D_METHOD("get_core_path"), &SM64Runtime::get_core_path);
+	ClassDB::bind_method(D_METHOD("is_setup_complete"), &SM64Runtime::is_setup_complete);
 	ClassDB::bind_method(D_METHOD("set_input", "stick", "buttons"), &SM64Runtime::set_input);
 	ClassDB::bind_method(D_METHOD("step_frame"), &SM64Runtime::step_frame);
 

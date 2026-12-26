@@ -90,6 +90,12 @@ public:
 	bool is_running() const { return running; }
 	godot::String get_last_error() const { return last_error; }
 
+	// Where libsm64_core.dll is. It may not exist yet: init_core() then fails, and
+	// is_setup_complete() says so without printing an error.
+	void set_core_path(const godot::String &p_path) { core_path = p_path; }
+	godot::String get_core_path() const { return core_path; }
+	bool is_setup_complete();
+
 	void set_input(const godot::Vector2 &p_stick, int p_buttons);
 	bool step_frame();
 
@@ -212,6 +218,7 @@ private:
 		bool colors = false;
 	};
 
+	godot::String core_path = "res://bin/libsm64_core.dll";
 	CoreLibrary core;
 	bool running = false;
 	bool quit = false;

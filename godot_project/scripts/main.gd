@@ -60,6 +60,7 @@ var _costumes: Array[Resource] = []
 
 
 func _ready() -> void:
+	runtime.set_core_path(GameFiles.get_core())
 	objects.setup(runtime, level.materials)
 	runtime.area_changed.connect(_on_area_changed)
 	session.progress_changed.connect(_merge_progress)
@@ -74,6 +75,9 @@ func _ready() -> void:
 	menu.has_save = func() -> bool: return has_progress(save_dir)
 	menu.has_room_save = func() -> bool: return has_progress(_get_room_save_dir())
 	menu.game_entered.connect(_play_together)
+	menu.rebuild_chosen.connect(func() -> void:
+		Boot.wants_setup = true
+		get_tree().change_scene_to_file("res://boot.tscn"))
 	controls.pad_changed.connect(_on_pad_changed)
 	hud.pause.controls = controls
 	hud.pause.resume_chosen.connect(_close_pause)

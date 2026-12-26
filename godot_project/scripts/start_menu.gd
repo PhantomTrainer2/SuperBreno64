@@ -5,6 +5,8 @@ extends CanvasLayer
 signal solo_chosen(start: Solo)
 ## O host aceitou a entrada: hora de abrir o jogo.
 signal game_entered
+## Refazer game_data, no assistente
+signal rebuild_chosen
 
 enum Page { TITLE, SOLO, HOST, JOIN, LOBBY, PICK }
 enum Solo { CONTINUE, NEW_GAME, SPEEDRUN }
@@ -169,6 +171,8 @@ func _build_title() -> void:
 	primary = _add_button(column, "Jogar Solo", _show_page.bind(Page.SOLO))
 	_add_button(column, "Multiplayer — Criar Sala", _show_page.bind(Page.HOST))
 	_add_button(column, "Multiplayer — Entrar na Sala", _show_page.bind(Page.JOIN))
+	if GameFiles.is_external():
+		_add_button(column, "Reconstruir / Alterar ROMs", rebuild_chosen.emit)
 	_add_button(column, "Sair", func() -> void: get_tree().quit())
 	primary.grab_focus()
 

@@ -11,8 +11,11 @@ config_version=5
 [application]
 
 config/name="SM64 Odyssey Remake"
-run/main_scene="res://main.tscn"
+run/main_scene="res://boot.tscn"
+run/flush_stdout_on_print=true
+config/version="1.0.0"
 config/features=PackedStringArray("4.8", "Forward Plus")
+config/icon="res://ui/cap.svg"
 
 [display]
 

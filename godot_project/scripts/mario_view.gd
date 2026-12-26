@@ -3,7 +3,6 @@ extends Node3D
 ## Mario do Odyssey, animado conforme o estado que o core informa. Nada aqui
 ## influencia a simulacao.
 
-const MODEL_PATH := "res://assets/smo/mario.glb"
 ## O Mario do Odyssey tem 1,53 m; o do SM64, 1,60 m (100 unidades = 1 m).
 const MODEL_SCALE := 1.05
 
@@ -73,15 +72,19 @@ var _carry := 0.0
 var _invincible := 0
 var _flags := -1
 var _blink_timer := 2.0
+## Fica na memoria: reler o arquivo a cada Mario travaria quando um amigo chega
+static var _scene: PackedScene
 
 
 func _ready() -> void:
 	_shadow.top_level = true
 	add_child(_shadow)
-	if not ResourceLoader.exists(MODEL_PATH):
-		push_warning("mario.glb nao existe; rode tools/convert_smo_assets.ps1")
+	if not ResourceLoader.exists(GameFiles.model("mario")):
+		push_warning("o modelo do Mario nao existe; rode tools/convert_smo_assets.ps1")
 		return
-	model = (load(MODEL_PATH) as PackedScene).instantiate()
+	if _scene == null:
+		_scene = load(GameFiles.model("mario"))
+	model = _scene.instantiate()
 	model.scale = Vector3.ONE * MODEL_SCALE
 	add_child(model)
 	for mesh: MeshInstance3D in model.find_children("*", "MeshInstance3D"):

@@ -5,6 +5,7 @@ locais de vendor/sm64ex viram clipes do modelo novo: cada osso copia o quanto o 
 correspondente girou desde uma pose de referencia, e o quadril copia o percurso.
 """
 
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,7 +14,7 @@ import numpy as np
 
 from bfres_data import euler_to_matrix
 
-SM64 = Path(__file__).resolve().parents[2] / "vendor" / "sm64ex"
+SM64 = Path(os.environ.get("SM64EX_DIR") or Path(__file__).resolve().parents[2] / "vendor" / "sm64ex")
 FPS = 30.0
 NO_LOOP = 1
 # Raiz da animacao: qual parte do percurso vale (ANIM_FLAG_HOR_TRANS, VERT_TRANS e 6)

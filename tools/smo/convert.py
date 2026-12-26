@@ -7,6 +7,7 @@ como nos InitPartsFixInfo*.byml do jogo, e funde as animacoes de mesmo nome.
 mario e goomba vem de characters.py, montados a mao; os demais, de models.py.
 """
 
+import os
 import re
 import sys
 from dataclasses import dataclass, field
@@ -23,9 +24,11 @@ from glb import Glb  # noqa: E402
 from models import MODELS  # noqa: E402
 from sm64_anims import transfer  # noqa: E402
 
+sys.stdout.reconfigure(line_buffering=True)  # O assistente acompanha por aqui
+
 ROOT = Path(__file__).resolve().parents[2]
-EXTRACTED = ROOT / "build" / "smo_extracted"
-OUTPUT = ROOT / "godot_project" / "assets" / "smo"
+EXTRACTED = Path(os.environ.get("SMO_EXTRACTED") or ROOT / "build" / "smo_extracted")
+OUTPUT = Path(os.environ.get("SMO_OUTPUT") or ROOT / "godot_project" / "assets" / "smo")
 SCALE = 0.01  # centimetros -> metros
 FPS = 60.0
 FRAME_STEP = 2

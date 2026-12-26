@@ -5,6 +5,7 @@
 #include <godot_cpp/core/defs.hpp>
 #include <godot_cpp/godot.hpp>
 
+#include "block_compressor.h"
 #include "sm64_runtime.h"
 
 using namespace godot;
@@ -12,6 +13,7 @@ using namespace godot;
 void initialize_sm64_module(ModuleInitializationLevel p_level) {
 	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE) {
 		GDREGISTER_CLASS(SM64Runtime);
+		GDREGISTER_ABSTRACT_CLASS(BlockCompressor);
 	}
 }
 

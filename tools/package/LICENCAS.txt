@@ -1,0 +1,34 @@
+﻿LICENÇAS DO QUE VEM NESTE PACOTE
+
+Godot Engine 4.8 (SuperBreno64.exe) e godot-cpp (extensão .dll)
+    Licença MIT. https://godotengine.org/license
+    Copyright (c) 2014-present Godot Engine contributors.
+    Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy of this
+    software and associated documentation files (the "Software"), to deal in the Software
+    without restriction, including without limitation the rights to use, copy, modify, merge,
+    publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+    to whom the Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all copies or
+    substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+    INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+    PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+    FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+    OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    O Godot usa outras bibliotecas livres: https://godotengine.org/license/#third-party
+
+io_scene_bfres 2.3.0, de ranidspace (setup/io_scene_bfres.zip)
+    GPL 3 ou posterior; o texto está em LICENSE, dentro do .zip. É o código-fonte completo.
+    https://extensions.blender.org
+    Inclui texture2ddecoder 1.0.6 (MIT).
+
+sm64ex (setup/sm64ex.zip)
+    Código da descompilação do Super Mario 64 e da versão para PC, com as alterações deste
+    projeto já aplicadas. Não contém a ROM nem os arquivos extraídos dela.
+    https://github.com/sm64pc/sm64ex

@@ -41,3 +41,6 @@ tools/last_frame*.png
 
 # Configuracao local de MCP (caminho do Godot desta maquina)
 .mcp.json
+
+# Pacote distribuivel (tools/package_release.ps1)
+dist/

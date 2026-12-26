@@ -7,11 +7,6 @@ extends RefCounted
 
 enum Layer { FORCE, OPAQUE, OPAQUE_DECAL, OPAQUE_INTER, ALPHA, TRANSPARENT, TRANSPARENT_DECAL, TRANSPARENT_INTER }
 
-const DETAIL_ALBEDO := "res://assets/smo/detail_albedo.png"
-const DETAIL_NORMAL := "res://assets/smo/detail_normal.png"
-const SKIN_ALBEDO := "res://assets/smo/skin_albedo.png"
-const SKIN_NORMAL := "res://assets/smo/skin_normal.png"
-
 ## Lado maior das texturas ampliadas. As do SM64 tem 32 ou 64 pixels.
 const TEXTURE_SIZE := 256
 ## Texels de borda usados na ampliacao, para as repeticoes emendarem.
@@ -42,12 +37,12 @@ var _skin_normal: TextureLayered
 
 
 func _init() -> void:
-	if ResourceLoader.exists(DETAIL_ALBEDO) and ResourceLoader.exists(DETAIL_NORMAL):
-		_detail_albedo = load(DETAIL_ALBEDO)
-		_detail_normal = load(DETAIL_NORMAL)
-		_waves = load(LevelView.WAVES)
-		_skin_albedo = load(SKIN_ALBEDO)
-		_skin_normal = load(SKIN_NORMAL)
+	if ResourceLoader.exists(GameFiles.texture("detail_albedo")):
+		_detail_albedo = GameFiles.load_layered("detail_albedo")
+		_detail_normal = GameFiles.load_layered("detail_normal")
+		_waves = load(GameFiles.texture("water_normal"))
+		_skin_albedo = GameFiles.load_layered("skin_albedo")
+		_skin_normal = GameFiles.load_layered("skin_normal")
 	else:
 		push_warning("Texturas de detalhe ausentes; rode tools/convert_smo_assets.ps1")
 
@@ -174,8 +169,8 @@ func _get_material(info: Dictionary, sprite_box: AABB, flame: bool, grass: bool)
 		material.render_priority = 1 # Na frente do proprio clarao
 	material.set_shader_parameter(&"leaf", kind.get("leaf", 0.0))
 	material.set_shader_parameter(&"relief", kind.get("relief", 0.0))
-	if mode == &"lava" and ResourceLoader.exists(LevelView.LAVA):
-		material.set_shader_parameter(&"lava_texture", load(LevelView.LAVA))
+	if mode == &"lava" and ResourceLoader.exists(GameFiles.texture("lava")):
+		material.set_shader_parameter(&"lava_texture", load(GameFiles.texture("lava")))
 	var liquid: bool = info.painting > 0 and flags & SM64Runtime.MATERIAL_TEXTURE_GEN != 0
 	if liquid:
 		material.set_shader_parameter(&"base_metallic", 0.9)

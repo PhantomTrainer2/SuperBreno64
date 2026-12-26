@@ -22,12 +22,14 @@ param(
     [string]$Mode = 'coop',
     [string]$Godot = 'D:\SteamLibrary\steamapps\common\Godot Engine\godot.windows.opt.tools.64.exe',
     [int]$Port = 27115,
-    [int]$TimeoutSeconds = 200
+    [int]$TimeoutSeconds = 200,
+    [string]$Package = '' # Pasta com SuperBreno64.exe e game_data: testa o jogo exportado
 )
 
 $ErrorActionPreference = 'Stop'
 
 $project = Join-Path (Split-Path -Parent $PSScriptRoot) 'godot_project'
+if ($Package) { $Godot = Join-Path $Package 'SuperBreno64.exe' }
 if (-not (Test-Path $Godot)) {
     throw "Godot nao encontrado em '$Godot'. Use -Godot para indicar o executavel."
 }
@@ -37,7 +39,8 @@ $scenario = if ($Mode -eq 'coop') { '--scenario=mp' } else { "--scenario=versus 
 $players = foreach ($slot in 0..3) {
     $log = Join-Path ([IO.Path]::GetTempPath()) "sm64_mp_${Mode}_$slot.log"
     if (Test-Path $log) { Remove-Item $log }
-    $arguments = "--path `"$project`" --log-file `"$log`" -- --test $scenario --slot=$slot --port=$Port `"--shot=$shot`""
+    $where = if ($Package) { "" } else { "--path `"$project`" " }
+    $arguments = "$where--log-file `"$log`" -- --test $scenario --slot=$slot --port=$Port `"--shot=$shot`""
     [pscustomobject]@{ Slot = $slot; Log = $log; Process = Start-Process $Godot $arguments -PassThru }
 }
 

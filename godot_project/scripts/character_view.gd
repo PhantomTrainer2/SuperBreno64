@@ -4,7 +4,6 @@ extends Node3D
 ## tem a propria pose, entao nao cabem num MultiMesh: os nos sao reaproveitados
 ## (pooling) em vez de criados e apagados. A tabela fica em characters.gd.
 
-const MODEL_PATH := "res://assets/smo/%s.glb"
 const FADE := 0.12
 
 
@@ -32,7 +31,7 @@ var _free: Array[Actor] = []
 
 
 static func is_available(model: String) -> bool:
-	return ResourceLoader.exists(MODEL_PATH % model)
+	return ResourceLoader.exists(GameFiles.model(model))
 
 
 func setup(runtime: SM64Runtime, id: StringName, info: Dictionary) -> void:
@@ -77,9 +76,9 @@ static func is_busy() -> bool:
 
 
 func get_models() -> Array[String]:
-	var models: Array[String] = [MODEL_PATH % _info.model]
+	var models: Array[String] = [GameFiles.model(_info.model)]
 	if _info.has("attached"):
-		models.append(MODEL_PATH % _info.attached[0])
+		models.append(GameFiles.model(_info.attached[0]))
 	return models
 
 
@@ -168,10 +167,10 @@ func _take() -> Actor:
 	if actor == null:
 		actor = Actor.new()
 		if _scene == null:
-			_scene = load(MODEL_PATH % _info.model)
+			_scene = load(GameFiles.model(_info.model))
 		actor.root = _scene.instantiate()
 		if _info.has("attached") and is_available(_info.attached[0]):
-			var extra: Node3D = (load(MODEL_PATH % _info.attached[0]) as PackedScene).instantiate()
+			var extra: Node3D = (load(GameFiles.model(_info.attached[0])) as PackedScene).instantiate()
 			extra.position = _info.attached[1]
 			actor.root.add_child(extra)
 			(extra.find_children("*", "AnimationPlayer")[0] as AnimationPlayer).play(_info.attached[2])

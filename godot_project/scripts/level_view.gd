@@ -9,8 +9,6 @@ const MIST_SHADER := preload("res://shaders/mist.gdshader")
 const LAVA_SHADER := preload("res://shaders/lava.gdshader")
 
 enum Water { NORMAL, GAS, MIST, LAVA }
-const WAVES := "res://assets/smo/water_normal.png"
-const LAVA := "res://assets/smo/lava.png"
 const GAS_COLOR := Color(0.75, 0.7, 0.15)
 const GAS_ABSORPTION := Vector3(0.1, 0.12, 0.5)
 
@@ -86,14 +84,14 @@ func _build_water(boxes: Array) -> void:
 		material.shader = MIST_SHADER if box.kind == Water.MIST else WATER_SHADER
 		if box.kind == Water.LAVA:
 			material.shader = LAVA_SHADER
-			if ResourceLoader.exists(LAVA):
-				material.set_shader_parameter(&"lava_texture", load(LAVA))
+			if ResourceLoader.exists(GameFiles.texture("lava")):
+				material.set_shader_parameter(&"lava_texture", load(GameFiles.texture("lava")))
 		if box.kind == Water.GAS:
 			material.set_shader_parameter(&"deep_color", GAS_COLOR)
 			material.set_shader_parameter(&"absorption", GAS_ABSORPTION)
 			material.set_shader_parameter(&"foam_amount", 0.0)
-		if box.kind != Water.LAVA and ResourceLoader.exists(WAVES):
-			material.set_shader_parameter(&"wave_normal", load(WAVES))
+		if box.kind != Water.LAVA and ResourceLoader.exists(GameFiles.texture("water_normal")):
+			material.set_shader_parameter(&"wave_normal", load(GameFiles.texture("water_normal")))
 		# Antes das outras transparencias, que podem estar na frente da agua
 		if box.kind != Water.LAVA:
 			material.render_priority = -1

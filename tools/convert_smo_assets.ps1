@@ -50,9 +50,8 @@ if ($unknown) { throw "Modelos desconhecidos: $unknown" }
 
 $names = $Models | ForEach-Object { $archives[$_] } | Sort-Object -Unique
 if ($everything) {
-    # As usadas por tools\smo\detail.py
-    $names = @($names) + ('Peach', 'Sea', 'Waterfall', 'Cap', 'Snow', 'Lake' | ForEach-Object { "${_}WorldHomeStageTexture" }) + 'PeachWorldCastleTexture' + 'MoonWorldCaptureParadeStageTexture' |
-        Sort-Object -Unique
+    # Com as texturas usadas por tools\smo\detail.py
+    $names = & $python -I (Join-Path $PSScriptRoot 'smo\list_models.py') --archives
 }
 Invoke-Tool 'extracao' $python (@('-I', (Join-Path $PSScriptRoot 'smo\extract_szs.py')) + $names)
 Invoke-Tool 'conversao' $Blender (@('-b', '--python-exit-code', '1', '--python', (Join-Path $PSScriptRoot 'smo\convert.py'), '--') + $Models)

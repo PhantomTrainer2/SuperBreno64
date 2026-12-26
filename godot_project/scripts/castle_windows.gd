@@ -13,7 +13,7 @@ static var _mesh: ArrayMesh
 
 ## Tira as janelas da malha e devolve as novas em um lote so, ou null se nao houver.
 static func take(mesh: ArrayMesh, indices: PackedInt32Array, materials: Array) -> MultiMeshInstance3D:
-	if not ResourceLoader.exists(ObjectView.ASSETS % MODEL):
+	if not ResourceLoader.exists(GameFiles.model(MODEL)):
 		return null
 	var places: Array[Transform3D] = []
 	for surface in range(indices.size() - 1, -1, -1):
