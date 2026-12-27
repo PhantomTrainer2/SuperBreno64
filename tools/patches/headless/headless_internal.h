@@ -56,7 +56,26 @@ int32_t object_draws_get(SM64ObjectDraw *out, int32_t max);
 int32_t object_shadows_get(SM64ObjectShadow *out, int32_t max);
 bool object_draws_get_mesh(int32_t mesh_id, SM64LevelMesh *out);
 
+// far_objects.c
+
+/** Call before every step. */
+void far_objects_begin_frame(void);
+/** Whether an object appears, far away or not. */
+bool far_objects_is_shown(const struct Object *obj);
+/** The frame an object is drawn in: the game does not move the ones far away. */
+s16 far_objects_get_anim_frame(const struct Object *obj);
+/** What the game has not created yet, by index, or NULL. */
+const struct Object *far_objects_get_spawn(s32 index);
+s32 far_objects_get_capacity(void);
+/** The room the player looks at from elsewhere than the game, or 0. */
+s32 far_objects_get_view_room(void);
+/** The index of one of these, or -1 if it is something else. */
+s32 far_objects_find_spawn(const struct Object *obj);
+
 // rules.c
+
+/** Whether the match has no such object. */
+bool rules_hides(const struct Object *obj);
 
 void rules_before_step(void);
 void rules_after_step(void);
@@ -94,6 +113,8 @@ const BehaviorScript *puppets_get_behavior(const struct Object *obj);
 bool puppets_can_look_like(const struct Object *obj);
 bool puppets_describe(const struct Object *obj, const Vec3f feet, SM64Look *out);
 void puppets_animate(struct Object *obj, s32 index);
+/** Gives obj an animation of the ones that a behavior loads. */
+void puppets_load_animation(struct Object *obj, const BehaviorScript *script, s32 index);
 
 // modern_camera.c
 

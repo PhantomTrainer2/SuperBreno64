@@ -38,6 +38,7 @@ signal prepared
 var controls := Controls.new()
 var rumble := Rumble.new()
 var konami := KonamiCode.new()
+var free_camera := FreeCamera.new()
 ## Substitui os controles em testes: func(runtime) -> { stick: Vector2, buttons: int }
 var input_override := Callable()
 var save_dir := SAVE_DIR
@@ -74,6 +75,7 @@ func _ready() -> void:
 	versus.setup(session, remotes)
 	versus.phase_changed.connect(_on_phase_changed)
 	versus.notice.connect(func(text: String) -> void: hud.toast(text))
+	versus.whistled.connect(_on_whistled)
 	add_child(MenuSounds.new())
 	menu.setup(session, versus)
 	menu.solo_chosen.connect(play_solo)
@@ -241,6 +243,7 @@ func quit_to_menu(message := "") -> void:
 func _stop_game() -> void:
 	_in_match = false
 	_speedrun = false
+	free_camera.stop()
 	Settings.locked = []
 	hud.show_run_time(-1, false)
 	versus.end()
@@ -311,7 +314,7 @@ func _leave_game() -> void:
 
 ## Com a camera moderna, o mouse e dela enquanto se joga pelo teclado.
 func _update_mouse() -> void:
-	var captured := Settings.uses_modern_camera() and follow_focus and controls.is_focused() and not hud.in_menu \
+	var captured := (Settings.uses_modern_camera() or free_camera.active) and follow_focus and controls.is_focused() and not hud.in_menu \
 			and Controls.device == Controls.Device.KEYBOARD and not input_override.is_valid() \
 			and not versus.is_spectating() and versus.phase != Versus.Phase.RESULTS
 	var mode := Input.MOUSE_MODE_CAPTURED if captured else Input.MOUSE_MODE_VISIBLE
@@ -328,6 +331,9 @@ func _physics_process(_delta: float) -> void:
 	var recenter := false
 	var extra := 0
 	var transforming := false
+	var freeing := false
+	var lift := 0.0
+	controls.can_free_camera = versus.can_free_camera()
 	if input_override.is_valid():
 		var input: Dictionary = input_override.call(runtime)
 		stick = input.stick
@@ -336,6 +342,8 @@ func _physics_process(_delta: float) -> void:
 		recenter = input.get("recenter", recenter)
 		extra = input.get("extra", extra)
 		transforming = input.get("transform", transforming)
+		freeing = input.get("free", freeing)
+		lift = input.get("lift", lift)
 	else:
 		stick = controls.get_stick()
 		look = controls.take_look()
@@ -343,12 +351,24 @@ func _physics_process(_delta: float) -> void:
 		buttons = controls.take_buttons()
 		extra = controls.extra
 		transforming = controls.transforming
+		freeing = controls.freeing
+		lift = controls.lift
 		if hud.pause.is_modal():
 			stick = Vector2.ZERO
 			look = Vector2.ZERO
 			buttons = 0
 			extra = 0
 			transforming = false
+			freeing = false
+			lift = 0.0
+	if _move_free_camera(freeing, stick, look, lift):
+		# O personagem fica onde esta; so a pausa continua valendo
+		stick = Vector2.ZERO
+		look = Vector2.ZERO
+		recenter = false
+		buttons &= SM64Runtime.BUTTON_START
+		extra = 0
+		transforming = false
 	runtime.set_camera(Settings.uses_modern_camera(), look, recenter)
 	runtime.set_movement(Settings.uses_modern_movement())
 	var filtered := versus.filter_input(runtime, stick, buttons, extra, transforming)
@@ -391,13 +411,28 @@ func _physics_process(_delta: float) -> void:
 	var was_modal := hud.pause.is_modal()
 	hud.tick(runtime, session, versus)
 	controls.in_menu = hud.in_menu
-	controls.first_person = runtime.is_first_person()
+	controls.first_person = runtime.is_first_person() and not free_camera.active
 	if was_modal and not hud.pause.is_modal():
 		controls.block_held()
 	if session.is_active():
 		session.send_state(state, runtime, mario.retro)
 		if versus.mode == Versus.Mode.COOP:
 			session.check_progress(runtime.get_progress())
+
+
+## Devolve true enquanto a camera estiver solta.
+func _move_free_camera(toggled: bool, stick: Vector2, look: Vector2, lift: float) -> bool:
+	if not versus.can_free_camera():
+		free_camera.stop()
+	elif toggled and free_camera.active:
+		free_camera.stop()
+	elif toggled and runtime.has_camera():
+		free_camera.start(runtime.get_camera_transform(1.0))
+	if free_camera.active:
+		free_camera.tick(stick, look, lift, get_physics_process_delta_time())
+	versus.is_camera_free = free_camera.active
+	runtime.set_view(free_camera.active, free_camera.get_pose(1.0).origin)
+	return free_camera.active
 
 
 ## Os disfarces e as capturas de todos sao desenhados pelo core, entre os objetos da fase.
@@ -422,6 +457,9 @@ func _process(delta: float) -> void:
 		if seen:
 			camera.transform = seen[0]
 			camera.fov = seen[1]
+		elif free_camera.active:
+			camera.transform = free_camera.get_pose(fraction)
+			camera.fov = FreeCamera.FOV
 		var water := level.find_water(camera.position)
 		lighting.set_submerged(not water.is_empty(), water.get("kind", 0) == LevelView.Water.GAS)
 	if mario.visible:
@@ -551,6 +589,15 @@ func _on_phase_changed() -> void:
 	if versus.phase == Versus.Phase.LOBBY and _in_match:
 		_stop_game()
 		menu.open_lobby()
+
+
+func _on_whistled(id: int) -> void:
+	if not runtime.is_running():
+		return
+	if id == session.get_my_id():
+		Whistle.play_at(self, camera.global_position, mario.costume, true)
+	elif id in remotes.views and remotes.views[id].is_here(runtime.get_level_info()):
+		Whistle.play_at(self, remotes.views[id].global_position + Vector3.UP, session.players[id].color)
 
 
 func _on_session_ended(reason: String) -> void:

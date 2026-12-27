@@ -7,6 +7,7 @@
  *   test_bridge.exe --join       encontro com outro jogador e progresso em grupo
  *   test_bridge.exe --rules      ataques entre jogadores, fase travada e estrela da vez
  *   test_bridge.exe --moves      movimento moderno e Cappy
+ *   test_bridge.exe --looks N    os disfarces do Prop Hunt na fase N
  *   test_bridge.exe --control    intervalos e limites dele
  *   test_bridge.exe --captures   capturas, disfarces e caca
  *   test_bridge.exe --bosses     o Cappy contra os chefes
@@ -69,6 +70,7 @@
     X(get_capture)             \
     X(find_look)               \
     X(set_puppets)             \
+    X(set_view)                \
     X(get_audio_available)     \
     X(read_audio)              \
     X(play_sound)
@@ -1558,6 +1560,86 @@ static void test_bosses(void) {
     }
 }
 
+static bool print_coins = false;
+
+static int draws_now(void) {
+    static SM64ObjectDraw draws[4096];
+    return api.get_object_draws(draws, 4096);
+}
+
+static int count_coin_draws(void) {
+    static SM64ObjectSnapshot objects[MAX_OBJECTS];
+    static SM64ObjectDraw draws[4096];
+    const int count = api.get_objects(objects, MAX_OBJECTS);
+    const int drawn = api.get_object_draws(draws, 4096);
+    int coins = 0;
+    for (int i = 0; i < drawn && i < 4096; i++) {
+        for (int j = 0; j < count && j < MAX_OBJECTS; j++) {
+            const char *name = objects[j].id == draws[i].object_id ? api.get_behavior_name(objects[j].behavior_hash) : NULL;
+            if (name != NULL && strstr(name, "Coin") != NULL && strcmp(name, "bhvBlueCoinSwitch") != 0
+                && strcmp(name, "bhvRedCoinStarMarker") != 0) {
+                coins++;
+                if (print_coins) {
+                    printf("    %s, id %d\n", name, objects[j].id);
+                }
+            }
+        }
+    }
+    return coins;
+}
+
+/* Sem moedas na fase, e com o que o cacador perdeu sem volta; e a camera longe do Mario */
+static void test_no_coins(void) {
+    SM64ObjectSnapshot coin;
+    SM64LevelInfo info;
+    SM64Rules rules = { 9, 2, SM64_STAR_ANY, 0 };
+    printf("\nSem moedas\n");
+    api.set_rules(&rules);
+    go_to(9);
+    const int before = count_coin_draws();
+    printf("  %d moedas desenhadas\n", before);
+    check(before > 20, "a fase toda mostra as moedas");
+    if (!check(find_object("bhvYellowCoin", &coin, 0) || find_object("bhvRedCoin", &coin, 0), "uma moeda")) {
+        return;
+    }
+    rules.flags = SM64_RULE_NO_COINS;
+    api.set_rules(&rules);
+    rest(3);
+    if (!check(count_coin_draws() == 0, "nenhuma com a regra")) {
+        print_coins = true;
+        count_coin_draws();
+        print_coins = false;
+    }
+    const int coins = mario_now.coins;
+    api.place_mario(coin.pos);
+    rest(20);
+    check(mario_now.coins == coins, "nem se pega no lugar delas");
+    rules.flags = 0;
+    api.set_rules(&rules);
+    rest(3);
+    check(count_coin_draws() > 20, "e voltam sem ela");
+    api.place_mario(coin.pos);
+    rest(20);
+    check(mario_now.coins > coins, "para pegar de novo");
+
+    printf("\nCamera longe do Mario\n");
+    rules.level_num = 0;
+    go_to(4);
+    const float above[3] = { 0.0f, 900.0f, 2800.0f };
+    api.get_level_info(&info);
+    const int room = info.visible_room;
+    const int seen = draws_now();
+    api.set_view(above);
+    rest(3);
+    api.get_level_info(&info);
+    printf("  sala %d -> %d, pecas %d -> %d\n", room, info.visible_room, seen, draws_now());
+    check(info.visible_room != 0 && draws_now() > 0, "mostra a sala de la");
+    api.set_view(NULL);
+    rest(3);
+    api.get_level_info(&info);
+    check(info.visible_room == room, "e volta para a do Mario");
+}
+
 static void test_disguises(void) {
     SM64Look look;
     SM64ObjectSnapshot tree, puppet;
@@ -1622,16 +1704,152 @@ static void test_disguises(void) {
         printf("  energia %d -> %d\n", health, mario_now.health >> 8);
         check((mario_now.health >> 8) == health - 1, "bater no objeto custa uma fatia");
     }
-    rules.flags = 0;
-    api.set_rules(&rules);
+    test_no_coins();
 }
 
-static int test_modern(bool captures, bool bosses, bool control) {
+/* ---- Todos os disfarces ------------------------------------------------ */
+
+#define LOOK_COUNT 51 /* sKinds, em puppets.c */
+#define MAX_LOOKS 16  /* alturas diferentes do mesmo tipo de objeto */
+
+/* De onde a onde vai, na vertical, o que o jogo desenhou de um objeto */
+static bool get_extent(uint32_t id, float *low, float *high) {
+    static SM64ObjectDraw draws[2048];
+    const int count = api.get_object_draws(draws, 2048);
+    *low = 1e9f;
+    *high = -1e9f;
+    for (int i = 0; i < count && i < 2048; i++) {
+        SM64LevelMesh mesh;
+        if (draws[i].object_id != id || api.get_draw_mesh(draws[i].mesh_id, &mesh) != SM64_BRIDGE_OK) {
+            continue;
+        }
+        for (int t = 0; t < mesh.visual_count * 3; t++) {
+            const float *v = mesh.visual[t / 3].v[t % 3].pos;
+            const float (*m)[3] = (const float (*)[3]) draws[i].matrix;
+            const float y = v[0] * m[0][1] + v[1] * m[1][1] + v[2] * m[2][1] + m[3][1];
+            *low = fminf(*low, y);
+            *high = fmaxf(*high, y);
+        }
+    }
+    return *high >= *low;
+}
+
+/* O disfarce do Mario: o objeto que esta exatamente onde ele esta */
+static bool find_own_puppet(SM64ObjectSnapshot *out) {
+    static SM64ObjectSnapshot objects[MAX_OBJECTS];
+    const int count = api.get_objects(objects, MAX_OBJECTS);
+    for (int i = 0; i < count && i < MAX_OBJECTS; i++) {
+        if (objects[i].model_id != 1 && objects[i].model_id > 0 && objects[i].pos[0] == mario_now.gfx_pos[0]
+            && objects[i].pos[2] == mario_now.gfx_pos[2]) {
+            *out = objects[i];
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Volta ao comeco da fase com o Mario vivo e parado */
+static bool start_level(int level) {
+    for (int attempt = 0; attempt < 5; attempt++) {
+        SM64LevelInfo info;
+        go_to(level);
+        rest(30);
+        api.get_level_info(&info);
+        if (info.level_num == level && mario_now.health >= 0x500) {
+            return true;
+        }
+        rest(120);
+    }
+    return false;
+}
+
+/* Copia os objetos de uma fase e mede onde cada disfarce fica em relacao ao chao */
+static void test_looks(int level) {
+    static SM64ObjectSnapshot objects[MAX_OBJECTS], objects_now[MAX_OBJECTS];
+    static SM64Look looks[LOOK_COUNT][MAX_LOOKS];
+    int samples[LOOK_COUNT] = { 0 };
+    printf("\nDisfarces da fase %d\n", level);
+    api.set_movement(SM64_MOVEMENT_CLASSIC);
+    if (!check(start_level(level), "o Mario chega")) {
+        return;
+    }
+    const SM64Rules safe = { level, 2, SM64_STAR_ANY, SM64_RULE_SAFE };
+    api.set_rules(&safe);
+    const int count = api.get_objects(objects, MAX_OBJECTS);
+    for (int i = 0; i < count && i < MAX_OBJECTS; i++) {
+        SM64Look look;
+        const float beside[3] = { objects[i].pos[0] + 60.0f, objects[i].pos[1] + 20.0f, objects[i].pos[2] };
+        if (objects[i].model_id <= 1) {
+            continue;
+        }
+        if (mario_now.health < 0x400) {
+            if (!start_level(level)) {
+                break;
+            }
+            api.set_rules(&safe);
+        }
+        api.place_mario(beside);
+        rest(2);
+        /* Passar por tudo em segundos enche a lista de objetos do jogo, que trava cheia */
+        for (int wait = 0; wait < 20 && api.get_objects(objects_now, MAX_OBJECTS) > 200; wait++) {
+            rest(20);
+        }
+        if (api.find_look(300.0f, &look) != SM64_BRIDGE_OK || look.kind >= LOOK_COUNT || samples[look.kind] == MAX_LOOKS) {
+            continue;
+        }
+        bool known = false;
+        for (int k = 0; k < samples[look.kind]; k++) {
+            known |= fabsf(looks[look.kind][k].height - look.height) < 2.0f;
+        }
+        if (!known) {
+            looks[look.kind][samples[look.kind]++] = look;
+        }
+    }
+    if (!check(start_level(level), "e volta")) {
+        return;
+    }
+    for (int kind = 0; kind < LOOK_COUNT; kind++) {
+        /* Os que o Mario nao alcancou, no tamanho do modelo e na altura dos pes */
+        const bool copied = samples[kind] > 0;
+        if (!copied) {
+            looks[kind][0] = (SM64Look) { .kind = kind, .scale = 1.0f, .anim_id = 0 };
+        }
+        for (int k = 0; k < samples[kind] + !copied; k++) {
+            const SM64Look *look = &looks[kind][k];
+            const SM64Puppet self = { .id = SM64_PUPPET_SELF, .look = *look };
+            SM64ObjectSnapshot puppet;
+            float low, high;
+            api.set_puppets(&self, 1);
+            rest(3);
+            const bool found = find_own_puppet(&puppet);
+            if (!found && !copied) {
+                continue; /* a fase nao tem o modelo */
+            }
+            if (!found || !get_extent(puppet.id, &low, &high)) {
+                check(!copied, "o disfarce aparece");
+                printf("  tipo %d nao aparece\n", kind);
+                continue;
+            }
+            low -= mario_now.floor_height;
+            high -= mario_now.floor_height;
+            printf("  %s tipo %d %s: altura %.0f, escala %.2f, de %.0f a %.0f acima do chao\n", copied ? "copiado" : "modelo", kind,
+                   api.get_behavior_name(puppet.behavior_hash), look->height, look->scale, low, high);
+            if (copied) {
+                check(low > -20.0f && high > 0.0f - 1.0f && low < 230.0f, "fica acima do chao");
+            }
+        }
+    }
+    api.set_puppets(NULL, 0);
+}
+
+static int test_modern(bool captures, bool bosses, bool control, int looks) {
     if (!wait_playing(80)) {
         return 1;
     }
     memcpy(spot, mario_now.pos, sizeof(spot));
-    if (control) {
+    if (looks) {
+        test_looks(looks);
+    } else if (control) {
         test_control();
     } else if (bosses) {
         test_bosses();
@@ -1685,6 +1903,7 @@ int main(int argc, char **argv) {
     const bool rules = argc > 1 && strcmp(argv[1], "--rules") == 0;
     const bool moves = argc > 1 && strcmp(argv[1], "--moves") == 0;
     const bool control = argc > 1 && strcmp(argv[1], "--control") == 0;
+    const int looks = argc > 2 && strcmp(argv[1], "--looks") == 0 ? atoi(argv[2]) : 0;
     const bool captures = argc > 1 && strcmp(argv[1], "--captures") == 0;
     const bool bosses = argc > 1 && strcmp(argv[1], "--bosses") == 0;
     const bool original = argc > 1 && strcmp(argv[1], "--original") == 0;
@@ -1713,7 +1932,7 @@ int main(int argc, char **argv) {
           "segundo init e recusado, com mensagem");
 
     if ((original ? test_original_boot() : warps ? test_warps() : join ? test_join() : rules ? test_rules()
-         : moves || captures || bosses || control ? test_modern(captures, bosses, control) : test_direct_boot()) != 0) {
+         : moves || captures || bosses || control || looks ? test_modern(captures, bosses, control, looks) : test_direct_boot()) != 0) {
         failures++;
     }
 

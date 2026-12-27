@@ -87,6 +87,7 @@ public:
 		RULE_SKIP_SAVE = SM64_RULE_SKIP_SAVE,
 		RULE_HUNT = SM64_RULE_HUNT,
 		RULE_CAP_BOUNCE = SM64_RULE_CAP_BOUNCE,
+		RULE_NO_COINS = SM64_RULE_NO_COINS,
 		CAP_WING = SM64_CAP_WING,
 		CAP_METAL = SM64_CAP_METAL,
 		CAP_VANISH = SM64_CAP_VANISH,
@@ -162,6 +163,7 @@ public:
 	godot::Dictionary find_look(float p_max_distance);
 	godot::Dictionary get_capture();
 	bool set_puppets(const godot::Array &p_puppets);
+	void set_view(bool p_elsewhere, const godot::Vector3 &p_position);
 	void set_moon_jump(bool p_enabled);
 	bool has_quit() const { return quit; }
 

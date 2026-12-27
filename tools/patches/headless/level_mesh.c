@@ -836,7 +836,8 @@ void level_mesh_get_view(SM64LevelInfo *out) {
     struct GraphNode *root = &gCurrentArea->unk04->node;
     const struct GraphNodeSwitchCase *rooms = find_room_switch(root);
     if (rooms != NULL) {
-        out->visible_room = rooms->selectedCase + 1;
+        const s32 room = far_objects_get_view_room();
+        out->visible_room = room > 0 ? room : rooms->selectedCase + 1;
     }
     const struct GraphNodeBackground *bg =
         (struct GraphNodeBackground *) headless_find_node(root, GRAPH_NODE_TYPE_BACKGROUND);

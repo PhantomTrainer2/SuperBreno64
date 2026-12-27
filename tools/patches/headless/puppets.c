@@ -27,6 +27,14 @@
 #define BEGIN_LOOP_WORD BHV_WORD(0x08, 0)
 #define MAX_SCRIPT_WORDS 40
 
+// Moles rarely stand still, so whoever copies one always gets this pose, whose center is
+// this far above the feet
+#define MOLE_POSE 3
+#define MOLE_CENTER 47.0f
+
+// The lid is as flat as the ground it would be in
+#define LID_HEIGHT 6.0f
+
 #define MIN_SCALE 0.2f
 #define MAX_SCALE 6.0f
 
@@ -40,62 +48,63 @@ struct LookKind {
     const BehaviorScript *behavior;
     u16 model;
     u8 animCount; // how many of its animations may be asked for
+    bool floats;  // it stays in the air, so its height above the ground is part of the look
 };
 
 // Their order goes through the network: only add at the end, and change the program's
 // protocol version when doing it.
 static const struct LookKind sKinds[] = {
-    { bhvGoomba, MODEL_GOOMBA, 1 },
-    { bhvBobomb, MODEL_BLACK_BOBOMB, 1 },
-    { bhvSmallWhomp, MODEL_WHOMP, 2 },
-    { bhvThwomp, MODEL_THWOMP, 0 },
-    { bhvThwomp2, MODEL_THWOMP, 0 },
-    { bhvTree, MODEL_BOB_BUBBLY_TREE, 0 },
-    { bhvTree, MODEL_COURTYARD_SPIKY_TREE, 0 },
-    { bhvTree, MODEL_CCM_SNOW_TREE, 0 },
-    { bhvTree, MODEL_UNKNOWN_TREE_1A, 0 },
-    { bhvTree, MODEL_SSL_PALM_TREE, 0 },
-    { bhvMessagePanel, MODEL_WOODEN_SIGNPOST, 0 },
-    { bhvBreakableBox, MODEL_BREAKABLE_BOX, 0 },
-    { bhvBreakableBoxSmall, MODEL_BREAKABLE_BOX_SMALL, 0 },
-    { bhvHiddenObject, MODEL_BREAKABLE_BOX, 0 },
-    { bhvJumpingBox, MODEL_BREAKABLE_BOX, 0 },
-    { bhvPushableMetalBox, MODEL_METAL_BOX, 0 },
-    { bhvExclamationBox, MODEL_EXCLAMATION_BOX, 0 },
-    { bhvYellowCoin, MODEL_YELLOW_COIN, 0 },
-    { bhvOneCoin, MODEL_YELLOW_COIN, 0 },
-    { bhvRedCoin, MODEL_RED_COIN, 0 },
-    { bhvMovingBlueCoin, MODEL_BLUE_COIN, 0 },
-    { bhvBlueCoinSwitch, MODEL_BLUE_COIN_SWITCH, 0 },
-    { bhvFloorSwitchHiddenObjects, MODEL_PURPLE_SWITCH, 0 },
-    { bhvRecoveryHeart, MODEL_HEART, 0 },
-    { bhvWoodenPost, MODEL_WOODEN_POST, 0 },
-    { bhvBobombBuddy, MODEL_BOBOMB_BUDDY, 1 },
-    { bhvBobombBuddyOpensCannon, MODEL_BOBOMB_BUDDY, 1 },
-    { bhvCannonClosed, MODEL_DL_CANNON_LID, 0 },
-    { bhvKoopa, MODEL_KOOPA_WITH_SHELL, 1 },
-    { bhvKoopa, MODEL_KOOPA_WITHOUT_SHELL, 1 },
-    { bhvPiranhaPlant, MODEL_PIRANHA_PLANT, 1 },
-    { bhvFirePiranhaPlant, MODEL_PIRANHA_PLANT, 1 },
-    { bhvChuckya, MODEL_CHUCKYA, 1 },
-    { bhvHeaveHo, MODEL_HEAVE_HO, 1 },
-    { bhvSmallPenguin, MODEL_PENGUIN, 1 },
-    { bhvSpindrift, MODEL_SPINDRIFT, 1 },
-    { bhvMoneybag, MODEL_MONEYBAG, 1 },
-    { bhvFlyGuy, MODEL_FLYGUY, 1 },
-    { bhvScuttlebug, MODEL_SCUTTLEBUG, 1 },
-    { bhvSmallBully, MODEL_BULLY, 1 },
-    { bhvSnufit, MODEL_SNUFIT, 0 },
-    { bhvCirclingAmp, MODEL_AMP, 1 },
-    { bhvHomingAmp, MODEL_AMP, 1 },
-    { bhvSkeeter, MODEL_SKEETER, 1 },
-    { bhvMontyMole, MODEL_MONTY_MOLE, 1 },
-    { bhvBoo, MODEL_BOO, 0 },
-    { bhvGhostHuntBoo, MODEL_BOO, 0 },
-    { bhvHauntedChair, MODEL_HAUNTED_CHAIR, 1 },
-    { bhvToadMessage, MODEL_TOAD, 1 },
-    { bhv1Up, MODEL_1UP, 0 },
-    { bhvCapSwitch, MODEL_CAP_SWITCH, 0 },
+    { bhvGoomba, MODEL_GOOMBA, 1, false },
+    { bhvBobomb, MODEL_BLACK_BOBOMB, 1, false },
+    { bhvSmallWhomp, MODEL_WHOMP, 2, false },
+    { bhvThwomp, MODEL_THWOMP, 0, false },
+    { bhvThwomp2, MODEL_THWOMP, 0, false },
+    { bhvTree, MODEL_BOB_BUBBLY_TREE, 0, false },
+    { bhvTree, MODEL_COURTYARD_SPIKY_TREE, 0, false },
+    { bhvTree, MODEL_CCM_SNOW_TREE, 0, false },
+    { bhvTree, MODEL_UNKNOWN_TREE_1A, 0, false },
+    { bhvTree, MODEL_SSL_PALM_TREE, 0, false },
+    { bhvMessagePanel, MODEL_WOODEN_SIGNPOST, 0, false },
+    { bhvBreakableBox, MODEL_BREAKABLE_BOX, 0, false },
+    { bhvBreakableBoxSmall, MODEL_BREAKABLE_BOX_SMALL, 0, false },
+    { bhvHiddenObject, MODEL_BREAKABLE_BOX, 0, false },
+    { bhvJumpingBox, MODEL_BREAKABLE_BOX, 0, false },
+    { bhvPushableMetalBox, MODEL_METAL_BOX, 0, false },
+    { bhvExclamationBox, MODEL_EXCLAMATION_BOX, 0, true },
+    { bhvYellowCoin, MODEL_YELLOW_COIN, 0, true },
+    { bhvOneCoin, MODEL_YELLOW_COIN, 0, true },
+    { bhvRedCoin, MODEL_RED_COIN, 0, true },
+    { bhvMovingBlueCoin, MODEL_BLUE_COIN, 0, true },
+    { bhvBlueCoinSwitch, MODEL_BLUE_COIN_SWITCH, 0, false },
+    { bhvFloorSwitchHiddenObjects, MODEL_PURPLE_SWITCH, 0, false },
+    { bhvRecoveryHeart, MODEL_HEART, 0, true },
+    { bhvWoodenPost, MODEL_WOODEN_POST, 0, false },
+    { bhvBobombBuddy, MODEL_BOBOMB_BUDDY, 1, false },
+    { bhvBobombBuddyOpensCannon, MODEL_BOBOMB_BUDDY, 1, false },
+    { bhvCannonClosed, MODEL_DL_CANNON_LID, 0, false },
+    { bhvKoopa, MODEL_KOOPA_WITH_SHELL, 1, false },
+    { bhvKoopa, MODEL_KOOPA_WITHOUT_SHELL, 1, false },
+    { bhvPiranhaPlant, MODEL_PIRANHA_PLANT, 1, false },
+    { bhvFirePiranhaPlant, MODEL_PIRANHA_PLANT, 1, false },
+    { bhvChuckya, MODEL_CHUCKYA, 1, false },
+    { bhvHeaveHo, MODEL_HEAVE_HO, 1, false },
+    { bhvSmallPenguin, MODEL_PENGUIN, 1, false },
+    { bhvSpindrift, MODEL_SPINDRIFT, 1, false },
+    { bhvMoneybag, MODEL_MONEYBAG, 1, false },
+    { bhvFlyGuy, MODEL_FLYGUY, 1, true },
+    { bhvScuttlebug, MODEL_SCUTTLEBUG, 1, false },
+    { bhvSmallBully, MODEL_BULLY, 1, false },
+    { bhvSnufit, MODEL_SNUFIT, 0, true },
+    { bhvCirclingAmp, MODEL_AMP, 1, true },
+    { bhvHomingAmp, MODEL_AMP, 1, true },
+    { bhvSkeeter, MODEL_SKEETER, 1, false },
+    { bhvMontyMole, MODEL_MONTY_MOLE, 4, false },
+    { bhvBoo, MODEL_BOO, 0, true },
+    { bhvGhostHuntBoo, MODEL_BOO, 0, true },
+    { bhvHauntedChair, MODEL_HAUNTED_CHAIR, 1, false },
+    { bhvToadMessage, MODEL_TOAD, 1, false },
+    { bhv1Up, MODEL_1UP, 0, true },
+    { bhvCapSwitch, MODEL_CAP_SWITCH, 0, false },
 };
 
 struct Puppet {
@@ -165,7 +174,9 @@ bool puppets_describe(const struct Object *obj, const Vec3f feet, SM64Look *out)
     out->height = obj->header.gfx.pos[1] - feet[1];
     out->pitch = obj->header.gfx.angle[0];
     out->anim_id = sKinds[kind].animCount > 0 ? 0 : -1;
-    if (sKinds[kind].animCount > 1 && obj->oAnimations != NULL) {
+    if (sKinds[kind].model == MODEL_MONTY_MOLE) {
+        out->anim_id = MOLE_POSE;
+    } else if (sKinds[kind].animCount > 1 && obj->oAnimations != NULL) {
         struct Animation **table = segmented_to_virtual(obj->oAnimations);
         for (s32 i = 0; i < sKinds[kind].animCount; i++) {
             if (segmented_to_virtual(table[i]) == obj->header.gfx.unk38.curAnim) {
@@ -192,6 +203,14 @@ void puppets_animate(struct Object *obj, s32 index) {
     geo_obj_init_animation(&obj->header.gfx, &animations[index]);
 }
 
+void puppets_load_animation(struct Object *obj, const BehaviorScript *script, s32 index) {
+    struct Animation **animations = find_animations(script);
+    if (animations != NULL) {
+        obj->oAnimations = (void *) animations;
+        puppets_animate(obj, index);
+    }
+}
+
 static void spawn_puppet(struct Puppet *puppet) {
     const SM64Look *look = &puppet->state.look;
     const struct LookKind *kind = get_kind(look->kind);
@@ -201,10 +220,8 @@ static void spawn_puppet(struct Puppet *puppet) {
     struct Object *obj = spawn_object_at_origin(gMarioObject, 0, kind->model, gPuppetScript);
     obj->oIntangibleTimer = -1;
     puppet->obj = obj;
-    struct Animation **animations = find_animations(kind->behavior);
-    if (animations != NULL && look->anim_id >= 0 && look->anim_id < kind->animCount) {
-        obj->oAnimations = (void *) animations;
-        puppets_animate(obj, look->anim_id);
+    if (look->anim_id >= 0 && look->anim_id < kind->animCount) {
+        puppets_load_animation(obj, kind->behavior, look->anim_id);
     }
 }
 
@@ -298,6 +315,41 @@ int32_t sm64_bridge_set_puppets(const SM64Puppet *puppets, int32_t count) {
     return SM64_BRIDGE_OK;
 }
 
+/** The ground under an object, which may itself be something to stand on. */
+static bool find_ground(const struct Object *obj, f32 *height) {
+    const s32 maxOwnFloors = 4;
+    const f32 belowFound = 80.0f; // find_floor() also looks up to 78 units above
+    struct Surface *floor;
+    f32 y = obj->header.gfx.pos[1] + 50.0f;
+
+    for (s32 i = 0; i <= maxOwnFloors; i++) {
+        *height = find_floor(obj->header.gfx.pos[0], y, obj->header.gfx.pos[2], &floor);
+        if (floor == NULL || floor->object != obj) {
+            return floor != NULL;
+        }
+        y = *height - belowFound;
+    }
+    return false;
+}
+
+/** How far above the feet of whoever copies it an object is drawn. */
+static f32 get_height_above_feet(const struct Object *obj) {
+    const f32 maxHeight = 200.0f; // whoever is disguised can only be hit near the ground
+    f32 ground;
+    if (sKinds[find_kind(obj)].floats && find_ground(obj, &ground)) {
+        const f32 height = obj->header.gfx.pos[1] - ground;
+        return height < 0.0f ? 0.0f : height > maxHeight ? maxHeight : height;
+    }
+    if (sKinds[find_kind(obj)].model == MODEL_MONTY_MOLE) {
+        return MOLE_CENTER * obj->header.gfx.scale[1];
+    }
+    if (sKinds[find_kind(obj)].model == MODEL_DL_CANNON_LID) {
+        return LID_HEIGHT;
+    }
+    // Even when copied in the middle of a jump, or half inside its hole
+    return obj->oGraphYOffset > 0.0f ? obj->oGraphYOffset : 0.0f;
+}
+
 int32_t sm64_bridge_find_look(float max_distance, SM64Look *out) {
     if (out == NULL || !(max_distance > 0.0f)) {
         return SM64_BRIDGE_ERR_INVALID_ARG;
@@ -325,15 +377,7 @@ int32_t sm64_bridge_find_look(float max_distance, SM64Look *out) {
     if (nearest == NULL) {
         return SM64_BRIDGE_ERR_NOT_AVAILABLE;
     }
-    // Things that float keep their distance to the ground, not to Mario
-    struct Surface *floor;
-    Vec3f feet;
-    vec3f_copy(feet, (f32 *) nearest->header.gfx.pos);
-    const f32 height = find_floor(feet[0], feet[1] + 50.0f, feet[2], &floor);
-    const f32 maxHeight = 200.0f;
-    if (floor != NULL && feet[1] - height < maxHeight && feet[1] - height > -maxHeight) {
-        feet[1] = height;
-    }
-    puppets_describe(nearest, feet, out);
+    puppets_describe(nearest, nearest->header.gfx.pos, out);
+    out->height = get_height_above_feet(nearest);
     return SM64_BRIDGE_OK;
 }

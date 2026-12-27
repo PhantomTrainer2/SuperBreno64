@@ -5,18 +5,19 @@ class_name Bindings
 
 enum Action {
 	FORWARD, BACKWARD, LEFT, RIGHT, JUMP, ATTACK, CROUCH, CAMERA_UP, CAMERA_DOWN, CAMERA_LEFT, CAMERA_RIGHT,
-	CAMERA_CENTER, FIRST_PERSON, PAUSE, TRANSFORM, CAP_UP, CAP_DOWN,
+	CAMERA_CENTER, FIRST_PERSON, PAUSE, TRANSFORM, CAP_UP, CAP_DOWN, FREE_CAMERA,
 }
 
 ## Como as acoes se chamam no arquivo de preferencias, na ordem do enum
 const KEYS: Array[String] = [
 	"forward", "backward", "left", "right", "jump", "attack", "crouch", "camera_up", "camera_down", "camera_left",
-	"camera_right", "camera_center", "first_person", "pause", "transform", "cap_up", "cap_down",
+	"camera_right", "camera_center", "first_person", "pause", "transform", "cap_up", "cap_down", "free_camera",
 ]
 const NAMES: Array[String] = [
 	"Andar para frente", "Andar para trás", "Andar para a esquerda", "Andar para a direita", "Pular / Confirmar", "Atacar",
 	"Agachar", "Câmera para cima", "Câmera para baixo", "Câmera para a esquerda", "Câmera para a direita",
 	"Centralizar a câmera", "Primeira pessoa", "Pausar", "Transformar / Socar", "Cappy para cima", "Cappy para baixo",
+	"Câmera livre (escondido)",
 ]
 ## Na camera classica, o R do N64 alterna entre a de longe e a do Mario.
 const CLASSIC_CENTER_NAME := "Trocar a câmera (R)"
@@ -37,12 +38,14 @@ const DEFAULT_KEYBOARD: Dictionary[Action, Array] = {
 	Action.CAMERA_LEFT: ["key:4194319"], Action.CAMERA_RIGHT: ["key:4194321"],
 	Action.CAMERA_CENTER: ["key:69"], Action.FIRST_PERSON: ["key:70"], Action.PAUSE: ["key:4194305"],
 	Action.TRANSFORM: ["key:81"], Action.CAP_UP: ["key:82"], Action.CAP_DOWN: ["key:67"],
+	Action.FREE_CAMERA: ["key:86"],
 }
 const DEFAULT_PAD: Dictionary[Action, Array] = {
-	Action.JUMP: ["pad:0"], Action.ATTACK: ["pad:2", "pad:1"], Action.CROUCH: ["axis:4", "axis:5", "pad:9"],
+	Action.JUMP: ["pad:0"], Action.ATTACK: ["pad:2", "pad:1"], Action.CROUCH: ["axis:4", "axis:5"],
 	Action.CAMERA_UP: [], Action.CAMERA_DOWN: [], Action.CAMERA_LEFT: ["pad:13"], Action.CAMERA_RIGHT: ["pad:14"],
 	Action.CAMERA_CENTER: ["pad:8"], Action.FIRST_PERSON: ["pad:3"], Action.PAUSE: ["pad:6"],
 	Action.TRANSFORM: ["pad:10"], Action.CAP_UP: ["pad:11"], Action.CAP_DOWN: ["pad:12"],
+	Action.FREE_CAMERA: ["pad:9"],
 }
 
 const KEY_NAMES: Dictionary[int, String] = {

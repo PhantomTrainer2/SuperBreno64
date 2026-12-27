@@ -79,6 +79,11 @@ var first_person := false
 ## quem os atualiza e take_buttons().
 var extra := 0
 var transforming := false
+## O jogador pode soltar a camera agora; fora disso, no controle, esse botao agacha
+var can_free_camera := false
+## O botao da camera livre foi apertado agora, e para onde os botoes a levam: -1 a 1
+var freeing := false
+var lift := 0.0
 
 var _focused := true
 var _pads: Dictionary[int, Device] = {}
@@ -274,6 +279,11 @@ func take_buttons() -> int:
 			buttons |= BUTTONS[action]
 	extra = 0
 	transforming = Bindings.Action.TRANSFORM in _latched and not in_menu
+	freeing = can_free_camera and Bindings.Action.FREE_CAMERA in _latched and not in_menu
+	lift = float(_is_held(Bindings.Action.JUMP)) - float(_is_held(Bindings.Action.CROUCH))
+	if not can_free_camera and device != Device.KEYBOARD and not in_menu \
+			and (Bindings.Action.FREE_CAMERA in _latched or _is_held(Bindings.Action.FREE_CAMERA)):
+		buttons |= SM64Runtime.BUTTON_Z
 	if Settings.uses_modern_movement() and not in_menu:
 		for action in THROWS:
 			if action in _latched or _is_held(action):

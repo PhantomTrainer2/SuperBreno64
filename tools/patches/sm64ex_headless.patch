@@ -153,6 +153,36 @@ index 972c9ad..8e36a7d 100644
  };
  
  static const LevelScript script_L5[] = {
+diff --git a/src/engine/behavior_script.c b/src/engine/behavior_script.c
+index f61f2bf..50c3df5 100644
+--- a/src/engine/behavior_script.c
++++ b/src/engine/behavior_script.c
+@@ -1003,6 +1003,9 @@ void cur_obj_update(void) {
+                 // Out of render distance, hide the object.
+                 gCurrentObject->header.gfx.node.flags &= ~GRAPH_RENDER_ACTIVE;
+                 gCurrentObject->activeFlags |= ACTIVE_FLAG_FAR_AWAY;
++#ifdef HEADLESS_DLL
++                gCurrentObject->header.gfx.node.flags |= GRAPH_RENDER_FAR_AWAY;
++#endif
+             } else if (gCurrentObject->oHeldState == HELD_FREE) {
+ #else
+             if (distanceFromMario <= gCurrentObject->oDrawingDistance && gCurrentObject->oHeldState == HELD_FREE) {
+diff --git a/src/engine/graph_node.h b/src/engine/graph_node.h
+index 802d97a..c17bba6 100644
+--- a/src/engine/graph_node.h
++++ b/src/engine/graph_node.h
+@@ -14,6 +14,11 @@
+ #define GRAPH_RENDER_INVISIBLE      (1 << 4)
+ #define GRAPH_RENDER_HAS_ANIMATION  (1 << 5)
+ #define GRAPH_RENDER_CYLBOARD       (1 << 6)
++#ifdef HEADLESS_DLL
++// Why an object is not shown, if it is only for being far from Mario: far_objects.c still draws it
++#define GRAPH_RENDER_FAR_AWAY       (1 << 7) // no GRAPH_RENDER_ACTIVE
++#define GRAPH_RENDER_FAR_HIDDEN     (1 << 8) // GRAPH_RENDER_INVISIBLE
++#endif
+ 
+ // Whether the node type has a function pointer of type GraphNodeFunc
+ #define GRAPH_NODE_TYPE_FUNCTIONAL            0x100
 diff --git a/src/engine/level_script.c b/src/engine/level_script.c
 index b623c7f..9fd5c99 100644
 --- a/src/engine/level_script.c
@@ -173,6 +203,20 @@ index b623c7f..9fd5c99 100644
      main_pool_push_state();
  
      sCurrentCmd = CMD_NEXT;
+diff --git a/src/engine/surface_load.c b/src/engine/surface_load.c
+index ac2ee50..863dfbc 100644
+--- a/src/engine/surface_load.c
++++ b/src/engine/surface_load.c
+@@ -792,6 +792,9 @@ void load_object_collision_model(void) {
+ #ifndef NODRAWINGDISTANCE
+     } else {
+         gCurrentObject->header.gfx.node.flags &= ~GRAPH_RENDER_ACTIVE;
++#ifdef HEADLESS_DLL
++        gCurrentObject->header.gfx.node.flags |= GRAPH_RENDER_FAR_AWAY;
++#endif
+     }
+ #endif
+ }
 diff --git a/src/game/behavior_actions.c b/src/game/behavior_actions.c
 index b40408b..91a3e1d 100644
 --- a/src/game/behavior_actions.c
@@ -186,6 +230,24 @@ index b40408b..91a3e1d 100644
 +#endif
  
  #define o gCurrentObject
+ 
+diff --git a/src/game/behaviors/king_bobomb.inc.c b/src/game/behaviors/king_bobomb.inc.c
+index 7942b2b..c4beb1a 100644
+--- a/src/game/behaviors/king_bobomb.inc.c
++++ b/src/game/behaviors/king_bobomb.inc.c
+@@ -300,8 +300,12 @@ void king_bobomb_move(void) {
+ #endif
+         cur_obj_enable_rendering();
+ #ifndef NODRAWINGDISTANCE
+-    else
++    else {
+         cur_obj_disable_rendering();
++#ifdef HEADLESS_DLL
++        o->header.gfx.node.flags |= GRAPH_RENDER_FAR_AWAY;
++#endif
++    }
+ #endif
+ }
  
 diff --git a/src/game/behaviors/monty_mole.inc.c b/src/game/behaviors/monty_mole.inc.c
 index 685f5aa..621cf21 100644
@@ -201,6 +263,25 @@ index 685f5aa..621cf21 100644
      o->oMontyMoleCurrentHole->oMontyMoleHoleCooldown = 30;
      o->oAction = MONTY_MOLE_ACT_SELECT_HOLE;
      o->oVelY = 0.0f;
+diff --git a/src/game/behaviors/piranha_plant.inc.c b/src/game/behaviors/piranha_plant.inc.c
+index 328f451..9d02b32 100644
+--- a/src/game/behaviors/piranha_plant.inc.c
++++ b/src/game/behaviors/piranha_plant.inc.c
+@@ -331,9 +331,12 @@ void bhv_piranha_plant_loop(void) {
+     #ifndef NODRAWINGDISTANCE
+     // In WF, hide all Piranha Plants once high enough up.
+     if (gCurrLevelNum == LEVEL_WF) {
+-        if (gMarioObject->oPosY > 3400.0f)
++        if (gMarioObject->oPosY > 3400.0f) {
+             cur_obj_hide();
+-        else
++#ifdef HEADLESS_DLL
++            o->header.gfx.node.flags |= GRAPH_RENDER_FAR_HIDDEN;
++#endif
++        } else
+             cur_obj_unhide();
+     }
+     #endif
 diff --git a/src/game/behaviors/sparkle_spawn_star.inc.c b/src/game/behaviors/sparkle_spawn_star.inc.c
 index b660870..c4ad335 100644
 --- a/src/game/behaviors/sparkle_spawn_star.inc.c
@@ -567,7 +648,7 @@ index 4946508..517ef6d 100644
 +}
 +#endif
 diff --git a/src/game/obj_behaviors.c b/src/game/obj_behaviors.c
-index 601c45f..7e24591 100644
+index 601c45f..5f06610 100644
 --- a/src/game/obj_behaviors.c
 +++ b/src/game/obj_behaviors.c
 @@ -31,6 +31,9 @@
@@ -580,8 +661,52 @@ index 601c45f..7e24591 100644
  
  /**
   * @file obj_behaviors.c
+@@ -537,6 +540,9 @@ void set_object_visibility(struct Object *obj, s32 dist) {
+ #ifndef NODRAWINGDISTANCE
+     } else {
+         obj->header.gfx.node.flags |= GRAPH_RENDER_INVISIBLE;
++#ifdef HEADLESS_DLL
++        obj->header.gfx.node.flags |= GRAPH_RENDER_FAR_HIDDEN;
++#endif
+     }
+ #endif
+ }
+diff --git a/src/game/object_helpers.c b/src/game/object_helpers.c
+index 22b45b3..e85d83a 100644
+--- a/src/game/object_helpers.c
++++ b/src/game/object_helpers.c
+@@ -763,6 +763,9 @@ void cur_obj_disable_rendering_and_become_intangible(struct Object *obj) {
+ 
+ void cur_obj_disable_rendering(void) {
+     o->header.gfx.node.flags &= ~GRAPH_RENDER_ACTIVE;
++#ifdef HEADLESS_DLL
++    o->header.gfx.node.flags &= ~GRAPH_RENDER_FAR_AWAY;
++#endif
+ }
+ 
+ void cur_obj_unhide(void) {
+@@ -771,6 +774,9 @@ void cur_obj_unhide(void) {
+ 
+ void cur_obj_hide(void) {
+     o->header.gfx.node.flags |= GRAPH_RENDER_INVISIBLE;
++#ifdef HEADLESS_DLL
++    o->header.gfx.node.flags &= ~GRAPH_RENDER_FAR_HIDDEN;
++#endif
+ }
+ 
+ void cur_obj_set_pos_relative(struct Object *other, f32 dleft, f32 dy, f32 dforward) {
+@@ -2502,6 +2508,9 @@ s32 cur_obj_hide_if_mario_far_away_y(f32 distY) {
+         return FALSE;
+     } else {
+         cur_obj_hide();
++#ifdef HEADLESS_DLL
++        o->header.gfx.node.flags |= GRAPH_RENDER_FAR_HIDDEN;
++#endif
+         return TRUE;
+     }
+ }
 diff --git a/src/game/rendering_graph_node.c b/src/game/rendering_graph_node.c
-index d5bf577..9f044ac 100644
+index d5bf577..26eefa0 100644
 --- a/src/game/rendering_graph_node.c
 +++ b/src/game/rendering_graph_node.c
 @@ -10,6 +10,10 @@
@@ -648,7 +773,24 @@ index d5bf577..9f044ac 100644
          shadowList = create_shadow_below_xyz(shadowPos[0], shadowPos[1], shadowPos[2], shadowScale,
                                               node->shadowSolidity, node->shadowType);
          if (shadowList != NULL) {
-@@ -798,6 +820,11 @@ static void geo_process_object(struct Object *node) {
+@@ -739,9 +761,16 @@ static int obj_is_in_view(struct GraphNodeObject *node, Mat4 matrix) {
+     struct GraphNode *geo;
+     f32 hScreenEdge;
+ 
++#ifdef HEADLESS_DLL
++    const s32 visibility = headless_get_visibility(node);
++    if (visibility != HEADLESS_SHOWN_IN_VIEW) {
++        return visibility == HEADLESS_SHOWN;
++    }
++#else
+     if (node->node.flags & GRAPH_RENDER_INVISIBLE) {
+         return FALSE;
+     }
++#endif
+ 
+     geo = node->sharedChild;
+ 
+@@ -798,6 +827,11 @@ static void geo_process_object(struct Object *node) {
  
      if (node->header.gfx.unk18 == gCurGraphNodeRoot->areaIndex) {
          if (node->header.gfx.throwMatrix != NULL) {
@@ -660,6 +802,59 @@ index d5bf577..9f044ac 100644
              mtxf_mul(gMatStack[gMatStackIndex + 1], *node->header.gfx.throwMatrix,
                       gMatStack[gMatStackIndex]);
          } else if (node->header.gfx.node.flags & GRAPH_RENDER_CYLBOARD) {
+@@ -859,6 +893,12 @@ static void geo_process_object_parent(struct GraphNodeObjectParent *node) {
+     if (node->node.children != NULL) {
+         geo_process_node_and_siblings(node->node.children);
+     }
++#ifdef HEADLESS_DLL
++    s32 i = 0;
++    for (struct Object *spawn; (spawn = headless_next_far_spawn(&i)) != NULL;) {
++        geo_process_object(spawn);
++    }
++#endif
+ }
+ 
+ /**
+@@ -952,7 +992,11 @@ void geo_process_node_and_siblings(struct GraphNode *firstNode) {
+     }
+ 
+     do {
++#ifdef HEADLESS_DLL
++        if (headless_is_drawn(curGraphNode)) {
++#else
+         if (curGraphNode->flags & GRAPH_RENDER_ACTIVE) {
++#endif
+             if (curGraphNode->flags & GRAPH_RENDER_CHILDREN_FIRST) {
+                 geo_try_process_children(curGraphNode);
+             } else {
+@@ -986,6 +1030,13 @@ void geo_process_node_and_siblings(struct GraphNode *firstNode) {
+                         geo_process_rotation((struct GraphNodeRotation *) curGraphNode);
+                         break;
+                     case GRAPH_NODE_TYPE_OBJECT:
++#ifdef HEADLESS_DLL
++                        if (headless_begin_far_object((struct Object *) curGraphNode)) {
++                            geo_process_object((struct Object *) curGraphNode);
++                            headless_end_far_object((struct Object *) curGraphNode);
++                            break;
++                        }
++#endif
+                         geo_process_object((struct Object *) curGraphNode);
+                         break;
+                     case GRAPH_NODE_TYPE_ANIMATED_PART:
+diff --git a/src/game/spawn_object.c b/src/game/spawn_object.c
+index ee77f56..ef0b79b 100644
+--- a/src/game/spawn_object.c
++++ b/src/game/spawn_object.c
+@@ -195,6 +195,9 @@ void unload_object(struct Object *obj) {
+     obj->header.gfx.node.flags &= ~GRAPH_RENDER_BILLBOARD;
+     obj->header.gfx.node.flags &= ~GRAPH_RENDER_CYLBOARD;
+     obj->header.gfx.node.flags &= ~GRAPH_RENDER_ACTIVE;
++#ifdef HEADLESS_DLL
++    obj->header.gfx.node.flags &= ~(GRAPH_RENDER_FAR_AWAY | GRAPH_RENDER_FAR_HIDDEN);
++#endif
+ 
+     deallocate_object(&gFreeObjectList, &obj->header);
+ }
 diff --git a/src/menu/star_select.c b/src/menu/star_select.c
 index 08b988e..b410051 100644
 --- a/src/menu/star_select.c

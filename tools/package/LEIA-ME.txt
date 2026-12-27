@@ -78,8 +78,9 @@ as modernas (Odyssey).
   Andar                Analógico esq.  Analógico esq.     W A S D
   Pular / confirmar    A               Cruz               Espaço
   Atacar / pegar       X ou B          Quadrado ou Bola   Shift ou mouse esquerdo
-  Agachar              LT RT LB        L2 R2 L1           Ctrl
+  Agachar              LT ou RT        L2 ou R2           Ctrl
   Transformar / socar  RB              R1                 Q
+  Câmera livre         LB              L1                 V (só escondido; fora disso, LB agacha)
   Câmera               Analógico dir.  Analógico dir.     Setas (mouse na moderna)
   Centralizar câmera   RS              R3                 E
   Primeira pessoa      Y               Triângulo          F

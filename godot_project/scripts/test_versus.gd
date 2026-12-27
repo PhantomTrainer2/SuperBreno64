@@ -19,7 +19,7 @@ func run(test: Node) -> void:
 	_prepare(test)
 	_versus = _main.versus
 	_versus.hide_seconds = 6.0
-	_versus.round_seconds = 26.0
+	_versus.round_seconds = 40.0
 	if not await _connect_all():
 		return
 	for attempt in 40:
@@ -431,15 +431,18 @@ const PROPS: Array[StringName] = [&"bhvTree", &"bhvMessagePanel", &"bhvBreakable
 var _heading := Vector2.ZERO
 var _buttons := 0
 var _transform := false
+var _free := false
+## Com a camera solta: para onde ela voa, e quanto sobe
+var _fly := Vector3.ZERO
 
 
 ## Os escondidos copiam objetos, e o cacador precisa atacar o certo.
 func _run_prop() -> void:
 	var runtime := _main.runtime
-	_versus.hide_seconds = 9.0
-	_versus.round_seconds = 45.0
+	_versus.hide_seconds = 12.0
+	_versus.round_seconds = 60.0
 	await _start(Versus.Mode.PROP_HUNT, 0)
-	_versus.round_seconds = 45.0
+	_versus.round_seconds = 60.0
 	await _pick_course(1)
 	await _wait_arrival(BATTLEFIELD)
 	await _wait_phase(Versus.Phase.HIDING, 12.0)
@@ -449,6 +452,9 @@ func _run_prop() -> void:
 	if me in hiders:
 		_test.check(await _until(func() -> bool: return "objeto" in _main.hud._versus._subtitle.text, 1.0), "a dica do botao: %s" % _main.hud._versus._subtitle.text)
 		await _disguise(PROPS[hiders.find(me)])
+		await _check_free_camera("free_camera")
+	_test.check(_versus._rules.flags & SM64Runtime.RULE_NO_COINS, "sem moedas na fase")
+	_free = _versus.is_seeker()
 	await _wait_phase(Versus.Phase.RUNNING)
 	await _test.wait(0.5)
 	for id in hiders:
@@ -459,6 +465,8 @@ func _run_prop() -> void:
 	if me in hiders:
 		await _shoot("disguised")
 	await _barrier("disfarcados")
+	await _check_whistles()
+	_test.check(not _versus.is_camera_free, "o cacador nao solta a camera")
 	if _versus.is_seeker():
 		var view := _main.remotes.views[hiders[0]]
 		runtime.place_mario(view.position + Vector3(1.0, 0.3, 0))
@@ -481,8 +489,63 @@ func _get_input(runtime: SM64Runtime) -> Dictionary:
 	var basis := runtime.get_camera_transform(1.0).basis
 	var world := Vector3(_heading.x, 0, _heading.y)
 	var input := {stick = Vector2(world.dot(basis.x), -world.dot(basis.z)).limit_length(1.0), buttons = _buttons, transform = _transform}
+	if _versus.is_camera_free:
+		input.stick = Vector2(_fly.x, _fly.y)
+		input.lift = _fly.z
+	input.free = _free
+	_free = false
 	_transform = false
 	return input
+
+
+## Quem se esconde solta a camera, voa e volta, sem sair do lugar.
+func _check_free_camera(shot: String) -> void:
+	var runtime := _main.runtime
+	var before := _main.input_override
+	_main.input_override = _get_input
+	var place: Vector3 = runtime.get_mario().position
+	_test.check("câmera livre" in _main.hud._versus._subtitle.text, "a dica da camera livre")
+	_free = true
+	_test.check(await _until(func() -> bool: return _versus.is_camera_free, 1.0), "a camera se solta")
+	var from := _main.camera.position
+	var forward := -_main.camera.basis.z
+	_fly = Vector3(0, 1, 0)
+	await _test.wait(0.7)
+	_fly = Vector3(0, 0, 1)
+	var ahead := (_main.camera.position - from).dot(forward)
+	var height := _main.camera.position.y
+	await _test.wait(0.7)
+	_fly = Vector3.ZERO
+	_test.check(ahead > 5.0 and _main.camera.position.y > height + 3.0, "voa para a frente (%.1f m) e sobe (%.1f m)" % [ahead, _main.camera.position.y - height])
+	_test.check(runtime.get_mario().position.distance_to(place) < 0.3, "e o personagem nao sai do lugar")
+	_test.check("voltar" in _main.hud._versus._subtitle.text, "a dica de voltar")
+	await _shoot(shot)
+	_free = true
+	await _test.wait(0.3)
+	_test.check(not _versus.is_camera_free and _main.camera.position.distance_to(place) < 25.0, "de novo, a camera volta")
+	_main.input_override = before
+
+
+## Cada escondido assobia, e todos ouvem de onde ele esta.
+func _check_whistles() -> void:
+	var heard: Dictionary[int, int] = {}
+	var places: Dictionary[int, float] = {}
+	var listen := func(id: int) -> void:
+		heard[id] = heard.get(id, 0) + 1
+		for sound: Node in _main.get_children():
+			if sound is Whistle and id in _main.remotes.views:
+				places[id] = minf(places.get(id, INF), sound.position.distance_to(_main.remotes.views[id].position))
+	_versus.whistled.connect(listen, CONNECT_DEFERRED)
+	_versus.whistle_scale = 0.08
+	_versus._next_whistles.clear()
+	var all := func() -> bool: return _get_hiders().all(func(id: int) -> bool: return heard.get(id, 0) >= 2)
+	_test.check(await _until(all, 9.0), "todos os escondidos assobiam: %s" % heard)
+	_test.check(_versus.seeker not in heard, "o cacador nao")
+	_test.check(places.values().all(func(distance: float) -> bool: return distance < 2.5), "e o som sai de onde estao: %s" % places)
+	_versus.whistled.disconnect(listen)
+	_versus.whistle_scale = 1.0
+	_versus._next_whistles.clear()
+	await _barrier("assobios %s" % _versus.mode)
 
 
 func _find_object(behavior: StringName) -> Dictionary:
@@ -735,6 +798,11 @@ func _hide(level: int) -> void:
 		_test.check(walked > 4.0, "e podem se mexer (%.1f m)" % walked)
 		await _shoot("hider")
 	await _wait_phase(Versus.Phase.RUNNING)
+	if not _versus.is_seeker() and level == DESERT:
+		await _check_free_camera("hide_camera")
+	await _barrier("camera %d" % level)
+	if level == DESERT:
+		await _check_whistles()
 
 
 func _touch(id: int) -> void:

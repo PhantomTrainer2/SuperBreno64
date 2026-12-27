@@ -23,7 +23,7 @@
 # define SM64_BRIDGE_API
 #endif
 
-#define SM64_BRIDGE_API_VERSION 10
+#define SM64_BRIDGE_API_VERSION 11
 
 #ifdef __cplusplus
 extern "C" {
@@ -219,10 +219,19 @@ typedef struct SM64CameraControl {
 /* Vale para todos os passos seguintes, ate ser trocado. O padrao e a classica. */
 SM64_BRIDGE_API int32_t sm64_bridge_set_camera(const SM64CameraControl *control);
 
+/* De onde o programa olha a fase, quando nao e pela camera do jogo: os objetos aparecem
+ * para qualquer lado, na sala em que pos estiver. So muda o que e desenhado. Chame antes
+ * de cada passo; NULL volta para a camera do jogo. */
+SM64_BRIDGE_API int32_t sm64_bridge_set_view(const float pos[3]);
+
 /* ---- Objetos ----------------------------------------------------------- */
 
+#define SM64_FAR_OBJECT_ID 240
+
 typedef struct SM64ObjectSnapshot {
-    uint32_t id;             /* slot em gObjectPool; reaproveitado quando o objeto some */
+    uint32_t id;             /* slot em gObjectPool; reaproveitado quando o objeto some.
+                              * De SM64_FAR_OBJECT_ID em diante, o que o jogo so vai criar
+                              * quando o Mario chegar perto: serve para desenhar, e mais nada */
     uint32_t behavior_hash;  /* FNV-1a 32 do nome do behavior; estavel. 0 = desconhecido */
     float pos[3];
     int16_t rot[3];          /* pitch, yaw, roll */
@@ -426,8 +435,9 @@ enum SM64RuleFlags {
     SM64_RULE_SPECTATE = 1 << 3, /* o Mario sai de cena */
     SM64_RULE_SKIP_SAVE = 1 << 4, /* depois de uma estrela, continua sem salvar e sem perguntar */
     SM64_RULE_HUNT = 1 << 5,     /* o golpe em outro jogador e fatal; em um objeto, custa
-                                  * uma fatia de energia a quem bateu */
-    SM64_RULE_CAP_BOUNCE = 1 << 6 /* o Cappy acerta os outros jogadores, que pulam */
+                                  * uma fatia de energia a quem bateu, que nada devolve */
+    SM64_RULE_CAP_BOUNCE = 1 << 6, /* o Cappy acerta os outros jogadores, que pulam */
+    SM64_RULE_NO_COINS = 1 << 7  /* a fase fica sem moedas */
 };
 
 typedef struct SM64Rules {

@@ -42,6 +42,7 @@
 	X(get_capture)             \
 	X(find_look)               \
 	X(set_puppets)             \
+	X(set_view)                \
 	X(give_cap)                \
 	X(set_moon_jump)           \
 	X(warp)                    \

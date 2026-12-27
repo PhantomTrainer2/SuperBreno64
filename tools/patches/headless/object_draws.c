@@ -52,16 +52,22 @@ void object_draws_reset(void) {
     sNumMeshes = 0;
 }
 
+/** SM64ObjectSnapshot.id, or -1 */
+static s32 get_id(const struct Object *obj) {
+    if (obj >= &gObjectPool[0] && obj < &gObjectPool[OBJECT_POOL_CAPACITY]) {
+        return obj - gObjectPool;
+    }
+    // The mirror image of Mario is neither of these
+    const s32 spawn = far_objects_find_spawn(obj);
+    return spawn >= 0 ? SM64_FAR_OBJECT_ID + spawn : -1;
+}
+
 static const struct Object *current_object(void) {
     const struct Object *obj = (const struct Object *) gCurGraphNodeObject;
     if (obj != NULL && gCurGraphNodeHeldObject != NULL) {
         obj = gCurGraphNodeHeldObject->objNode;
     }
-    // The mirror image of Mario is not in the pool
-    if (obj < &gObjectPool[0] || obj >= &gObjectPool[OBJECT_POOL_CAPACITY]) {
-        return NULL;
-    }
-    return obj;
+    return obj != NULL && get_id(obj) >= 0 ? obj : NULL;
 }
 
 static s32 find_or_add_mesh(const Gfx *displayList, s16 layer, s32 previous) {
@@ -130,7 +136,7 @@ void headless_on_display_list(void *displayList, s16 layer, Mat4 mtx) {
     sLastMesh = mesh;
 
     SM64ObjectDraw *draw = &sDraws[sNumDraws++];
-    draw->object_id = obj - gObjectPool;
+    draw->object_id = get_id(obj);
     draw->mesh_id = mesh;
     const bool billboard = sBillboard || (obj->header.gfx.node.flags & (GRAPH_RENDER_BILLBOARD | GRAPH_RENDER_CYLBOARD));
     draw->flags = (billboard ? SM64_DRAW_BILLBOARD : 0)
@@ -153,7 +159,7 @@ void headless_on_shadow(Vec3f pos, f32 scale, u8 solidity, s8 type) {
         return;
     }
     SM64ObjectShadow *shadow = &sShadows[sNumShadows++];
-    shadow->object_id = obj - gObjectPool;
+    shadow->object_id = get_id(obj);
     vec3f_copy(shadow->pos, pos);
     shadow->size = scale;
     shadow->opacity = solidity;

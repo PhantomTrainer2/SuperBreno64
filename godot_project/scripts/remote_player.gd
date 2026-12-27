@@ -94,6 +94,12 @@ func get_camera() -> Array:
 	return [from.camera, from.camera_fov]
 
 
+## Se ele esta na mesma fase e na mesma area, mesmo que em outra sala.
+func is_here(info: Dictionary) -> bool:
+	var state := get_shown_state()
+	return not state.is_empty() and state.valid and state.level_num == info.level_num and state.area_index == info.area_index
+
+
 ## O cacador nao pode achar ninguem pelo apelido.
 func show_name(shown: bool) -> void:
 	_name.visible = shown

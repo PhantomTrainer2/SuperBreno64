@@ -933,6 +933,9 @@ Array SM64Runtime::get_objects() const {
 		return result;
 	}
 	for (const ObjectState &object : objects) {
+		if (object.slot >= SM64_FAR_OBJECT_ID) {
+			continue; // Only something to draw
+		}
 		const char *name = core.get_behavior_name(object.behavior_hash);
 		Dictionary d;
 		d["slot"] = object.slot;
@@ -1145,6 +1148,14 @@ Dictionary SM64Runtime::get_capture() {
 	return look_to_dictionary(look);
 }
 
+void SM64Runtime::set_view(bool p_elsewhere, const Vector3 &p_position) {
+	if (core.is_loaded()) {
+		const Vector3 position = p_position / SCALE;
+		const float pos[3] = { static_cast<float>(position.x), static_cast<float>(position.y), static_cast<float>(position.z) };
+		core.set_view(p_elsewhere ? pos : nullptr);
+	}
+}
+
 bool SM64Runtime::set_puppets(const Array &p_puppets) {
 	SM64Puppet puppets[SM64_MAX_PUPPETS] = {};
 	const int count = static_cast<int>(MIN(p_puppets.size(), SM64_MAX_PUPPETS));
@@ -1297,6 +1308,7 @@ void SM64Runtime::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("find_look", "max_distance"), &SM64Runtime::find_look);
 	ClassDB::bind_method(D_METHOD("get_capture"), &SM64Runtime::get_capture);
 	ClassDB::bind_method(D_METHOD("set_puppets", "puppets"), &SM64Runtime::set_puppets);
+	ClassDB::bind_method(D_METHOD("set_view", "elsewhere", "position"), &SM64Runtime::set_view);
 	ClassDB::bind_method(D_METHOD("give_cap", "cap"), &SM64Runtime::give_cap);
 	ClassDB::bind_method(D_METHOD("set_moon_jump", "enabled"), &SM64Runtime::set_moon_jump);
 	ClassDB::bind_method(D_METHOD("has_quit"), &SM64Runtime::has_quit);
@@ -1356,6 +1368,7 @@ void SM64Runtime::_bind_methods() {
 	BIND_CONSTANT(RULE_SKIP_SAVE);
 	BIND_CONSTANT(RULE_HUNT);
 	BIND_CONSTANT(RULE_CAP_BOUNCE);
+	BIND_CONSTANT(RULE_NO_COINS);
 	BIND_CONSTANT(EXTRA_THROW_UP);
 	BIND_CONSTANT(EXTRA_THROW_DOWN);
 	BIND_CONSTANT(EXTRA_PUNCH);

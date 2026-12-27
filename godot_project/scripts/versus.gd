@@ -10,6 +10,8 @@ signal changed
 signal phase_changed
 ## Algo a dizer a quem joga aqui
 signal notice(text: String)
+## Um escondido assobiou
+signal whistled(id: int)
 
 enum Mode { COOP, RACE, HIDE, LEVEL_RACE, PROP_HUNT }
 enum Phase { LOBBY, PICK, LOADING, COUNTDOWN, HIDING, RUNNING, RESULTS }
@@ -60,6 +62,9 @@ const GROUP_CUTSCENE := 0x100
 const MIN_HEALTH := 1
 ## Tempo da queda de quem morreu sozinho, antes de passar a assistir
 const DEATH_MSEC := 1500
+## De quanto em quanto tempo cada escondido assobia, em segundos, e o primeiro assobio
+const WHISTLE_SECONDS := Vector2(20, 30)
+const FIRST_WHISTLE := Vector2(10, 25)
 ## Intocavel ou invulneravel
 const FLAGS_PROTECTED := 0x00021000
 ## Chapeus especiais, que no jogo completo ja estariam liberados
@@ -97,6 +102,10 @@ var stage := 0
 var watched := 0
 ## A aparencia que este jogador copiou no Prop Hunt, como em SM64Runtime.find_look(), ou {}
 var disguise := {}
+## A camera deste jogador esta longe do personagem
+var is_camera_free := false
+## Os testes encurtam
+var whistle_scale := 1.0
 
 var _session: Session
 var _remotes: RemotePlayers
@@ -126,6 +135,8 @@ var _results_from := 0
 ## No host: [quem, em quem] -> msec do ultimo golpe, e id -> msec da ultima estrela
 var _last_strikes: Dictionary[Array, int] = {}
 var _last_scores: Dictionary[int, int] = {}
+## No host: id -> msec do proximo assobio
+var _next_whistles: Dictionary[int, int] = {}
 
 
 func setup(session: Session, remotes: RemotePlayers) -> void:
@@ -136,6 +147,7 @@ func setup(session: Session, remotes: RemotePlayers) -> void:
 
 
 func _process(_delta: float) -> void:
+	_update_whistles()
 	if _session.role != Session.Role.HOST or _deadline == 0 or Time.get_ticks_msec() < _deadline:
 		return
 	match phase:
@@ -180,6 +192,12 @@ func is_skipping_dialog(runtime: SM64Runtime) -> bool:
 func can_disguise() -> bool:
 	return is_playing() and mode == Mode.PROP_HUNT and not is_seeker() and not is_caught() and not has_died() \
 			and phase in [Phase.HIDING, Phase.RUNNING]
+
+
+## Quem se esconde pode soltar a camera para ver onde o cacador esta.
+func can_free_camera() -> bool:
+	return is_playing() and has_seeker() and not is_seeker() and not is_caught() and not has_died() \
+			and _arrival == Arrival.DONE and phase in [Phase.HIDING, Phase.RUNNING]
 
 
 func has_died() -> bool:
@@ -657,6 +675,9 @@ func _apply_rules(runtime: SM64Runtime) -> void:
 				flags |= SM64Runtime.RULE_HUNT if mode == Mode.PROP_HUNT else SM64Runtime.RULE_TOUCH
 	if not has_seeker() and phase == Phase.RUNNING:
 		flags |= SM64Runtime.RULE_FIGHT
+	if mode == Mode.PROP_HUNT:
+		# Com moedas, o cacador recuperava a energia que perde ao errar
+		flags |= SM64Runtime.RULE_NO_COINS
 	rules.flags = flags
 	_set_rules(runtime, rules)
 
@@ -891,6 +912,35 @@ func _add_caught(id: int) -> void:
 		_finish(seeker)
 	else:
 		_broadcast()
+
+
+## De tempos em tempos cada escondido assobia, para o cacador ter por onde procurar. O
+## host decide quando, e cada jogo toca o som de onde ve o jogador.
+func _update_whistles() -> void:
+	if phase != Phase.RUNNING or not has_seeker() or _session.role != Session.Role.HOST:
+		_next_whistles.clear()
+		return
+	var now := Time.get_ticks_msec()
+	for id: int in ids:
+		if id == seeker or id in caught or id in dead:
+			continue
+		var is_first := id not in _next_whistles
+		if not is_first and now < _next_whistles[id]:
+			continue
+		var wait := FIRST_WHISTLE if is_first else WHISTLE_SECONDS
+		_next_whistles[id] = now + int(randf_range(wait.x, wait.y) * whistle_scale * 1000.0)
+		if is_first:
+			continue
+		for player: int in ids:
+			if player != Session.HOST_ID and player in _session.players:
+				_whistle.rpc_id(player, id)
+		_whistle(id)
+
+
+@rpc("authority", "reliable")
+func _whistle(id: int) -> void:
+	if is_playing() and has_seeker() and phase == Phase.RUNNING and id in ids and id != seeker and id not in caught:
+		whistled.emit(id)
 
 
 ## Sem energia, ou de volta a chegada: caiu no vazio ou saiu da fase. Dentro das 15

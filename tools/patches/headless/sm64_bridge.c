@@ -328,6 +328,7 @@ int32_t sm64_bridge_step_frame(void) {
         return SM64_BRIDGE_ERR_NOT_INITIALIZED;
     }
     object_draws_begin_frame();
+    far_objects_begin_frame();
     vec3f_set(sMarioUp, 0.0f, 1.0f, 0.0f);
     if (!headless_run_guarded(step_game)) {
         sState = BRIDGE_STOPPED;
@@ -652,6 +653,23 @@ static s32 find_anim_id(const struct Object *obj) {
     return obj->header.gfx.unk38.animID;
 }
 
+static void describe_object(const struct Object *obj, s32 id, SM64ObjectSnapshot *out) {
+    const struct GraphNodeObject *gfx = &obj->header.gfx;
+    memset(out, 0, sizeof(*out));
+    out->id = id;
+    out->behavior_hash = behavior_hash(puppets_get_behavior(obj));
+    memcpy(out->pos, gfx->pos, sizeof(out->pos));
+    memcpy(out->rot, gfx->angle, sizeof(out->rot));
+    memcpy(out->scale, gfx->scale, sizeof(out->scale));
+    out->active_flags = obj->activeFlags;
+    out->anim_id = find_anim_id(obj);
+    out->anim_frame = far_objects_get_anim_frame(obj);
+    out->model_id = find_model_id(gfx->sharedChild);
+    out->action = obj->oAction;
+    out->beh_params = obj->oBehParams;
+    out->visible = far_objects_is_shown(obj);
+}
+
 int32_t sm64_bridge_get_objects(SM64ObjectSnapshot *out_buf, int32_t max_count) {
     if (max_count < 0) {
         return SM64_BRIDGE_ERR_INVALID_ARG;
@@ -661,28 +679,13 @@ int32_t sm64_bridge_get_objects(SM64ObjectSnapshot *out_buf, int32_t max_count) 
     }
 
     int32_t count = 0;
-    for (s32 i = 0; i < OBJECT_POOL_CAPACITY; i++) {
-        const struct Object *obj = &gObjectPool[i];
-        if (!(obj->activeFlags & ACTIVE_FLAG_ACTIVE)) {
+    for (s32 i = 0; i < OBJECT_POOL_CAPACITY + far_objects_get_capacity(); i++) {
+        const struct Object *obj = i < OBJECT_POOL_CAPACITY ? &gObjectPool[i] : far_objects_get_spawn(i - OBJECT_POOL_CAPACITY);
+        if (obj == NULL || !(obj->activeFlags & ACTIVE_FLAG_ACTIVE)) {
             continue;
         }
         if (out_buf != NULL && count < max_count) {
-            const struct GraphNodeObject *gfx = &obj->header.gfx;
-            SM64ObjectSnapshot *out = &out_buf[count];
-            memset(out, 0, sizeof(*out));
-            out->id = i;
-            out->behavior_hash = behavior_hash(puppets_get_behavior(obj));
-            memcpy(out->pos, gfx->pos, sizeof(out->pos));
-            memcpy(out->rot, gfx->angle, sizeof(out->rot));
-            memcpy(out->scale, gfx->scale, sizeof(out->scale));
-            out->active_flags = obj->activeFlags;
-            out->anim_id = find_anim_id(obj);
-            out->anim_frame = gfx->unk38.animFrame;
-            out->model_id = find_model_id(gfx->sharedChild);
-            out->action = obj->oAction;
-            out->beh_params = obj->oBehParams;
-            out->visible = (gfx->node.flags & GRAPH_RENDER_ACTIVE)
-                           && !(gfx->node.flags & GRAPH_RENDER_INVISIBLE);
+            describe_object(obj, i, &out_buf[count]);
         }
         count++;
     }
@@ -721,6 +724,8 @@ int32_t sm64_bridge_get_water_boxes(SM64WaterBox *out_buf, int32_t max_count) {
     }
     return count;
 }
+
+_Static_assert(SM64_FAR_OBJECT_ID == OBJECT_POOL_CAPACITY, "the far objects come after the pool");
 
 // Interface
 

@@ -67,10 +67,18 @@ static s32 sCapHitCount = 0;
 static s32 sPenaltyTimer = 0; // until hitting an object may cost health again
 static s32 sDeathTimer = 0;
 static s32 sPendingCap = 0;
+static s32 sMisses = 0; // attacks on the wrong target, whose cost nothing gives back
 static bool sMoonJump = false;
 // Stand-ins for the other players, which the game's functions expect as objects
 static struct Object sRivalObject;
 static struct Object sAttacker;
+
+// The coins Mario could take before, by their behaviors
+static const BehaviorScript *sHiddenCoins[OBJECT_POOL_CAPACITY];
+
+bool rules_hides(const struct Object *obj) {
+    return (sRules.flags & SM64_RULE_NO_COINS) && (obj->oInteractType & INTERACT_COIN) != 0;
+}
 
 static bool has_mario(void) {
     return gMarioObject != NULL && gCurrentArea != NULL && gCurrentArea->camera != NULL
@@ -134,6 +142,7 @@ void rules_check_target(const struct Object *obj) {
         return;
     }
     gMarioState->hurtCounter += slice;
+    sMisses++;
     sPenaltyTimer = waitTicks;
     play_sound(SOUND_MARIO_ATTACKED, gMarioObject->header.gfx.cameraToObject);
 }
@@ -189,6 +198,32 @@ bool rules_cap_hit(s32 id) {
     return false;
 }
 
+/** Coins stay in their places, where the game counts them, but nobody sees or touches them. */
+static void hide_coins(void) {
+    for (s32 i = 0; i < OBJECT_POOL_CAPACITY; i++) {
+        struct Object *obj = &gObjectPool[i];
+        const bool hidden = (obj->activeFlags & ACTIVE_FLAG_ACTIVE) && rules_hides(obj);
+        if (hidden && obj->oIntangibleTimer != -1) {
+            obj->oIntangibleTimer = -1;
+            sHiddenCoins[i] = obj->behavior;
+        } else if (!hidden && sHiddenCoins[i] != NULL) {
+            if ((obj->activeFlags & ACTIVE_FLAG_ACTIVE) && obj->behavior == sHiddenCoins[i]) {
+                obj->oIntangibleTimer = 0;
+            }
+            sHiddenCoins[i] = NULL;
+        }
+    }
+}
+
+/** With SM64_RULE_HUNT, hearts and water heal what enemies did, but not the misses. */
+static void limit_healing(struct MarioState *m) {
+    const s32 limit = FULL_HEALTH - 0x100 * sMisses;
+    if (m->hurtCounter == 0 && m->health > limit) {
+        m->health = limit;
+        m->healCounter = 0;
+    }
+}
+
 static bool can_cheat(struct MarioState *m) {
     return gMenuMode == -1 && gDialogID == -1 && m->health >= 0x100 && !(m->action & ACT_FLAG_INTANGIBLE)
            && (m->action & ACT_GROUP_MASK) != ACT_GROUP_CUTSCENE;
@@ -226,6 +261,7 @@ void rules_before_step(void) {
     }
     struct MarioState *m = gMarioState;
     update_cheats(m);
+    hide_coins();
     if (sRules.level_num != 0 && m->numLives < 4) {
         m->numLives = 4;
     }
@@ -259,6 +295,7 @@ void rules_after_step(void) {
         check_rival(&sRivals[i]);
     }
     if (sRules.flags & SM64_RULE_HUNT) {
+        limit_healing(gMarioState);
         check_wrong_target(gMarioState);
     }
 }
@@ -296,6 +333,9 @@ int32_t sm64_bridge_set_rules(const SM64Rules *rules) {
         return SM64_BRIDGE_ERR_INVALID_ARG;
     }
     sRules = *rules;
+    if (!(sRules.flags & SM64_RULE_HUNT)) {
+        sMisses = 0;
+    }
     return SM64_BRIDGE_OK;
 }
 

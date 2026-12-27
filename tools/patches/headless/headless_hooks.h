@@ -37,6 +37,17 @@ s32 headless_lock_warp(s16 *level, s16 *area, s16 *node);
 /** Whether the star with these parameters is not the one the match is about. */
 s32 headless_is_star_hidden(u32 behParams);
 
+/** Whether to draw a node: the objects that are only far away, too. */
+s32 headless_is_drawn(const struct GraphNode *node);
+enum { HEADLESS_NOT_SHOWN, HEADLESS_SHOWN_IN_VIEW, HEADLESS_SHOWN };
+/** Whether an object appears: if the game's camera sees it, wherever that is, or never. */
+s32 headless_get_visibility(const struct GraphNodeObject *node);
+/** Around the drawing of an object. If the first returns true, the second must be called. */
+s32 headless_begin_far_object(struct Object *obj);
+void headless_end_far_object(struct Object *obj);
+/** What the game will create when Mario gets close, one by one from *index = 0; NULL after the last. */
+struct Object *headless_next_far_spawn(s32 *index);
+
 struct Camera;
 
 /** The free camera: updates it after the game's, and puts its view in the scene graph. */

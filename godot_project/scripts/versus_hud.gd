@@ -133,6 +133,7 @@ func _update_top(runtime: SM64Runtime, session: Session, versus: Versus) -> void
 			_subtitle.text = "Esconda-se! O caçador é %s" % hunter
 			if versus.mode == Versus.Mode.PROP_HUNT:
 				_subtitle.text = _get_disguise_hint(versus)
+			_subtitle.text = _add_camera_hint(versus, _subtitle.text)
 		Versus.Phase.COUNTDOWN, Versus.Phase.RUNNING:
 			if versus.mode == Versus.Mode.LEVEL_RACE:
 				var stage := mini(versus.stage, Versus.STAGES - 1)
@@ -150,6 +151,7 @@ func _update_top(runtime: SM64Runtime, session: Session, versus: Versus) -> void
 					_subtitle.text = _get_disguise_hint(versus)
 				else:
 					_subtitle.text = "Fuja do caçador: %s" % hunter
+				_subtitle.text = _add_camera_hint(versus, _subtitle.text)
 
 
 func _update_center(versus: Versus) -> void:
@@ -231,6 +233,17 @@ func _update_results(session: Session, versus: Versus) -> void:
 static func _get_disguise_hint(versus: Versus) -> String:
 	var button := Controls.get_action_name(Bindings.Action.TRANSFORM)
 	return "[%s] perto de um objeto: ficar igual a ele" % button if versus.disguise.is_empty() else "[%s] trocar ou tirar o disfarce" % button
+
+
+## Quem se esconde pode olhar a fase com a camera solta.
+static func _add_camera_hint(versus: Versus, text: String) -> String:
+	if not versus.can_free_camera():
+		return text
+	var button := Controls.get_action_name(Bindings.Action.FREE_CAMERA)
+	if not versus.is_camera_free:
+		return "%s\n[%s] câmera livre" % [text, button]
+	return "Câmera livre: seu personagem está parado\n[%s] voltar    [%s] / [%s] subir e descer" % [
+			button, Controls.get_action_name(Bindings.Action.JUMP), Controls.get_action_name(Bindings.Action.CROUCH)]
 
 
 static func _get_name(session: Session, id: int) -> String:
