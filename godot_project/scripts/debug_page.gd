@@ -39,7 +39,7 @@ func _init(players: Dictionary, moon_jump: bool) -> void:
 	grid.add_theme_constant_override("v_separation", 8)
 	add_child(grid)
 	for level: int in Places.ENTRIES:
-		var button := _add_button(grid, Places.ENTRIES[level][0], level_chosen.emit.bind(level), 20)
+		var button := _add_button(grid, Places.get_title(level), level_chosen.emit.bind(level), 20)
 		button.custom_minimum_size = Vector2(356, 52)
 		if _first == null:
 			_first = button

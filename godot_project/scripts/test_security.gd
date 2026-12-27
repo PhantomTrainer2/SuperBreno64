@@ -30,6 +30,7 @@ func run(test: Node) -> void:
 	await _knock()
 	await _guess_codes()
 	await _fake_host()
+	await _other_rom()
 	await _attack_from_inside()
 	await _attack_match()
 	await _flood()
@@ -163,6 +164,27 @@ func _fake_host() -> void:
 	_test.check(victim.reasons.size() == 1 and not victim.session.is_active(), "um host falso nao engana o convidado: %s" % [victim.reasons])
 	_test.check(seen.size() == 1 and CODE.to_ascii_buffer().hex_encode() not in seen[0].hex_encode(), "e nunca ve o codigo")
 	peer.close()
+	_clear_trees()
+
+
+## Com o codigo certo e outra ROM, cada lado fica sabendo qual carregar.
+func _other_rom() -> void:
+	var hack := "um hack".sha1_buffer()
+	var guest := _create_intruder("Outra", CODE)
+	guest.session.rom = [hack, "Um hack"]
+	await _until(func() -> bool: return guest.reasons.size() > 0, 8.0)
+	_test.check(guest.reasons.size() == 1 and "original" in guest.reasons[0], "quem tem uma hackrom nao entra na sala da original: %s" % [guest.reasons])
+	var own := _session.rom
+	_session.rom = [hack, "Um [b]hack\n"]
+	var late := _create_intruder("Original", CODE)
+	await _until(func() -> bool: return late.reasons.size() > 0, 8.0)
+	_test.check(late.reasons.size() == 1 and "\"Um bhack\"" in late.reasons[0], "e o contrario diz o nome do hack: %s" % [late.reasons])
+	var blind := _create_intruder("Sem codigo", "ZZZZZZ")
+	await _until(func() -> bool: return blind.reasons.size() > 0, 8.0)
+	_test.check(blind.reasons.size() == 1 and "Código" in blind.reasons[0], "sem o codigo, ninguem sabe qual e: %s" % [blind.reasons])
+	_session.rom = own
+	_session._strikes.clear()
+	_test.check(_connected.is_empty() and _session.players.size() == 1, "e nenhum entrou")
 	_clear_trees()
 
 

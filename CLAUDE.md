@@ -10,7 +10,7 @@ Criar um remake 1:1 de Super Mario 64 onde 100% da física, colisões, câmeras,
 
 \## Regras Arquiteturais Rígidas
 
-1\. \*\*NUNCA reescreva física ou lógica de gameplay em GDScript/C++.\*\* O `sm64ex` é a única fonte de verdade para estado do jogo (`gMarioState`, `gObjectPool`, `gCurrentArea`, `gCamera`, colisões e áudio).
+1\. \*\*NUNCA reescreva física ou lógica de gameplay em GDScript/C++.\*\* O `sm64ex` é a única fonte de verdade para estado do jogo (`gMarioState`, `gObjectPool`, `gCurrentArea`, `gCamera`, colisões e áudio). **Nas hackroms (decidido em 2026-12-27), a única fonte de verdade é o código da própria ROM**, rodado pelo `romcore/`; a ROM original continua no `sm64ex`. A movimentação e a câmera modernas podem ser ligadas às funções da ROM, sem substituir a física clássica do hack.
 
 2\. \*\*Desacoplamento total:\*\* o `sm64ex` deve ser compilado como uma biblioteca compartilhada (`libsm64\_core.dll`) com uma API C estável (`extern "C"`), sem janela SDL/OpenGL própria.
 

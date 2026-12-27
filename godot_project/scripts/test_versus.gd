@@ -39,9 +39,8 @@ func run(test: Node) -> void:
 		"death": await _run_death()
 		"prop": await _run_prop()
 		"cap": await _run_cap()
-	if _slot == 0:
-		# Sem o host, os avisos dos clientes entre si nao chegam
-		await _test.wait(1.0)
+	# O ultimo aviso de cada um ainda precisa sair, e sem o host os dos clientes entre si nao chegam
+	await _test.wait(1.5 if _slot == 0 else 0.5)
 
 
 # Pecas
@@ -375,7 +374,7 @@ func _count_stars() -> int:
 
 func _jump_to_stage(stage: int) -> void:
 	var bytes := PackedByteArray()
-	bytes.resize(Session.PROGRESS_SIZE)
+	bytes.resize(_main.runtime.get_progress().size())
 	bytes[Session.PROGRESS_STARS + _versus.course - 1] = (1 << stage) - 1
 	_main.runtime.merge_progress(bytes)
 
@@ -411,7 +410,7 @@ func _run_courses() -> void:
 		var start := Time.get_ticks_msec()
 		var ok := await _until(func() -> bool: return _versus.phase == Versus.Phase.HIDING, 45.0)
 		var seconds := (Time.get_ticks_msec() - start) / 1000.0
-		_test.check(ok and seconds < 12.0, "%s: todos chegaram em %.1f s" % [Versus.COURSE_NAMES[course - 1], seconds])
+		_test.check(ok and seconds < 12.0, "%s: todos chegaram em %.1f s" % [Versus.get_course_names()[course - 1], seconds])
 		await _test.wait(0.5)
 		_test.check(_main.runtime.get_ui_state().dialog_id < 0, "sem placa aberta")
 		if _versus.is_seeker():

@@ -45,6 +45,15 @@ func _enter_tree() -> void:
 	main.save_dir = "user://sm64_save_%s%s" % ["poses" if get_option("scenario", "") == "poses" else "test", get_option("object", "")]
 	main.follow_focus = false
 	Settings.persistent = false
+	Roms.persistent = false
+	# --rom roda uma hackrom, ou a propria original no motor das hackroms
+	var rom := get_option("rom", "")
+	if rom != "":
+		var id := rom.get_file().sha1_text()
+		Roms.hacks[id] = {name = Roms.clean_name(rom.get_file().get_basename()), path = rom, courses = []}
+		Roms.selected = id
+		if get_option("scenario", "") == "hack":
+			Main._erase_save(Roms.get_save_dir(main.save_dir))
 
 
 func _ready() -> void:
@@ -60,7 +69,7 @@ func _ready() -> void:
 	await get_tree().process_frame
 	match scenario:
 		"garden": await _run_garden()
-		"tour", "showcase", "moves", "levels", "doors", "actions", "hud", "menu", "solo", "mp", "versus", "binds", "caps", "camera", "debug", "modern", "security", "poses", "update":
+		"tour", "showcase", "moves", "levels", "doors", "actions", "hud", "menu", "solo", "mp", "versus", "binds", "caps", "camera", "debug", "modern", "security", "poses", "update", "roms", "hack":
 			await _run_script("test_%s.gd" % scenario)
 		"restart": await _run_restart()
 		"controls": await _run_controls()
@@ -105,7 +114,7 @@ func _watch_pose(delta: float) -> void:
 
 ## O menu e a partida em grupo comecam na tela inicial.
 func starts_playing() -> bool:
-	return get_option("scenario", "garden") not in ["menu", "solo", "mp", "versus", "security", "update"]
+	return get_option("scenario", "garden") not in ["menu", "solo", "mp", "versus", "security", "update", "roms"]
 
 
 func check(ok: bool, what: String) -> bool:

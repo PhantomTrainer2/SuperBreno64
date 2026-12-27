@@ -12,6 +12,9 @@
  *   test_bridge.exe --captures   capturas, disfarces e caca
  *   test_bridge.exe --bosses     o Cappy contra os chefes
  *   test_bridge.exe --original   boot original: logo, titulo e selecao de arquivo
+ *
+ * Com a variavel SM64_TEST_ROM, testa a libsm64_rom.dll rodando essa ROM. SM64_TEST_SAVE da
+ * outro nome a pasta do save, para rodar varios ao mesmo tempo.
  */
 
 #include <math.h>
@@ -128,7 +131,7 @@ static bool path_beside_exe(char *out, size_t size, const char *name) {
 
 static bool load_api(void) {
     char path[MAX_PATH];
-    if (!path_beside_exe(path, sizeof(path), "libsm64_core.dll")) {
+    if (!path_beside_exe(path, sizeof(path), getenv("SM64_TEST_ROM") != NULL ? "libsm64_rom.dll" : "libsm64_core.dll")) {
         return false;
     }
     HMODULE dll = LoadLibraryA(path);
@@ -414,7 +417,10 @@ static int test_direct_boot(void) {
     printf("  %d quadros (%.2f s a %d Hz), pico %d\n", audio_frames,
            (double) audio_frames / SM64_BRIDGE_AUDIO_SAMPLE_RATE, SM64_BRIDGE_AUDIO_SAMPLE_RATE,
            audio_peak);
-    check(audio_frames == TEST_FRAMES * SM64_BRIDGE_AUDIO_SAMPLE_RATE / 30, "6 s de PCM em 180 frames");
+    const int expected = TEST_FRAMES * SM64_BRIDGE_AUDIO_SAMPLE_RATE / 30;
+    /* O relogio do console nao da um numero exato de amostras por quadro */
+    check(getenv("SM64_TEST_ROM") != NULL ? abs(audio_frames - expected) < expected / 500 : audio_frames == expected,
+          "6 s de PCM em 180 frames");
     check(audio_peak > 0, "nao esta mudo");
     measure_audio(60); /* O Mario ainda corria, e os passos contam */
     const double before = measure_audio(15);
@@ -1897,6 +1903,26 @@ static int test_original_boot(void) {
     return 0;
 }
 
+/* A DLL que roda a propria ROM a recebe antes do init */
+static bool load_rom(const char *path) {
+    int32_t (*rom_load)(const uint8_t *, uint32_t) =
+        (void *) GetProcAddress(GetModuleHandleA("libsm64_rom.dll"), "sm64_rom_load");
+    FILE *file = fopen(path, "rb");
+    if (rom_load == NULL || file == NULL) {
+        printf("nao foi possivel abrir %s\n", path);
+        return false;
+    }
+    fseek(file, 0, SEEK_END);
+    const long size = ftell(file);
+    rewind(file);
+    uint8_t *data = malloc(size);
+    const bool complete = data != NULL && fread(data, 1, size, file) == (size_t) size;
+    fclose(file);
+    const bool loaded = complete && rom_load(data, (uint32_t) size) == SM64_BRIDGE_OK;
+    free(data);
+    return check(loaded, "a ROM foi carregada");
+}
+
 int main(int argc, char **argv) {
     const bool warps = argc > 1 && strcmp(argv[1], "--warps") == 0;
     const bool join = argc > 1 && strcmp(argv[1], "--join") == 0;
@@ -1908,10 +1934,15 @@ int main(int argc, char **argv) {
     const bool bosses = argc > 1 && strcmp(argv[1], "--bosses") == 0;
     const bool original = argc > 1 && strcmp(argv[1], "--original") == 0;
     char save_dir[MAX_PATH];
+    const char *rom = getenv("SM64_TEST_ROM"), *save = getenv("SM64_TEST_SAVE");
 
     setvbuf(stdout, NULL, _IONBF, 0);
     if (!load_api()
-        || !path_beside_exe(save_dir, sizeof(save_dir), original ? "save_original" : "save_test")) {
+        || !path_beside_exe(save_dir, sizeof(save_dir), save != NULL ? save : original ? "save_original" : "save_test")) {
+        return 1;
+    }
+
+    if (rom != NULL && !load_rom(rom)) {
         return 1;
     }
 

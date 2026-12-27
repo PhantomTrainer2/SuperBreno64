@@ -15,6 +15,8 @@ const ENTRIES: Dictionary[int, Array] = {
 	28: ["Metal Cap", 10], 29: ["Wing Cap", 10], 18: ["Vanish Cap", 10],
 }
 
+const HACK_AREAS := 32
+
 ## Outras areas de cada fase: [area, no] por onde se entra. As que o jogo so alcanca
 ## andando (check_instant_warp) entram pela vizinha, e o core troca de area na chegada.
 const AREAS: Dictionary[int, Dictionary] = {
@@ -23,11 +25,19 @@ const AREAS: Dictionary[int, Dictionary] = {
 }
 
 
+## O nome da fase na ROM escolhida.
+static func get_title(level_num: int) -> String:
+	return Roms.get_course_name(PlayersPanel.COURSES[level_num]) if Roms.is_hack() and level_num in PlayersPanel.COURSES else ENTRIES[level_num][0]
+
+
 ## Para SM64Runtime.join(), ou {} se nao for um lugar conhecido.
 static func get_location(level_num: int, area_index: int, act: int) -> Dictionary:
 	if level_num not in ENTRIES:
 		return {}
 	var entry: Array = [1, ENTRIES[level_num][1]] if area_index == 1 else AREAS.get(level_num, {}).get(area_index, [])
+	if entry.is_empty() and Roms.is_hack() and area_index >= 0 and area_index < HACK_AREAS:
+		# As areas de um hack sao outras; o motor acha a entrada, e recusa a area que nao existe
+		entry = [maxi(area_index, 1), 10]
 	if entry.is_empty():
 		return {}
 	return {level_num = level_num, area_index = area_index, act = clampi(act, 0, 6), entry_area = entry[0], entry_node = entry[1]}

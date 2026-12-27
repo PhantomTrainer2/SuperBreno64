@@ -25,6 +25,9 @@
              (-Only ceiling,cannon,death,door,slope,bowser,dorrie,mips,piranha,objects,fight,scenery,zones,bubble,shaders)
     security: ataca uma sala aberta neste PC (sem codigo, host falso, mensagens adulteradas,
               inundacao); os ERROR do log sao os ataques sendo recusados
+    roms:    escolher ROM no menu, patch, save por ROM e o jogo no motor das hackroms
+    hack:    passeio por uma hackrom, com fotos de todas as fases dela (-Rom)
+    -Rom roda qualquer cenario com uma hackrom, ou com a propria original no motor delas.
     -Package testa o jogo exportado, ja construido, em vez do projeto.
     A partida em grupo tem o proprio teste: run_mp_test.ps1.
     Abre em tela cheia e com V-Sync desligado. Nao use o PC durante o teste.
@@ -34,11 +37,12 @@
 #>
 param(
     [ValidateSet('garden', 'tour', 'restart', 'controls', 'showcase', 'moves', 'levels', 'doors', 'actions', 'hud', 'menu',
-        'solo', 'binds', 'caps', 'camera', 'debug', 'poses', 'security')]
+        'solo', 'binds', 'caps', 'camera', 'debug', 'poses', 'security', 'modern', 'roms', 'hack')]
     [string]$Scenario = 'garden',
     [string]$Godot = 'D:\SteamLibrary\steamapps\common\Godot Engine\godot.windows.opt.tools.64.exe',
     [int]$TimeoutSeconds = 240,
     [string]$Only = '',
+    [string]$Rom = '',
     [string]$Package = '' # Pasta com SuperBreno64.exe e game_data
 )
 
@@ -56,7 +60,7 @@ if (-not $Package -and -not (Test-Path (Join-Path $project '.godot'))) {
 
 $log = Join-Path ([IO.Path]::GetTempPath()) "sm64_godot_$Scenario.log"
 $where = if ($Package) { "" } else { "--path `"$project`" " }
-$arguments = "$where--log-file `"$log`" -- --test --scenario=$Scenario --only=$Only"
+$arguments = "$where--log-file `"$log`" -- --test --scenario=$Scenario --only=$Only" + $(if ($Rom) { " `"--rom=$Rom`"" })
 $process = Start-Process $Godot $arguments -PassThru
 $null = $process.Handle # Sem isto o ExitCode vem vazio
 if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {

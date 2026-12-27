@@ -105,6 +105,15 @@ public:
 	void set_core_path(const godot::String &p_path) { core_path = p_path; }
 	godot::String get_core_path() const { return core_path; }
 	bool is_setup_complete();
+	// The ROM to run, when the library is the one that runs them
+	void set_rom_path(const godot::String &p_path) { rom_path = p_path; }
+	godot::String get_rom_path() const { return rom_path; }
+	// The bytes of a ROM in the order of the console, or none if the file is not one
+	static godot::PackedByteArray read_rom(const godot::String &p_path);
+	// Why the library cannot run the ROM, or an empty string
+	static godot::String find_rom_problem(const godot::String &p_library_path, const godot::String &p_rom_path);
+	// The ROM with the .bps or .ips patch on it, or what went wrong
+	static godot::Variant apply_patch(const godot::PackedByteArray &p_rom, const godot::String &p_patch_path);
 
 	void set_input(const godot::Vector2 &p_stick, int p_buttons, int p_extra);
 	bool step_frame();
@@ -244,6 +253,7 @@ private:
 	};
 
 	godot::String core_path = "res://bin/libsm64_core.dll";
+	godot::String rom_path;
 	CoreLibrary core;
 	bool running = false;
 	bool quit = false;

@@ -31,6 +31,12 @@ bool CoreLibrary::load(const std::wstring &p_path, std::string &r_error) {
 	}
 	SM64_CORE_FUNCTIONS(SM64_LOAD)
 #undef SM64_LOAD
+	FARPROC proc = GetProcAddress(module, "sm64_rom_load");
+	std::memcpy(&load_rom, &proc, sizeof(proc));
+	proc = GetProcAddress(module, "sm64_rom_get_progress");
+	std::memcpy(&get_rom_progress, &proc, sizeof(proc));
+	proc = GetProcAddress(module, "sm64_rom_merge_progress");
+	std::memcpy(&merge_rom_progress, &proc, sizeof(proc));
 
 	if (get_api_version() != SM64_BRIDGE_API_VERSION) {
 		r_error = "a DLL usa a API v" + std::to_string(get_api_version()) + ", mas a extensao espera a v" +
@@ -50,6 +56,9 @@ void CoreLibrary::unload() {
 	}
 #define SM64_CLEAR(m_name) m_name = nullptr;
 	SM64_CORE_FUNCTIONS(SM64_CLEAR)
+	load_rom = nullptr;
+	get_rom_progress = nullptr;
+	merge_rom_progress = nullptr;
 #undef SM64_CLEAR
 	FreeLibrary(static_cast<HMODULE>(handle));
 	handle = nullptr;

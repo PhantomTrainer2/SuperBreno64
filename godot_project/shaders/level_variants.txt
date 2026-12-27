@@ -32,6 +32,7 @@ diffuse_burley cull_back;TRANSPARENT DECAL
 diffuse_burley cull_back;TRANSPARENT DECAL BILLBOARD
 diffuse_burley cull_back;TRANSPARENT DECAL DETAIL RELIEF
 diffuse_burley cull_back;TRANSPARENT DECAL SKIN
+diffuse_burley cull_back;TRANSPARENT DETAIL
 diffuse_burley cull_back;TRANSPARENT DETAIL RELIEF
 diffuse_burley cull_back;TRANSPARENT DETAIL RELIEF BILLBOARD
 diffuse_burley cull_back;TRANSPARENT SKIN
@@ -62,4 +63,5 @@ diffuse_burley cull_disabled;TRANSPARENT DETAIL RELIEF
 diffuse_burley cull_disabled;TRANSPARENT DETAIL RELIEF BILLBOARD
 diffuse_burley cull_disabled;TRANSPARENT RELIEF
 diffuse_burley cull_disabled;TRANSPARENT RELIEF BILLBOARD
+diffuse_burley cull_disabled;TRANSPARENT TEXTURE_GEN DETAIL
 diffuse_burley cull_disabled;WATER TRANSPARENT

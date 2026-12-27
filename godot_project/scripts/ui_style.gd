@@ -196,7 +196,8 @@ static func count_stars(flags: int) -> int:
 
 ## O SM64 poe o numero da fase no comeco do nome.
 static func course_name(runtime: SM64Runtime, course: int) -> String:
-	return runtime.get_text(SM64Runtime.TEXT_COURSE, course).strip_edges().lstrip("0123456789").strip_edges()
+	var text := runtime.get_text(SM64Runtime.TEXT_COURSE, course).strip_edges().lstrip("0123456789").strip_edges()
+	return text if text != "" else "Fase %d" % course # ha hacks sem nomes
 
 
 ## O mesmo nome sem estar todo em maiusculas: "Bob-omb Battlefield".

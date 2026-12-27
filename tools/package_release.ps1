@@ -4,6 +4,7 @@
 .DESCRIPTION
     Nao leva nada da Nintendo; tools\audit_package.py confere no fim.
     Compile antes a extensao: .\tools\build_gdextension.ps1 -Release
+    O motor das hackroms (romcore\) vai compilado: so tem codigo nosso, e nao precisa da ROM.
 .EXAMPLE
     .\tools\package_release.ps1 -Zip
 #>
@@ -53,6 +54,11 @@ function Get-Fingerprint([string[]]$Files, [string]$Extra = '') {
     $sha = [Security.Cryptography.SHA256]::Create()
     return [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($text))).Replace('-', '').ToLower().Substring(0, 16)
 }
+
+# O motor das hackroms
+$env:MSYSTEM = 'MINGW64'
+Invoke-Checked 'A compilacao do motor das hackroms' { & 'C:\msys64\usr\bin\bash.exe' -lc "'$($root.Replace('\', '/'))/tools/build_romcore.sh'" 2>&1 | ForEach-Object { "$_" } }
+Copy-Item (Join-Path $root 'build\romcore\libsm64_rom.dll') $dist
 
 # O jogo
 Invoke-Checked 'A exportacao' { & $Godot --headless --path $project --export-release Windows (Join-Path $dist 'SuperBreno64.exe') 2>&1 | ForEach-Object { "$_" } }

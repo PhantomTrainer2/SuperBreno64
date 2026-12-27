@@ -6,10 +6,12 @@
 #include <utility>
 #include <vector>
 
+#include <godot_cpp/classes/file_access.hpp>
 #include <godot_cpp/classes/project_settings.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
 #include <godot_cpp/core/class_db.hpp>
 
+#include "rom_file.h"
 #include "texture_decoder.h"
 
 using namespace godot;
@@ -132,6 +134,15 @@ bool SM64Runtime::init_core(bool p_skip_intro, const String &p_save_dir, float p
 		return fail(vformat("nao foi possivel carregar '%s': %s", library_path, String::utf8(error.c_str())));
 	}
 
+	if (core.load_rom != nullptr) {
+		const PackedByteArray rom = read_rom(rom_path);
+		if (rom.is_empty() || core.load_rom(rom.ptr(), rom.size()) != SM64_BRIDGE_OK) {
+			const String message = rom.is_empty() ? vformat("a ROM '%s' nao abre", rom_path) : String::utf8(core.get_last_error());
+			core.unload();
+			return fail(message);
+		}
+	}
+
 	const String save_dir = settings->globalize_path(p_save_dir);
 	std::string ansi_save_dir;
 	if (!path_to_ansi(to_wide(save_dir), ansi_save_dir)) {
@@ -150,6 +161,49 @@ bool SM64Runtime::init_core(bool p_skip_intro, const String &p_save_dir, float p
 	}
 	running = true;
 	return true;
+}
+
+static std::vector<uint8_t> read_file(const String &p_path) {
+	const PackedByteArray bytes = FileAccess::get_file_as_bytes(p_path);
+	return std::vector<uint8_t>(bytes.ptr(), bytes.ptr() + bytes.size());
+}
+
+static PackedByteArray to_bytes(const std::vector<uint8_t> &p_data) {
+	PackedByteArray bytes;
+	bytes.resize(p_data.size());
+	std::copy(p_data.begin(), p_data.end(), bytes.ptrw());
+	return bytes;
+}
+
+PackedByteArray SM64Runtime::read_rom(const String &p_path) {
+	std::vector<uint8_t> rom = read_file(p_path);
+	return rom_normalize(rom) ? to_bytes(rom) : PackedByteArray();
+}
+
+String SM64Runtime::find_rom_problem(const String &p_library_path, const String &p_rom_path) {
+	const PackedByteArray rom = read_rom(p_rom_path);
+	if (rom.is_empty()) {
+		return String::utf8("o arquivo não é uma ROM do Nintendo 64");
+	}
+	CoreLibrary probe;
+	std::string error;
+	if (!probe.load(to_wide(ProjectSettings::get_singleton()->globalize_path(p_library_path)), error)) {
+		return String::utf8(error.c_str());
+	}
+	if (probe.load_rom == nullptr) {
+		return String::utf8("a biblioteca não roda ROMs");
+	}
+	return probe.load_rom(rom.ptr(), rom.size()) == SM64_BRIDGE_OK ? String() : String::utf8(probe.get_last_error());
+}
+
+Variant SM64Runtime::apply_patch(const PackedByteArray &p_rom, const String &p_patch_path) {
+	const std::vector<uint8_t> rom(p_rom.ptr(), p_rom.ptr() + p_rom.size());
+	std::vector<uint8_t> patched;
+	std::string error;
+	if (!rom_apply_patch(rom, read_file(p_patch_path), patched, error)) {
+		return String::utf8(error.c_str());
+	}
+	return rom_normalize(patched) ? Variant(to_bytes(patched)) : Variant(String::utf8("o resultado não é uma ROM"));
 }
 
 bool SM64Runtime::is_setup_complete() {
@@ -1027,10 +1081,17 @@ bool SM64Runtime::warp(int p_level, int p_area, int p_node) {
 	return core.is_loaded() && core.warp(p_level, p_area, p_node) == SM64_BRIDGE_OK;
 }
 
-// Playing together. The bytes are SM64Progress: every player runs the same core.
+// Playing together. The bytes are SM64Progress, with more courses in some hacks: every player runs the same core.
 
 PackedByteArray SM64Runtime::get_progress() {
 	PackedByteArray bytes;
+	if (core.get_rom_progress != nullptr) {
+		uint8_t data[256];
+		const int32_t size = core.get_rom_progress(data, sizeof(data));
+		bytes.resize(size);
+		memcpy(bytes.ptrw(), data, size);
+		return bytes;
+	}
 	SM64Progress progress;
 	if (core.is_loaded() && core.get_progress(&progress) == SM64_BRIDGE_OK) {
 		bytes.resize(sizeof(progress));
@@ -1040,6 +1101,9 @@ PackedByteArray SM64Runtime::get_progress() {
 }
 
 bool SM64Runtime::merge_progress(const PackedByteArray &p_progress) {
+	if (core.merge_rom_progress != nullptr) {
+		return core.merge_rom_progress(p_progress.ptr(), p_progress.size()) == 1;
+	}
 	SM64Progress progress;
 	if (!core.is_loaded() || p_progress.size() != sizeof(progress)) {
 		return false;
@@ -1254,6 +1318,11 @@ void SM64Runtime::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_last_error"), &SM64Runtime::get_last_error);
 	ClassDB::bind_method(D_METHOD("set_core_path", "path"), &SM64Runtime::set_core_path);
 	ClassDB::bind_method(D_METHOD("get_core_path"), &SM64Runtime::get_core_path);
+	ClassDB::bind_method(D_METHOD("set_rom_path", "path"), &SM64Runtime::set_rom_path);
+	ClassDB::bind_method(D_METHOD("get_rom_path"), &SM64Runtime::get_rom_path);
+	ClassDB::bind_static_method("SM64Runtime", D_METHOD("read_rom", "path"), &SM64Runtime::read_rom);
+	ClassDB::bind_static_method("SM64Runtime", D_METHOD("find_rom_problem", "library_path", "rom_path"), &SM64Runtime::find_rom_problem);
+	ClassDB::bind_static_method("SM64Runtime", D_METHOD("apply_patch", "rom", "patch_path"), &SM64Runtime::apply_patch);
 	ClassDB::bind_method(D_METHOD("is_setup_complete"), &SM64Runtime::is_setup_complete);
 	ClassDB::bind_method(D_METHOD("set_input", "stick", "buttons", "extra"), &SM64Runtime::set_input, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("step_frame"), &SM64Runtime::step_frame);

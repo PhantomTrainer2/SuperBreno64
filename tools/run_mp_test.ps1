@@ -14,6 +14,7 @@
     Com -Mode death confere quem morre no esconde-esconde; com prop, os disfarces e os
     ataques do Prop Hunt; com cap, o Cappy que faz os amigos do co-op pularem.
     Com -Mode courses comeca um esconde-esconde em cada uma das 15 fases.
+    -Rom roda a partida no motor das hackroms, com a ROM indicada (tambem serve a original).
     -Players escolhe quantos jogam, de 2 a 4.
     Nao use o PC durante o teste (cerca de 1 min por modo).
 .EXAMPLE
@@ -29,6 +30,7 @@ param(
     [string]$Godot = 'D:\SteamLibrary\steamapps\common\Godot Engine\godot.windows.opt.tools.64.exe',
     [int]$Port = 27115,
     [int]$TimeoutSeconds = 200,
+    [string]$Rom = '', # Hackrom: todos a carregam
     [string]$Package = '' # Pasta com SuperBreno64.exe e game_data: testa o jogo exportado
 )
 
@@ -42,11 +44,12 @@ if (-not (Test-Path $Godot)) {
 $shot = (Join-Path $PSScriptRoot $(if ($Mode -eq 'coop') { 'last_frame_mp.png' } else { "last_frame_$Mode.png" })).Replace('\', '/')
 
 $scenario = if ($Mode -eq 'coop') { '--scenario=mp' } else { "--scenario=versus --mode=$Mode" }
+$with = if ($Rom) { ' "--rom={0}"' -f $Rom } else { '' }
 $processes = foreach ($slot in 0..($Players - 1)) {
     $log = Join-Path ([IO.Path]::GetTempPath()) "sm64_mp_${Mode}_$slot.log"
     if (Test-Path $log) { Remove-Item $log }
     $where = if ($Package) { "" } else { "--path `"$project`" " }
-    $arguments = "$where--log-file `"$log`" -- --test $scenario --slot=$slot --players=$Players --port=$Port `"--shot=$shot`""
+    $arguments = "$where--log-file `"$log`" -- --test $scenario --slot=$slot --players=$Players --port=$Port `"--shot=$shot`"$with"
     [pscustomobject]@{ Slot = $slot; Log = $log; Process = Start-Process $Godot $arguments -PassThru }
 }
 

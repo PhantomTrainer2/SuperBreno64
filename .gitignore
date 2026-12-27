@@ -4,6 +4,8 @@
 *.v64
 *.nsp
 *.xci
+*.bps
+*.ips
 raw_assets/
 godot_project/assets/smo/
 build/smo_extracted/

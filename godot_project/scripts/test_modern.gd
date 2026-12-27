@@ -33,6 +33,13 @@ func run(test: Node) -> void:
 	_camera.fov = 42.0
 	add_child(_camera)
 	await test.wait(1.0)
+	if int(test.get_option("start-seconds", "0")) > 0: # Um hack pode comecar com textos e em primeira pessoa
+		_main.input_override = _get_input
+		await test.wait(float(test.get_option("start-seconds", "0")))
+		_buttons = A
+		await _ticks(3)
+		_buttons = 0
+		await _ticks(40)
 	Settings.modern_movement = true
 	_main.input_override = _get_input
 	var parts := {cappy = _check_cappy, bob = _check_bob, fortress = _check_fortress, disguise = _check_disguise}
@@ -84,7 +91,8 @@ func _check_cappy() -> void:
 
 
 func _check_bob() -> void:
-	await _go_to_level(BOB)
+	# --level: a fase do hack onde ha os dois
+	await _go_to_level(int(_test.get_option("level", str(BOB))))
 	for behavior: StringName in [&"bhvGoomba", &"bhvBobomb"]:
 		if not await _capture(behavior):
 			continue

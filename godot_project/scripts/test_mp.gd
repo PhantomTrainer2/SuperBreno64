@@ -219,7 +219,12 @@ func _collect_star() -> void:
 		await _barrier("na fortaleza")
 		var stars := runtime.get_objects().filter(func(object: Dictionary) -> bool: return object.behavior == &"bhvStar")
 		stars.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.position.y > b.position.y)
-		if _test.check(not stars.is_empty(), "estrela em cena"):
+		if stars.is_empty() and Roms.is_hack():
+			# Nao ha estrela a mao nesta fase do hack: entra direto no save, como se ela a pegasse
+			var bytes := runtime.get_progress()
+			bytes[Session.PROGRESS_STARS + 1] |= 1
+			runtime.merge_progress(bytes)
+		elif _test.check(not stars.is_empty(), "estrela em cena"):
 			runtime.place_mario(stars[0].position + Vector3(0, 0.5, 0))
 	else:
 		await _barrier("na fortaleza")

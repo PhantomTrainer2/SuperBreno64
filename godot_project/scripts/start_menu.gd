@@ -8,7 +8,7 @@ signal game_entered
 ## Refazer game_data, no assistente
 signal rebuild_chosen
 
-enum Page { TITLE, SOLO, SPEEDRUN, HOST, JOIN, LOBBY, PICK, UPDATE }
+enum Page { TITLE, SOLO, SPEEDRUN, HOST, JOIN, LOBBY, PICK, UPDATE, ROMS }
 enum Solo { CONTINUE, NEW_GAME, SPEEDRUN }
 
 const MARGIN := 110
@@ -181,6 +181,7 @@ func _show_page(new_page: Page) -> void:
 		Page.LOBBY: _build_lobby()
 		Page.PICK: _build_pick()
 		Page.UPDATE: _build_update()
+		Page.ROMS: _build_roms()
 	_update_footer()
 
 
@@ -198,6 +199,7 @@ func _build_title() -> void:
 	primary = _add_button(column, "Jogar Solo", _show_page.bind(Page.SOLO))
 	_add_button(column, "Multiplayer — Criar Sala", _show_page.bind(Page.HOST))
 	_add_button(column, "Multiplayer — Entrar na Sala", _show_page.bind(Page.JOIN))
+	_add_button(column, "Selecionar ROM", _show_page.bind(Page.ROMS))
 	if GameFiles.is_external():
 		_add_button(column, "Reconstruir / Alterar ROMs", rebuild_chosen.emit)
 	if Updater.is_supported():
@@ -260,6 +262,74 @@ func _build_update() -> void:
 	else:
 		primary = _add_button(actions, "Voltar", back)
 	primary.grab_focus()
+
+
+## A original e as hackroms de quem joga.
+func _build_roms() -> void:
+	var column := _add_wide_column("Selecionar ROM")
+	var about := UiStyle.label("Hackroms rodam o próprio código, com o Mario e os inimigos refeitos. Cada ROM tem o seu save, "
+			+ "e todos na sala precisam da mesma.", 26, UiStyle.DIM)
+	about.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	about.custom_minimum_size.x = 1000
+	column.add_child(about)
+	var scroll := ScrollContainer.new()
+	scroll.follow_focus = true
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.custom_minimum_size = Vector2(1000, minf(76.0 * (Roms.hacks.size() + 1), 456.0))
+	column.add_child(scroll)
+	var list := UiStyle.column(12)
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(list)
+	var ids: Array[String] = [""]
+	ids.append_array(Roms.hacks.keys())
+	for id in ids:
+		var button := _add_button(list, ("✔  " if id == Roms.selected else "") + Roms.get_title(id), _pick_rom.bind(id))
+		if id == Roms.selected:
+			primary = button
+	var actions := UiStyle.row(20)
+	column.add_child(actions)
+	_add_button(actions, "Adicionar ROM ou Patch", _add_rom)
+	if Roms.is_hack():
+		_add_button(actions, "Tirar da Lista", func() -> void:
+			Roms.remove(Roms.selected)
+			_show_page(Page.ROMS))
+	_add_button(actions, "Voltar", back)
+	primary.grab_focus()
+
+
+func _pick_rom(id: String) -> void:
+	var title := Roms.get_title(id)
+	if Roms.select(id):
+		Roms.save_file()
+		_show_page(Page.TITLE)
+		_message.text = "ROM escolhida: %s" % title
+	else:
+		_show_page(Page.ROMS)
+		_message.text = "O arquivo de %s não está mais no lugar. Adicione a ROM de novo." % title
+
+
+func _add_rom() -> void:
+	var dialog := FileDialog.new()
+	dialog.access = FileDialog.ACCESS_FILESYSTEM
+	dialog.use_native_dialog = true
+	dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	dialog.title = "Hackrom de Super Mario 64"
+	dialog.filters = PackedStringArray(["*.z64,*.n64,*.v64,*.bps,*.ips;ROM do Nintendo 64 ou patch"])
+	dialog.file_selected.connect(func(path: String) -> void:
+		dialog.queue_free()
+		add_rom(path.replace("\\", "/")))
+	dialog.canceled.connect(dialog.queue_free)
+	add_child(dialog)
+	dialog.popup_centered_ratio(0.7)
+
+
+func add_rom(path: String) -> void:
+	_message.text = "Lendo %s…" % path.get_file()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var problem := Roms.add(path)
+	_show_page(Page.ROMS if problem != "" else Page.TITLE)
+	_message.text = problem if problem != "" else "ROM escolhida: %s" % Roms.get_title()
 
 
 func _build_solo() -> void:
@@ -522,7 +592,7 @@ func _update_rules() -> void:
 				values.append("%d minutos" % minutes)
 			selected = maxi(Versus.MINUTES.find(_versus.minutes), 0)
 		Versus.Mode.LEVEL_RACE:
-			values.assign(Versus.COURSE_NAMES)
+			values.assign(Versus.get_course_names())
 			selected = _versus.course - 1
 	_detail_row.visible = not values.is_empty()
 	if _detail_row.visible:
@@ -580,8 +650,10 @@ func _build_pick() -> void:
 		grid.add_theme_constant_override("h_separation", 16)
 		grid.add_theme_constant_override("v_separation", 14)
 		column.add_child(grid)
-		for i in Versus.COURSE_NAMES.size():
-			var button := UiStyle.button(Versus.COURSE_NAMES[i], 28)
+		var names := Versus.get_course_names()
+		for i in names.size():
+			var button := UiStyle.button(names[i], 28)
+			button.clip_text = true
 			button.custom_minimum_size = Vector2(430, 76)
 			button.pressed.connect(_versus.pick_course.bind(i + 1))
 			grid.add_child(button)

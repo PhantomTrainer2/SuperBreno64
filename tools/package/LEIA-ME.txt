@@ -150,7 +150,23 @@ Não conectou?
   - Os dois precisam estar na mesma versão: usem "Atualizar" no menu.
 
 
-6. PROBLEMAS
+6. HACKROMS
+-----------
+
+"Selecionar ROM", no menu inicial, troca a ROM original por uma hackrom de Super Mario 64 que
+você já tenha. O código da própria hackrom roda dentro do jogo, com o Mario, os inimigos, a luz
+e o multiplayer daqui. As texturas das fases são as da hackrom.
+
+  - Aceita a ROM pronta (.z64, .n64 ou .v64) ou o patch (.bps ou .ips), aplicado à sua ROM
+    original. O pacote não traz nem ajuda a conseguir hackroms.
+  - Cada ROM tem os próprios saves.
+  - Na sala, todos precisam estar com a mesma ROM do host. Se não for a mesma, o jogo diz qual
+    carregar. A ROM nunca é enviada pela rede.
+  - Funcionam as hackroms feitas sobre a ROM original. As compiladas de novo a partir do
+    código-fonte (HackerSM64, comum nas mais recentes) ainda não: o jogo avisa ao escolher.
+
+
+7. PROBLEMAS
 ------------
 
   "Não é a ROM americana (US) original"
@@ -175,7 +191,7 @@ Não conectou?
       Apagar ou mover a pasta do jogo não apaga os saves.
 
 
-7. ANTES DE PASSAR PARA OUTRA PESSOA
+8. ANTES DE PASSAR PARA OUTRA PESSOA
 ------------------------------------
 
 Mande o .zip original. A pasta game_data, criada na construção, contém conteúdo extraído dos

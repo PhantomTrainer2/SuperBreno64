@@ -12,11 +12,18 @@ próprias cópias dos dois jogos: a ROM americana de Super Mario 64 e o RomFS de
 2. Abra `SuperBreno64.exe` e siga o assistente. O passo a passo está em [LEIA-ME.txt](tools/package/LEIA-ME.txt).
 3. As próximas versões chegam pelo botão **Atualizar**, no menu.
 
+## Hackroms
+
+**Selecionar ROM**, no menu, carrega uma hackrom sua (ou um patch `.bps`/`.ips` sobre a sua ROM
+original). O código da própria hackrom roda em [romcore](romcore/src), com os gráficos, a
+movimentação moderna e o multiplayer deste projeto. As compiladas com HackerSM64 ainda não funcionam.
+
 ## Desenvolver
 
 | Script | Para quê |
 |---|---|
 | `tools/sync_sm64ex.ps1` | Guarda ou restaura as alterações no sm64ex |
+| `tools/build_romcore.sh` | Compila o motor das hackroms (no shell MINGW64) |
 | `tools/build_gdextension.ps1` | Compila a extensão do Godot |
 | `tools/convert_smo_assets.ps1` | Converte os modelos do Odyssey |
 | `tools/run_godot_test.ps1`, `tools/run_mp_test.ps1` | Testes e medição de FPS |

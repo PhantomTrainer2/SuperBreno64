@@ -23,7 +23,7 @@ signal ended(reason: String)
 enum Role { NONE, HOST, CLIENT }
 
 ## Muda sempre que as mensagens abaixo mudarem.
-const PROTOCOL := 7
+const PROTOCOL := 8
 const MAX_PLAYERS := 4
 const DEFAULT_PORT := 27015
 const HOST_ID := 1
@@ -34,6 +34,8 @@ const AUTH_SECONDS := 5.0
 const MAX_STRIKES := 5
 const STRIKE_MSEC := 60000
 const MAGIC := "SM64"
+## A assinatura da ROM de cada um, que precisa ser a mesma. A ROM nunca e enviada.
+const ROM_ID_SIZE := 20
 const WRONG_CODE := 0
 const RIGHT_CODE := 1
 ## Mensagens por segundo de cada jogador, e quantas podem vir juntas depois de um engasgo
@@ -42,10 +44,11 @@ const OTHER_RATE := Vector2(10, 60)
 ## Recusadas ate a conexao ser encerrada
 const MAX_REFUSED := 300
 const COURSES := 25
-## Bytes de SM64Progress: flags, estrelas por fase e recordes de moedas.
+## Bytes de SM64Progress: flags, estrelas por fase e recordes de moedas. Ha hackroms com mais fases.
 const PROGRESS_STARS := 4
-const PROGRESS_COINS := PROGRESS_STARS + COURSES
-const PROGRESS_SIZE := PROGRESS_COINS + 15
+const PROGRESS_SCORES := 15
+const PROGRESS_SIZE := PROGRESS_STARS + COURSES + PROGRESS_SCORES
+const MAX_PROGRESS_SIZE := PROGRESS_STARS + 128 + PROGRESS_SCORES
 
 var role := Role.NONE
 ## id -> {name: String, color: int, playing: bool}, na ordem de chegada
@@ -60,6 +63,8 @@ var spots: Dictionary = {}
 var code := ""
 ## Os testes combinam um codigo antes
 var test_code := ""
+## [assinatura, nome] da ROM com que se cria a sala, ou se entra nela
+var rom := []
 ## func(de, para) -> bool: o host nao repassa o que alguem nao deveria saber.
 var may_see := Callable()
 ## Segundos entre duas estrelas do mesmo jogador; os testes encurtam.
@@ -124,6 +129,7 @@ func get_owner_of(color: int) -> int:
 
 func host(nickname: String, port: int, color: int) -> Error:
 	leave()
+	rom = [Roms.get_id(), Roms.get_title()]
 	var peer := ENetMultiplayerPeer.new()
 	# Vagas de sobra para poder dizer a quem chega que a sala esta cheia
 	var error := peer.create_server(port, MAX_PLAYERS * 2)
@@ -149,6 +155,7 @@ func host(nickname: String, port: int, color: int) -> Error:
 
 func join(address: String, port: int, nickname: String, room_code: String) -> Error:
 	leave()
+	rom = [Roms.get_id(), Roms.get_title()]
 	var peer := ENetMultiplayerPeer.new()
 	var error := peer.create_client(address, port)
 	if error == OK:
@@ -246,10 +253,16 @@ func _check_visitor(id: int, data: PackedByteArray) -> void:
 	# Uma tentativa por conexao
 	_nonces.erase(id)
 	var visitor_nonce := data.slice(0, RoomLock.NONCE_SIZE)
-	if data.size() == RoomLock.NONCE_SIZE + RoomLock.PROOF_SIZE \
-			and RoomLock.is_proof(data.slice(RoomLock.NONCE_SIZE), RoomLock.prove(_key, "client", nonce, visitor_nonce)):
-		api.send_auth(id, PackedByteArray([RIGHT_CODE]) + RoomLock.prove(_key, "host", nonce, visitor_nonce))
-		api.complete_auth(id)
+	var rom_start := RoomLock.NONCE_SIZE + RoomLock.PROOF_SIZE
+	if data.size() == rom_start + ROM_ID_SIZE \
+			and RoomLock.is_proof(data.slice(RoomLock.NONCE_SIZE, rom_start), RoomLock.prove(_key, "client", nonce, visitor_nonce)):
+		# So quem sabe o codigo fica sabendo qual e a ROM
+		api.send_auth(id, PackedByteArray([RIGHT_CODE]) + RoomLock.prove(_key, "host", nonce, visitor_nonce)
+				+ rom[0] + (rom[1] as String).to_utf8_buffer())
+		if data.slice(rom_start) == rom[0]:
+			api.complete_auth(id)
+		else:
+			_drop_later(id)
 		return
 	_add_strike(_addresses.get(id, ""))
 	api.send_auth(id, PackedByteArray([WRONG_CODE]))
@@ -267,10 +280,20 @@ func _answer_host(data: PackedByteArray) -> void:
 		var salt := data.slice(start, start + RoomLock.NONCE_SIZE)
 		_nonces = {host = data.slice(start + RoomLock.NONCE_SIZE), client = RoomLock.create_nonce()}
 		_key = RoomLock.derive_key(code, salt)
-		api.send_auth(HOST_ID, _nonces.client + RoomLock.prove(_key, "client", _nonces.host, _nonces.client))
-	elif data.size() == 1 + RoomLock.PROOF_SIZE and data[0] == RIGHT_CODE \
-			and RoomLock.is_proof(data.slice(1), RoomLock.prove(_key, "host", _nonces.host, _nonces.client)):
-		api.complete_auth(HOST_ID)
+		api.send_auth(HOST_ID, _nonces.client + RoomLock.prove(_key, "client", _nonces.host, _nonces.client) + rom[0])
+		return
+	var rom_start := 1 + RoomLock.PROOF_SIZE
+	var name_start := rom_start + ROM_ID_SIZE
+	if data.size() > name_start and data.size() <= name_start + Roms.NAME_LENGTH * 4 and data[0] == RIGHT_CODE \
+			and RoomLock.is_proof(data.slice(1, rom_start), RoomLock.prove(_key, "host", _nonces.host, _nonces.client)):
+		var rom_id := data.slice(rom_start, name_start)
+		if rom_id == rom[0]:
+			api.complete_auth(HOST_ID)
+		elif rom_id == SetupWizard.ROM_SHA1.hex_decode():
+			_end.call_deferred("Esta sala usa o Super Mario 64 original. Escolha essa ROM no menu para entrar.")
+		else:
+			_end.call_deferred("Esta sala usa a hackrom \"%s\". Carregue a hackrom correta no menu para entrar."
+					% Roms.clean_name(data.slice(name_start).get_string_from_utf8()))
 	else:
 		_end.call_deferred("Código da sala errado. Confira com o host.")
 
@@ -561,7 +584,7 @@ func _receive_state(from: int, bytes: PackedByteArray) -> bool:
 
 ## Compara o save do core com o da partida; chame a cada tick.
 func check_progress(current: PackedByteArray) -> void:
-	if not is_active() or current.size() != PROGRESS_SIZE:
+	if not is_active() or not _is_progress(current):
 		return
 	var total := combine_progress(progress, current)
 	if total == progress:
@@ -578,7 +601,7 @@ func check_progress(current: PackedByteArray) -> void:
 @rpc("any_peer", "reliable")
 func _push_progress(bytes: PackedByteArray) -> void:
 	var id := multiplayer.get_remote_sender_id()
-	if accept(id) and players[id].playing and bytes.size() == PROGRESS_SIZE:
+	if accept(id) and players[id].playing and _is_progress(bytes):
 		var total := combine_progress(progress, bytes)
 		if _is_plausible(total, id):
 			_adopt_progress(total, id)
@@ -591,16 +614,17 @@ func _is_plausible(total: PackedByteArray, id: int) -> bool:
 	var before := progress
 	if before.is_empty():
 		before = PackedByteArray()
-		before.resize(PROGRESS_SIZE)
+		before.resize(total.size())
 	var stars := 0
 	var others := _count_bits(total.decode_u32(0) & 0xFFFFFF & ~before.decode_u32(0))
 	var level: int = states.get(id, {}).get("level_num", 0)
-	for course in range(COURSES + 1):
+	for course in range(_count_courses(total) + 1):
 		var gained := _count_bits(get_stars(total, course) & ~get_stars(before, course))
 		stars += gained
 		if course > 0:
 			others += _count_bits(total[PROGRESS_STARS + course - 1] & 0x80 & ~before[PROGRESS_STARS + course - 1])
-		if gained > 0 and (PlayersPanel.COURSES.get(level, 0) != course):
+		# Num hack, qualquer fase pode ter as estrelas de qualquer curso
+		if gained > 0 and rom[0] == Roms.get_original_id() and PlayersPanel.COURSES.get(level, 0) != course:
 			return false
 	if stars > 1 or others > 4:
 		return false
@@ -631,7 +655,7 @@ func _adopt_progress(total: PackedByteArray, by: int) -> void:
 
 @rpc("authority", "reliable")
 func _sync_progress(total: PackedByteArray, by: int) -> void:
-	if total.size() == PROGRESS_SIZE:
+	if _is_progress(total):
 		_apply_progress(total, by)
 
 
@@ -641,12 +665,23 @@ func _apply_progress(total: PackedByteArray, by: int) -> void:
 	progress_changed.emit()
 	if by == 0 or before.is_empty():
 		return
-	for course in range(COURSES + 1):
+	for course in range(_count_courses(total) + 1):
 		if get_stars(total, course) & ~get_stars(before, course):
 			star_collected.emit(by, course)
 
 
-## Estrelas de uma fase (1 a 25) ou do castelo (0).
+## Todos tem a mesma ROM, e por isso o mesmo tamanho.
+func _is_progress(bytes: PackedByteArray) -> bool:
+	if not progress.is_empty():
+		return bytes.size() == progress.size()
+	return bytes.size() == PROGRESS_SIZE or (rom[0] != Roms.get_original_id() and bytes.size() > PROGRESS_SIZE and bytes.size() <= MAX_PROGRESS_SIZE)
+
+
+static func _count_courses(bytes: PackedByteArray) -> int:
+	return bytes.size() - PROGRESS_STARS - PROGRESS_SCORES
+
+
+## Estrelas de uma fase (1 em diante) ou do castelo (0).
 static func get_stars(bytes: PackedByteArray, course: int) -> int:
 	return bytes[3 if course == 0 else PROGRESS_STARS + course - 1] & 0x7F
 
@@ -656,8 +691,9 @@ static func combine_progress(a: PackedByteArray, b: PackedByteArray) -> PackedBy
 	if a.is_empty():
 		return b
 	var total := a.duplicate()
-	for i in PROGRESS_SIZE:
-		total[i] = a[i] | b[i] if i < PROGRESS_COINS else maxi(a[i], b[i])
+	var scores := a.size() - PROGRESS_SCORES
+	for i in a.size():
+		total[i] = a[i] | b[i] if i < scores else maxi(a[i], b[i])
 	return total
 
 

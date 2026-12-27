@@ -52,7 +52,7 @@
 	X(read_audio)              \
 	X(play_sound)
 
-// libsm64_core.dll, loaded at runtime. The core keeps all of its state in
+// libsm64_core.dll or, for the hacks, libsm64_rom.dll, loaded at runtime. The core keeps all of its state in
 // globals, so unloading the library is the only way to restart it from scratch.
 class CoreLibrary {
 	void *handle = nullptr;
@@ -61,6 +61,11 @@ public:
 #define SM64_DECLARE(m_name) decltype(&sm64_bridge_##m_name) m_name = nullptr;
 	SM64_CORE_FUNCTIONS(SM64_DECLARE)
 #undef SM64_DECLARE
+	// Only in libsm64_rom.dll, which runs the ROM it is given: to be called before init()
+	int32_t (*load_rom)(const uint8_t *p_data, uint32_t p_size) = nullptr;
+	// In place of get_progress() and merge_progress(): a hack may have more courses. The first returns the size
+	int32_t (*get_rom_progress)(uint8_t *r_data, uint32_t p_capacity) = nullptr;
+	int32_t (*merge_rom_progress)(const uint8_t *p_data, uint32_t p_size) = nullptr;
 
 	CoreLibrary() = default;
 	CoreLibrary(const CoreLibrary &) = delete;

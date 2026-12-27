@@ -236,6 +236,10 @@ func get_status(id: int) -> String:
 	return "Caçador" if id == seeker else "Morreu" if id in dead else "Pego" if id in caught else "Escondido"
 
 
+static func get_course_names() -> Array:
+	return range(1, COURSE_LEVELS.size() + 1).map(Roms.get_course_name)
+
+
 func get_level() -> int:
 	return LEVEL_GROUNDS if mode == Mode.RACE else COURSE_LEVELS[course - 1]
 
@@ -511,7 +515,7 @@ func _unlock(runtime: SM64Runtime) -> void:
 	if mode == Mode.LEVEL_RACE and course == COURSE_DOCKS and stage > 0:
 		flags |= DOCKS_FLAGS
 	var bytes := PackedByteArray()
-	bytes.resize(Session.PROGRESS_SIZE)
+	bytes.resize(maxi(runtime.get_progress().size(), Session.PROGRESS_SIZE))
 	bytes.encode_u32(0, flags)
 	if mode == Mode.LEVEL_RACE:
 		bytes[Session.PROGRESS_STARS + course - 1] = (1 << stage) - 1

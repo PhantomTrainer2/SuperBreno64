@@ -2,6 +2,7 @@
 	"enabled_classes": [
 		"ArrayMesh",
 		"AudioStreamGeneratorPlayback",
+		"FileAccess",
 		"Image",
 		"Node",
 		"ProjectSettings",
