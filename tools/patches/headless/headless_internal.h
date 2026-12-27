@@ -63,6 +63,38 @@ void rules_after_step(void);
 /** The act the match is on, or 0 to let the player choose. */
 s32 rules_get_act(void);
 
+/** The players around, one by one, if the cap may touch them. NULL after the last. */
+const f32 *rules_get_rival(s32 index, s32 *id);
+/** The cap touched a player. Returns whether it counts. */
+bool rules_cap_hit(s32 id);
+void rules_check_target(const struct Object *obj);
+
+// modern_moves.c
+
+/** SM64_EXTRA_* held in this tick. */
+void modern_moves_set_extra(u16 extra);
+
+// cappy.c
+
+void cappy_update(void);
+
+// captures.c
+
+/** Whether Mario is inside the enemy he controls. */
+bool captures_hide_mario(void);
+
+// puppets.c
+
+void puppets_before_step(void);
+void puppets_follow_mario(void);
+bool puppets_hide_mario(void);
+bool puppets_is_puppet(const struct Object *obj);
+/** The behavior of the object it looks like, or its own if it is not one of these. */
+const BehaviorScript *puppets_get_behavior(const struct Object *obj);
+bool puppets_can_look_like(const struct Object *obj);
+bool puppets_describe(const struct Object *obj, const Vec3f feet, SM64Look *out);
+void puppets_animate(struct Object *obj, s32 index);
+
 // modern_camera.c
 
 bool modern_camera_is_free(void);

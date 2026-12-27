@@ -71,19 +71,38 @@ Versões: https://github.com/PhantomTrainer2/SuperBreno64/releases
 
 Funcionam controles XInput (Xbox e compatíveis) e DualSense/DualShock 4, por cabo ou
 Bluetooth. Ligue o controle a qualquer momento. Tudo pode ser trocado em Pausa > Controller
-Binds, onde também fica a escolha entre a câmera clássica e a moderna.
+Binds, onde também ficam as escolhas entre a movimentação e a câmera clássicas (Mario 64) e
+as modernas (Odyssey).
 
                        Xbox            DualSense          Teclado
   Andar                Analógico esq.  Analógico esq.     W A S D
   Pular / confirmar    A               Cruz               Espaço
   Atacar / pegar       X ou B          Quadrado ou Bola   Shift ou mouse esquerdo
-  Agachar              LT RT LB RB     L2 R2 L1 R1        Ctrl
+  Agachar              LT RT LB        L2 R2 L1           Ctrl
+  Transformar / socar  RB              R1                 Q
   Câmera               Analógico dir.  Analógico dir.     Setas (mouse na moderna)
   Centralizar câmera   RS              R3                 E
   Primeira pessoa      Y               Triângulo          F
   Pausar               Start           Options            Enter ou Esc
 
   F11 liga e desliga a tela cheia.
+
+Movimentação moderna (Odyssey)
+  O botão de atacar joga o Cappy; segurando, ele fica parado no ar.
+                       Xbox            DualSense          Teclado
+  Cappy para cima      Direcional ↑    Direcional ↑       R
+  Cappy para baixo     Direcional ↓    Direcional ↓       C
+  Pular no Cappy       caia em cima dele, com o botão de jogar ainda apertado
+  Mergulhar            durante a bundada, jogue o Cappy
+  Pular da bundada     pule assim que ela tocar o chão
+  Rolar                agache e jogue o Cappy; de novo, para acelerar
+  Rodopiar             gire o analógico depressa; pulando, o salto é em parafuso
+  Pegar e socar        botão de transformar
+  Capturar             acerte com o Cappy um Goomba, Bob-omb, Whomp ou Thwomp.
+                       Agachar sai do inimigo; atacar faz o golpe dele
+
+O Modo Speedrun pergunta a movimentação e a câmera antes de começar, e elas não mudam mais até
+o fim.
 
 
 5. JOGAR ONLINE COM UM AMIGO
@@ -104,7 +123,7 @@ Quem HOSPEDA
      costuma contar como pública.
   3. O lobby mostra o SEU IP (da Radmin, começa com 26.) e o CÓDIGO DA SALA. Mande os dois
      ao amigo. O código muda a cada sala.
-  4. Escolha o modo: co-op, corrida, esconde-esconde ou Level Race.
+  4. Escolha o modo: co-op, corrida, esconde-esconde, corrida na fase ou Prop Hunt.
   5. Quando todos aparecerem prontos, "Entrar no Jogo".
 
 Quem ENTRA
@@ -112,6 +131,12 @@ Quem ENTRA
   2. "Multiplayer — Entrar na Sala".
   3. Escreva o apelido, o IP do host e o código da sala, e "Conectar".
   4. Escolha uma cor que ninguém pegou e espere o host.
+
+Prop Hunt: quem se esconde chega perto de um objeto da fase e aperta o botão de transformar para
+ficar igual a ele; de novo, troca ou desfaz. O caçador precisa ATACAR: encostar não vale, e cada
+ataque em um objeto de verdade tira uma fatia da energia dele. Se ela acabar, ele perde.
+
+No co-op, o Cappy de um faz o outro pular. Nos outros modos ele atravessa os jogadores.
 
 Na mesma casa não é preciso VPN: use o IP da rede local que aparece no lobby.
 

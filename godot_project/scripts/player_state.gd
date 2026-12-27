@@ -1,7 +1,7 @@
 class_name PlayerState
-## O que cada jogador conta aos outros a cada tick, em 82 bytes.
+## O que cada jogador conta aos outros a cada tick, em 100 bytes.
 
-const SIZE := 82
+const SIZE := 100
 const HAS_MARIO := 1
 const HAS_FLOOR := 2
 const RETRO := 4
@@ -10,17 +10,42 @@ const ACT_SHIFT := 4
 ## O core guarda coordenadas em 16 bits, ate 327 m; o core nao pode receber nada alem disso.
 const MAX_COORDINATE := 327.0
 const MAX_AREA := 7
+## Quantas aparencias o core conhece (sKinds em puppets.c)
+const LOOKS := 51
+## No byte do Cappy: o estado, como foi jogado e se o movimento e o moderno
+const CAP_STATE := 7
+const THROW_SHIFT := 3
+const MODERN := 32
+## Metros entre o Mario e o Cappy
+const MAX_CAP_DISTANCE := 40.0
+const ACT_CAP_THROW := 0x0000044C
+const ACT_CAP_THROW_AIR := 0x01000890
 
 
-static func encode(runtime: SM64Runtime, tick: int, retro := false) -> PackedByteArray:
-	var info := runtime.get_level_info()
+## runtime.get_mario() com o que nao vem do Mario em si:
+##   look    a aparencia que esta no lugar dele, de um disfarce ou do inimigo capturado, ou {}
+##   cap     o Cappy longe da cabeca, como em SM64Runtime.get_thrown_cap(), ou {}
+##   throw   SM64_THROW_* do arremesso em curso
+##   modern  se o movimento e o do Odyssey
+static func read(runtime: SM64Runtime, look: Dictionary) -> Dictionary:
 	var mario := runtime.get_mario()
+	mario.look = look
+	mario.cap = runtime.get_thrown_cap(1.0)
+	mario.throw = mario.action_arg & 3 if mario.action in [ACT_CAP_THROW, ACT_CAP_THROW_AIR] else int(mario.cap.get("kind", 0))
+	mario.modern = Settings.uses_modern_movement()
+	return mario
+
+
+## mario: de read()
+static func encode(mario: Dictionary, runtime: SM64Runtime, tick: int, retro := false) -> PackedByteArray:
+	var info := runtime.get_level_info()
 	var bytes := PackedByteArray()
 	bytes.resize(SIZE)
 	bytes.encode_u32(0, tick)
 	bytes.encode_u8(4, info.level_num)
 	bytes.encode_s8(5, info.area_index)
 	bytes.encode_u8(6, info.visible_room)
+	bytes.encode_s8(83, -1)
 	if not mario.valid:
 		return bytes
 	bytes.encode_u8(7, HAS_MARIO | (HAS_FLOOR if mario.has_floor else 0) | (RETRO if retro else 0) \
@@ -42,6 +67,20 @@ static func encode(runtime: SM64Runtime, tick: int, retro := false) -> PackedByt
 	bytes.encode_u8(48, clampi(mario.invincibility_timer, 0, 255))
 	bytes.encode_u8(49, clampi(mario.health, 0, 255))
 	bytes.encode_float(50, mario.floor_height)
+	var cap: Dictionary = mario.cap
+	bytes.encode_u8(82, int(cap.get("state", 0)) | (mario.throw << THROW_SHIFT) | (MODERN if mario.modern else 0))
+	if cap:
+		var away := (cap.position - transform.origin as Vector3).limit_length(MAX_CAP_DISTANCE - 1.0)
+		for i in 3:
+			bytes.encode_half(84 + i * 2, away[i])
+		bytes.encode_half(90, cap.yaw)
+	var look: Dictionary = mario.look
+	if look:
+		bytes.encode_s8(83, look.kind)
+		bytes.encode_half(92, look.scale)
+		bytes.encode_half(94, look.height)
+		bytes.encode_half(96, look.pitch)
+		bytes.encode_s16(98, look.anim)
 	# A camera, para quem estiver assistindo
 	if runtime.has_camera():
 		var view := runtime.get_camera_transform(1.0)
@@ -66,6 +105,8 @@ static func decode(bytes: PackedByteArray) -> Dictionary:
 		level_num = bytes.decode_u8(4),
 		area_index = bytes.decode_s8(5),
 		room = bytes.decode_u8(6),
+		look = {},
+		cap = {},
 		valid = status & HAS_MARIO != 0,
 		has_floor = status & HAS_FLOOR != 0,
 		retro = status & RETRO != 0,
@@ -101,7 +142,36 @@ static func decode(bytes: PackedByteArray) -> Dictionary:
 	# O plano da sombra divide pela altura da normal
 	state.has_floor = state.has_floor and state.floor_normal.is_finite() and state.floor_normal.y > 0.01
 	state.floor_normal = state.floor_normal.normalized() if state.has_floor else Vector3.UP
-	return state
+	return state if _decode_look(bytes, state) and _decode_cap(bytes, state) else {}
+
+
+static func _decode_look(bytes: PackedByteArray, state: Dictionary) -> bool:
+	var kind := bytes.decode_s8(83)
+	if kind < 0:
+		return true
+	var look := {
+		kind = kind, scale = bytes.decode_half(92), height = bytes.decode_half(94), pitch = bytes.decode_half(96),
+		anim = bytes.decode_s16(98),
+	}
+	if kind >= LOOKS or not is_finite(look.scale) or look.scale < 0.05 or look.scale > 10.0 or not is_finite(look.height) \
+			or absf(look.height) > 10.0 or not is_finite(look.pitch):
+		return false
+	state.look = look
+	return true
+
+
+static func _decode_cap(bytes: PackedByteArray, state: Dictionary) -> bool:
+	var status := bytes.decode_u8(82)
+	state.modern = status & MODERN != 0
+	state.throw = status >> THROW_SHIFT & 3
+	if status & CAP_STATE == 0:
+		return true
+	var away := Vector3(bytes.decode_half(84), bytes.decode_half(86), bytes.decode_half(88))
+	var yaw := bytes.decode_half(90)
+	if not away.is_finite() or away.length() > MAX_CAP_DISTANCE or not is_finite(yaw):
+		return false
+	state.cap = {state = status & CAP_STATE, kind = state.throw, position = state.model_position + away, yaw = yaw}
+	return true
 
 
 static func _is_in_level(place: Vector3) -> bool:

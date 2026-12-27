@@ -15,6 +15,8 @@ const GROUP_CUTSCENE := 0x100
 
 ## A terceira opcao depois de uma estrela: salvar e fechar o programa
 const SAVE_AND_CLOSE := 3
+## SM64_PUPPET_SELF: a aparencia que acompanha o Mario deste jogo
+const SELF_PUPPET := 0
 const SAVE_FILE := "sm64_save_file.bin"
 
 ## Os shaders estao prontos: o menu ou a fase ja vai abrir
@@ -55,6 +57,7 @@ var _in_match := false
 var _speedrun := false
 var _run_ticks := 0
 var _run_finished := false
+var _had_puppets := false
 ## Mantem os trajes carregados, para ninguem engasgar quando um amigo entra
 var _costumes: Array[Resource] = []
 
@@ -70,6 +73,7 @@ func _ready() -> void:
 	remotes.setup(session)
 	versus.setup(session, remotes)
 	versus.phase_changed.connect(_on_phase_changed)
+	versus.notice.connect(func(text: String) -> void: hud.toast(text))
 	add_child(MenuSounds.new())
 	menu.setup(session, versus)
 	menu.solo_chosen.connect(play_solo)
@@ -137,6 +141,8 @@ func play_solo(start := StartMenu.Solo.CONTINUE) -> void:
 			start_core(save_dir)
 		StartMenu.Solo.SPEEDRUN:
 			_speedrun = true
+			if Settings.locked.is_empty():
+				Settings.locked = [Settings.modern_movement, Settings.modern_camera]
 			start_core(save_dir + "_speedrun")
 
 
@@ -205,6 +211,7 @@ func start_core(directory := "") -> void:
 		_erase_save(directory)
 	_run_ticks = 0
 	_run_finished = false
+	_had_puppets = false
 	hud.pause.moon_jump = false
 	hud.save_option = 0
 	level.clear()
@@ -234,6 +241,7 @@ func quit_to_menu(message := "") -> void:
 func _stop_game() -> void:
 	_in_match = false
 	_speedrun = false
+	Settings.locked = []
 	hud.show_run_time(-1, false)
 	versus.end()
 	audio.stop_core()
@@ -303,7 +311,7 @@ func _leave_game() -> void:
 
 ## Com a camera moderna, o mouse e dela enquanto se joga pelo teclado.
 func _update_mouse() -> void:
-	var captured := Settings.modern_camera and follow_focus and controls.is_focused() and not hud.in_menu \
+	var captured := Settings.uses_modern_camera() and follow_focus and controls.is_focused() and not hud.in_menu \
 			and Controls.device == Controls.Device.KEYBOARD and not input_override.is_valid() \
 			and not versus.is_spectating() and versus.phase != Versus.Phase.RESULTS
 	var mode := Input.MOUSE_MODE_CAPTURED if captured else Input.MOUSE_MODE_VISIBLE
@@ -318,28 +326,38 @@ func _physics_process(_delta: float) -> void:
 	var look := Vector2.ZERO
 	var buttons := 0
 	var recenter := false
+	var extra := 0
+	var transforming := false
 	if input_override.is_valid():
 		var input: Dictionary = input_override.call(runtime)
 		stick = input.stick
 		buttons = input.buttons
 		look = input.get("look", look)
 		recenter = input.get("recenter", recenter)
+		extra = input.get("extra", extra)
+		transforming = input.get("transform", transforming)
 	else:
 		stick = controls.get_stick()
 		look = controls.take_look()
 		recenter = controls.is_recentering()
 		buttons = controls.take_buttons()
+		extra = controls.extra
+		transforming = controls.transforming
 		if hud.pause.is_modal():
 			stick = Vector2.ZERO
 			look = Vector2.ZERO
 			buttons = 0
-	runtime.set_camera(Settings.modern_camera, look, recenter)
-	var filtered := versus.filter_input(runtime, stick, buttons)
+			extra = 0
+			transforming = false
+	runtime.set_camera(Settings.uses_modern_camera(), look, recenter)
+	runtime.set_movement(Settings.uses_modern_movement())
+	var filtered := versus.filter_input(runtime, stick, buttons, extra, transforming)
 	if not runtime.is_running():
 		return # O resultado foi fechado: todos voltaram ao lobby
-	runtime.set_input(filtered[0], filtered[1] | _press)
+	runtime.set_input(filtered[0], filtered[1] | _press, filtered[2])
 	_press = 0
 	versus.before_tick(runtime)
+	_send_puppets()
 
 	if not runtime.step_frame():
 		if runtime.has_quit():
@@ -351,15 +369,21 @@ func _physics_process(_delta: float) -> void:
 	versus.after_tick(runtime)
 	audio.tick(runtime)
 	level.tick(runtime)
-	var state := runtime.get_mario()
-	mario.visible = runtime.has_mario() and state.visible and state.action != Versus.ACT_DISAPPEARED
+	var shape := runtime.get_capture()
+	if shape:
+		versus.disguise = {}
+	else:
+		shape = versus.disguise
+	var state := PlayerState.read(runtime, shape)
+	mario.visible = runtime.has_mario() and (state.visible or shape) and state.action != Versus.ACT_DISAPPEARED
 	if mario.visible:
 		mario.tick(state)
 	rumble.tick(state)
 	if _speedrun:
 		_run_finished = _run_finished or state.action == Versus.ACT_GRAND_STAR
 		_run_ticks += int(not _run_finished)
-		hud.show_run_time(_run_ticks, _run_finished)
+		hud.show_run_time(_run_ticks, _run_finished, "Movimento %s · Câmera %s" % [
+				"moderno" if Settings.uses_modern_movement() else "clássico", "moderna" if Settings.uses_modern_camera() else "clássica"])
 	hud.pause.can_debug = can_debug()
 	hud.pause.players = _get_others() if hud.pause.is_modal() else {}
 	hud.pause.can_end = session.role == Session.Role.HOST and _in_match
@@ -371,9 +395,19 @@ func _physics_process(_delta: float) -> void:
 	if was_modal and not hud.pause.is_modal():
 		controls.block_held()
 	if session.is_active():
-		session.send_state(runtime, mario.retro)
+		session.send_state(state, runtime, mario.retro)
 		if versus.mode == Versus.Mode.COOP:
 			session.check_progress(runtime.get_progress())
+
+
+## Os disfarces e as capturas de todos sao desenhados pelo core, entre os objetos da fase.
+func _send_puppets() -> void:
+	var puppets := remotes.get_puppets()
+	if versus.disguise:
+		puppets.append(versus.disguise.merged({id = SELF_PUPPET}))
+	if puppets or _had_puppets:
+		_had_puppets = not puppets.is_empty()
+		runtime.set_puppets(puppets)
 
 
 func _process(delta: float) -> void:
@@ -392,7 +426,7 @@ func _process(delta: float) -> void:
 		lighting.set_submerged(not water.is_empty(), water.get("kind", 0) == LevelView.Water.GAS)
 	if mario.visible:
 		mario.transform = runtime.get_mario_transform(fraction)
-		mario.animate(delta)
+		mario.animate(delta, runtime.get_thrown_cap(fraction))
 	remotes.animate(delta, runtime.get_level_info(), runtime.has_mario())
 	objects.update(fraction, delta)
 	hud.update_debug(runtime, audio)

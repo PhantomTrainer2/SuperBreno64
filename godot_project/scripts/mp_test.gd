@@ -1,7 +1,8 @@
 class_name MpTest
 extends Node
-## O que os testes com 4 processos tem em comum: um host (--slot=0) e tres clientes
+## O que os testes com varios processos tem em comum: um host (--slot=0) e os clientes
 ## (--slot=1 a 3), pelo caminho de quem joga, que se esperam em cada etapa.
+## --players diz quantos sao, de 2 a 4.
 
 const CODE := "ABC234"
 const NAMES: Array[String] = ["Breno", "Luisa", "Walter", "Wanda"]
@@ -10,6 +11,7 @@ var _test: Node
 var _main: Main
 var _session: Session
 var _slot := 0
+var _count := 4
 var _reached: Dictionary[String, int] = {}
 
 
@@ -21,6 +23,7 @@ func _prepare(test: Node) -> void:
 	_main = test.main
 	_session = _main.session
 	_slot = int(test.get_option("slot", "0"))
+	_count = int(test.get_option("players", "4"))
 	# A porta tambem separa dois testes ao mesmo tempo
 	_main.save_dir = "user://sm64_save_test_mp" + str(test.get_option("port", ""))
 	_main.guest_save_dir = _main.save_dir + "_%d"
@@ -35,8 +38,8 @@ func _prepare(test: Node) -> void:
 		Engine.max_fps = 40
 
 
-## Espera todos os que ainda jogam chegarem a esta etapa.
-func _barrier(stage: String, count := 4, seconds := 40.0) -> bool:
+## Espera todos, ou os que ainda jogam, chegarem a esta etapa.
+func _barrier(stage: String, count := _count, seconds := 40.0) -> bool:
 	_reach.rpc(stage)
 	var ok := await _until(func() -> bool: return _reached.get(stage, 0) >= count, seconds)
 	return ok or _test.check(false, "todos em \"%s\" (%d de %d)" % [stage, _reached.get(stage, 0), count])
@@ -78,7 +81,7 @@ func _connect_all() -> bool:
 			menu.join_room()
 			if await _until(_session.is_active, 9.0):
 				break
-	if not _test.check(await _until(func() -> bool: return _session.players.size() == 4, 40.0), "4 jogadores na sala"):
+	if not _test.check(await _until(func() -> bool: return _session.players.size() == _count, 40.0), "%d jogadores na sala" % _count):
 		return false
 	_test.check(menu.page == StartMenu.Page.LOBBY and menu.primary.disabled == (_slot > 0),
 			"lobby aberto; so entra no jogo quem ja tem cor")

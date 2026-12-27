@@ -6,6 +6,10 @@
  *   test_bridge.exe --warps      visita varias fases
  *   test_bridge.exe --join       encontro com outro jogador e progresso em grupo
  *   test_bridge.exe --rules      ataques entre jogadores, fase travada e estrela da vez
+ *   test_bridge.exe --moves      movimento moderno e Cappy
+ *   test_bridge.exe --control    intervalos e limites dele
+ *   test_bridge.exe --captures   capturas, disfarces e caca
+ *   test_bridge.exe --bosses     o Cappy contra os chefes
  *   test_bridge.exe --original   boot original: logo, titulo e selecao de arquivo
  */
 
@@ -23,6 +27,8 @@
 #define ORIGINAL_BOOT_MAX_FRAMES 3000
 #define LEVEL_CASTLE_GROUNDS 16
 #define ACT_FLAG_AIR 0x00000800u
+#define ACT_WALL_KICK_AIR 0x03000886u
+#define ACT_DIVE 0x0188088Au
 #define MAX_OBJECTS 960
 
 #define API_FUNCTIONS(X)       \
@@ -56,6 +62,13 @@
     X(set_rivals)              \
     X(take_hits)               \
     X(receive_hit)             \
+    X(take_cap_hits)           \
+    X(receive_cap)             \
+    X(set_movement)            \
+    X(get_cap_state)           \
+    X(get_capture)             \
+    X(find_look)               \
+    X(set_puppets)             \
     X(get_audio_available)     \
     X(read_audio)              \
     X(play_sound)
@@ -330,7 +343,7 @@ static int test_direct_boot(void) {
     printf("\nframe  fase/area  posicao do Mario             acao        anim   vel.frente\n");
     for (int frame = 1; frame <= TEST_FRAMES; frame++) {
         /* Para frente o tempo todo; A pressionado por 10 frames a cada 45 */
-        SM64Input input = { 0, 80, (uint16_t) (frame % 45 < 10 ? SM64_BUTTON_A : 0) };
+        SM64Input input = { 0, 80, (uint16_t) (frame % 45 < 10 ? SM64_BUTTON_A : 0), 0 };
         api.set_input(&input);
 
         const double start = now_ms();
@@ -450,7 +463,7 @@ static int test_warps(void) {
         { 26, 1, 0x01, "Patio do castelo" },
         { 16, 1, 0x00, "Jardim" },
     };
-    const SM64Input idle = { 0, 0, 0 };
+    const SM64Input idle = { 0, 0, 0, 0 };
     for (int i = 0; i < 60; i++) {
         api.set_input(&idle);
         if (api.step_frame() != SM64_BRIDGE_OK) {
@@ -469,7 +482,7 @@ static int test_warps(void) {
             api.get_ui_state(&ui);
             const bool menu = ui.menu == SM64_MENU_STAR_SELECT || ui.dialog_id >= 0;
             selected = selected || ui.menu == SM64_MENU_STAR_SELECT;
-            const SM64Input input = { 0, 0, menu && frame % 20 < 3 ? SM64_BUTTON_A : 0 };
+            const SM64Input input = { 0, 0, menu && frame % 20 < 3 ? SM64_BUTTON_A : 0, 0 };
             api.set_input(&input);
             const int result = api.step_frame();
             if (result != SM64_BRIDGE_OK) {
@@ -510,7 +523,7 @@ static int test_join(void) {
         { { 6, 2, 0, 2, 0x00, 0 }, { -1000, 512, 3200 }, "Castelo, andar de cima" },
         { { 16, 1, 0, 1, 0x0A, 0 }, { 0, 806, 0 }, "Jardim, na ponte" },
     };
-    const SM64Input idle = { 0, 0, 0 };
+    const SM64Input idle = { 0, 0, 0, 0 };
     SM64Location here;
     SM64MarioSnapshot mario;
     SM64UiState ui;
@@ -557,7 +570,7 @@ static int test_join(void) {
         }
         bool selecting = false;
         for (int frame = 0; frame < 150; frame++) {
-            const SM64Input input = { 0, 0, ui.dialog_id >= 0 && frame % 20 < 3 ? SM64_BUTTON_A : 0 };
+            const SM64Input input = { 0, 0, ui.dialog_id >= 0 && frame % 20 < 3 ? SM64_BUTTON_A : 0, 0 };
             api.set_input(&input);
             if ((result = api.step_frame()) != SM64_BRIDGE_OK) {
                 return fail_step(frame, result);
@@ -586,7 +599,7 @@ static SM64MarioSnapshot mario_now;
 
 /* Avanca com o mesmo input. Devolve falso se o core parar. */
 static bool advance(int frames, uint16_t buttons) {
-    const SM64Input input = { 0, 0, buttons };
+    const SM64Input input = { 0, 0, buttons, 0 };
     api.set_input(&input);
     for (int i = 0; i < frames; i++) {
         const int result = api.step_frame();
@@ -870,7 +883,7 @@ static int test_rules(void) {
     wait_playing(60);
     advance(2, SM64_BUTTON_START);
     advance(20, 0);
-    const SM64Input down = { 0, -80, 0 };
+    const SM64Input down = { 0, -80, 0, 0 };
     api.set_input(&down);
     for (int i = 0; i < 3; i++) {
         api.step_frame();
@@ -914,6 +927,723 @@ static int test_rules(void) {
     return 0;
 }
 
+/* ---- Movimento moderno, Cappy, capturas e disfarces ---- */
+
+static SM64Input pad;
+static SM64CapSnapshot cap_now;
+static float highest;
+static float fastest;
+
+/* Avanca com o controle em `pad`; `until` interrompe quando o Mario entra nessa acao */
+static int hold(int frames, uint32_t until) {
+    highest = -1e9f;
+    fastest = 0.0f;
+    for (int i = 0; i < frames; i++) {
+        api.set_input(&pad);
+        if (api.step_frame() != SM64_BRIDGE_OK) {
+            failures++;
+            return -1;
+        }
+        api.get_mario_state(&mario_now);
+        api.get_cap_state(&cap_now);
+        highest = fmaxf(highest, mario_now.pos[1]);
+        fastest = fmaxf(fastest, fabsf(mario_now.forward_vel));
+        if (until != 0 && mario_now.action == until) {
+            return i + 1;
+        }
+    }
+    return until != 0 ? -1 : frames;
+}
+
+static void press(uint16_t buttons, uint16_t extra) {
+    pad.buttons |= buttons;
+    pad.extra |= extra;
+    hold(1, 0);
+    pad.buttons &= (uint16_t) ~buttons;
+    pad.extra &= (uint16_t) ~extra;
+}
+
+static void rest(int frames) {
+    memset(&pad, 0, sizeof(pad));
+    hold(frames, 0);
+}
+
+static float spot[3];
+
+/* De volta ao mesmo lugar, parado e com o chapeu na cabeca */
+static void restart(void) {
+    rest(5);
+    api.place_mario(spot);
+    rest(60);
+}
+
+static bool find_object(const char *wanted, SM64ObjectSnapshot *out, int skip) {
+    static SM64ObjectSnapshot objects[MAX_OBJECTS];
+    const int count = api.get_objects(objects, MAX_OBJECTS);
+    for (int i = 0; i < count && i < MAX_OBJECTS; i++) {
+        const char *name = api.get_behavior_name(objects[i].behavior_hash);
+        if (name != NULL && strcmp(name, wanted) == 0 && skip-- == 0) {
+            *out = objects[i];
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool object_by_id(uint32_t id, SM64ObjectSnapshot *out) {
+    static SM64ObjectSnapshot objects[MAX_OBJECTS];
+    const int count = api.get_objects(objects, MAX_OBJECTS);
+    for (int i = 0; i < count && i < MAX_OBJECTS; i++) {
+        if (objects[i].id == id) {
+            *out = objects[i];
+            return true;
+        }
+    }
+    return false;
+}
+
+static void face_object(const SM64ObjectSnapshot *object) {
+    /* O analogico e relativo a camera; basta procurar a direcao que aproxima */
+    float best = 1e9f;
+    int8_t x = 0, y = 0;
+    SM64CameraSnapshot camera;
+    api.get_camera_state(&camera);
+    const float forward = atan2f(camera.focus[0] - camera.pos[0], camera.focus[2] - camera.pos[2]);
+    const float target = atan2f(object->pos[0] - mario_now.pos[0], object->pos[2] - mario_now.pos[2]);
+    const float angle = target - forward;
+    (void) best;
+    x = (int8_t) (-sinf(angle) * 78.0f);
+    y = (int8_t) (cosf(angle) * 78.0f);
+    pad.stick_x = x;
+    pad.stick_y = y;
+}
+
+/* O Cappy espera de um lado do objeto e o Mario vai para o outro: na volta, passa por ele.
+ * Com behind, o Mario fica nas costas do objeto. Retorna a acao do Mario ao agarrar. */
+static uint32_t call_through(uint32_t id, float distance, float height, bool behind) {
+    SM64ObjectSnapshot object;
+    if (!object_by_id(id, &object)) {
+        return 0;
+    }
+    const float yaw = object.rot[1] * 3.14159265f / 32768.0f + (behind ? 0.0f : 3.14159265f);
+    const float dx = sinf(yaw), dz = cosf(yaw);
+    /* De costas para o objeto, para a ida nao encostar nele */
+    const float from[3] = { object.pos[0] + dx * distance, object.pos[1] + height, object.pos[2] + dz * distance };
+    const float to[3] = { object.pos[0] - dx * distance, object.pos[1] + height, object.pos[2] - dz * distance };
+    SM64ObjectSnapshot away = { 0 };
+    away.pos[0] = object.pos[0] + dx * 9000.0f;
+    away.pos[2] = object.pos[2] + dz * 9000.0f;
+    memset(&pad, 0, sizeof(pad));
+    hold(1, 0);
+    api.place_mario(from);
+    hold(1, 0);
+    face_object(&away);
+    pad.buttons = SM64_BUTTON_B;
+    hold(1, 0);
+    pad.stick_x = pad.stick_y = 0;
+    for (int i = 0; i < 30 && cap_now.state != SM64_CAP_WAITING; i++) {
+        hold(1, 0);
+    }
+    if (cap_now.state != SM64_CAP_WAITING) {
+        return 0;
+    }
+    api.place_mario(to);
+    pad.buttons = 0;
+    for (int i = 0; i < 40; i++) {
+        hold(1, 0);
+        switch (mario_now.action) {
+            case SM64_ACT_CAPTURED:
+            case SM64_ACT_CAPTURED_AIR:
+            case 0x00000383: /* ACT_PICKING_UP */
+            case 0x00000390: /* ACT_PICKING_UP_BOWSER */
+                return mario_now.action;
+        }
+    }
+    return 0;
+}
+
+static uint32_t call_through_any(const char *name, float distance, float height, bool behind) {
+    SM64ObjectSnapshot object;
+    uint32_t action = 0;
+    for (int i = 0; i < 8 && action == 0 && find_object(name, &object, 0); i++) {
+        action = call_through(object.id, distance, height, behind);
+    }
+    printf("  %s na volta: acao 0x%08X\n", name, action);
+    return action;
+}
+
+static void go_to(int level) {
+    const SM64Rules rules = { level, 2, SM64_STAR_ANY, 0 }; /* sem a tela de escolher a estrela */
+    api.set_rules(&rules);
+    api.warp(level, SM64_ENTRY_AREA, SM64_ENTRY_NODE);
+    rest(30);
+    wait_playing(170);
+}
+
+enum { CLIMB_JUMPING, CLIMB_THROWING, CLIMB_BETWEEN };
+static float leap; /* quanto o primeiro chute afastou da parede, com o analogico contra ela */
+
+/* Pula e chuta sem parar sempre a mesma parede, na fortaleza, com ou sem o Cappy para virar
+ * no ar, ou uma de cada vez, em um poco da montanha. Quanto se subiu desde o primeiro chute. */
+static float climb_wall(int how, int *kicks) {
+    const bool between = how == CLIMB_BETWEEN;
+    const float plain[3] = { 2650.0f, 300.0f, 4500.0f }, well[3] = { 4400.0f, -4000.0f, -1250.0f };
+    const float *start = between ? well : plain;
+    const float walls[2][3] = { { start[0], 0.0f, -90000.0f }, { start[0], 0.0f, 90000.0f } };
+    SM64ObjectSnapshot target = { 0 };
+    int side = 0;
+    memset(&pad, 0, sizeof(pad));
+    go_to(between ? 36 : 24);
+    api.place_mario(start);
+    hold(between ? 1 : 60, 0);
+    float top = -1e9f, first = 0.0f;
+    int series = 0;
+    float kicked[3] = { 0 };
+    leap = 0.0f;
+    uint32_t before = 0;
+    *kicks = 0;
+    for (int i = 0; i < 400; i++) {
+        memcpy(target.pos, walls[side], sizeof(target.pos));
+        face_object(&target);
+        const bool ground = !(mario_now.action & ACT_FLAG_AIR);
+        series = ground ? 0 : series;
+        pad.buttons = 0;
+        if (between && i == 0) {
+            pad.buttons = SM64_BUTTON_B; /* vira de frente para a parede */
+        } else if (i > 12 && (ground || mario_now.action == SM64_ACT_WALL_SLIDE) && i % 2 == 0) {
+            pad.buttons = SM64_BUTTON_A;
+        } else if (how == CLIMB_THROWING && mario_now.action == ACT_WALL_KICK_AIR && mario_now.vel[1] < 20.0f && i % 2 == 0) {
+            pad.buttons = SM64_BUTTON_B;
+        } else if (!ground && mario_now.vel[1] > 0.0f && how != CLIMB_THROWING) {
+            pad.buttons = SM64_BUTTON_A;
+        }
+        hold(1, 0);
+        if (mario_now.action == ACT_WALL_KICK_AIR && before != ACT_WALL_KICK_AIR) {
+            if (++series == 1) {
+                first = mario_now.pos[1];
+                memcpy(kicked, mario_now.pos, sizeof(kicked));
+            }
+            side = between && !side;
+            *kicks = series > *kicks ? series : *kicks;
+            top = fmaxf(top, mario_now.pos[1] - first);
+        }
+        if (series == 1 && mario_now.action == ACT_WALL_KICK_AIR) {
+            leap = fmaxf(leap, fabsf(mario_now.pos[2] - kicked[2]));
+        }
+        before = mario_now.action;
+    }
+    return top;
+}
+
+/* Pula, joga o Cappy e mergulha nele depois de tantos ticks */
+static bool dive_at_cap(int jump_ticks, int wait_ticks, bool holding, float speed) {
+    restart();
+    pad.stick_y = (int8_t) speed;
+    hold(speed > 0.0f ? 12 : 1, 0);
+    pad.buttons = SM64_BUTTON_A;
+    hold(jump_ticks, 0);
+    pad.buttons = SM64_BUTTON_B;
+    hold(1, 0);
+    pad.buttons = holding ? SM64_BUTTON_B : 0;
+    hold(wait_ticks, 0);
+    pad.buttons = 0;
+    press(SM64_BUTTON_Z, 0);
+    hold(2, 0);
+    press(SM64_BUTTON_B, 0);
+    if (mario_now.action != ACT_DIVE) {
+        printf("  sem mergulho: 0x%08X\n", mario_now.action);
+        return false;
+    }
+    return hold(40, SM64_ACT_CAP_BOUNCE) > 0;
+}
+
+static void test_control(void) {
+    printf("\nRitmo e limites\n");
+    api.set_movement(SM64_MOVEMENT_MODERN);
+    restart();
+    pad.buttons = SM64_BUTTON_Z;
+    pad.stick_y = 80;
+    hold(6, 0);
+    int pushes = 0;
+    float before = 0.0f;
+    for (int i = 0; i < 60; i++) {
+        pad.buttons = (uint16_t) (SM64_BUTTON_Z | (i % 2 == 0 ? SM64_BUTTON_B : 0));
+        hold(1, 0);
+        pushes += mario_now.forward_vel > before + 3.0f;
+        before = mario_now.forward_vel;
+    }
+    printf("  apertando sem parar por 2 s: %d impulsos\n", pushes);
+    check(pushes >= 3 && pushes <= 4, "o rolamento tem um intervalo entre impulsos");
+
+    int hits = 0, tries = 0;
+    for (int jump = 6; jump <= 14; jump += 4) {
+        for (int wait = 6; wait <= 24 - jump; wait += 4) { /* ainda no ar */
+            for (int kind = 0; kind < 4; kind++) {
+                tries++;
+                const bool hit = dive_at_cap(jump, wait, kind & 1, kind & 2 ? 80.0f : 0.0f);
+                hits += hit;
+                if (!hit) {
+                    printf("  errou: pulo %d, espera %d, tipo %d, acao 0x%08X, chapeu %d a %.0f\n", jump, wait, kind,
+                           mario_now.action, cap_now.state, distance3(cap_now.pos, mario_now.pos));
+                }
+            }
+        }
+    }
+    printf("  mergulhos que acertam o Cappy: %d de %d\n", hits, tries);
+    check(hits == tries, "pular, arremessar e mergulhar: Mario quica no Cappy");
+
+    int kicks;
+    const float plain = climb_wall(CLIMB_JUMPING, &kicks);
+    printf("  so pulando: %d chutes seguidos, ate %.0f acima do primeiro\n", kicks, plain);
+    printf("  com o analogico contra a parede, o chute afasta %.0f\n", leap);
+    check(leap > 180.0f, "o chute joga o Mario para longe da parede");
+    const float thrown = climb_wall(CLIMB_THROWING, &kicks);
+    printf("  virando com o Cappy: %d chutes seguidos, ate %.0f acima do primeiro\n", kicks, thrown);
+    check(kicks >= 2 && plain <= 1.0f && thrown <= 1.0f, "a mesma parede nao se escala");
+    climb_wall(CLIMB_BETWEEN, &kicks);
+    printf("  entre duas paredes: %d chutes seguidos\n", kicks);
+    check(kicks >= 6, "duas paredes, uma de cada vez, nao tem esse limite");
+}
+
+static void test_moves(void) {
+    api.set_movement(SM64_MOVEMENT_MODERN);
+    printf("\nPulos\n");
+    restart();
+    const float ground = mario_now.pos[1];
+    press(SM64_BUTTON_A, 0);
+    hold(40, 0);
+    const float tap = highest - ground;
+    restart();
+    pad.buttons = SM64_BUTTON_A;
+    hold(40, 0);
+    const float held = highest - ground;
+    printf("  pulo curto %.0f, segurando %.0f\n", tap, held);
+    check(tap > 60.0f && held > tap + 80.0f, "segurar o A faz pular mais alto");
+    restart();
+    pad.stick_y = 80;
+    hold(40, 0);
+    printf("  corrida: %.1f por tick\n", fastest);
+    check(fastest > 27.0f && fastest < 29.0f, "velocidade da corrida do Odyssey");
+    restart();
+    pad.buttons = SM64_BUTTON_Z;
+    hold(10, 0);
+    press(SM64_BUTTON_A, 0);
+    pad.buttons = 0;
+    hold(60, 0);
+    printf("  agachado + A: %.0f\n", highest - ground);
+    check(highest - ground > 400.0f, "cambalhota para tras");
+    restart();
+    pad.stick_y = 80;
+    hold(15, 0);
+    pad.buttons = SM64_BUTTON_Z;
+    hold(2, 0);
+    press(SM64_BUTTON_A, 0);
+    check(mario_now.action == 0x03000888, "pulo longo");
+    pad.buttons = 0;
+    hold(5, 0);
+    check(fastest > 35.0f, "pulo longo e rapido");
+    restart();
+    pad.buttons = SM64_BUTTON_A;
+    hold(12, 0);
+    pad.buttons = 0;
+    press(SM64_BUTTON_Z, 0);
+    check(hold(40, 0x0080023C) > 0, "bundada chega ao chao");
+    press(SM64_BUTTON_A, 0);
+    check(mario_now.action == SM64_ACT_GROUND_POUND_JUMP, "A depois da bundada: pulo alto");
+    hold(50, 0);
+    printf("  pulo depois da bundada: %.0f\n", highest - ground);
+    check(highest - ground > 480.0f, "mais alto que os outros");
+    check(mario_now.health == 0x880, "cair de alto nao machuca");
+    restart();
+    pad.buttons = SM64_BUTTON_A;
+    hold(12, 0);
+    pad.buttons = 0;
+    press(SM64_BUTTON_Z, 0);
+    hold(3, 0);
+    press(SM64_BUTTON_B, 0);
+    check(mario_now.action == ACT_DIVE, "arremesso durante a bundada: mergulho");
+    check(hold(60, 0x00880456) > 0, "mergulho termina deslizando");
+    hold(60, 0);
+    restart();
+    pad.buttons = SM64_BUTTON_Z;
+    pad.stick_y = 80;
+    hold(6, 0);
+    press(SM64_BUTTON_B, 0);
+    check(mario_now.action == SM64_ACT_ROLLING, "agachado + arremesso: rolamento");
+    hold(15, 0);
+    press(SM64_BUTTON_B, 0);
+    hold(3, 0);
+    printf("  rolando a %.0f\n", fastest);
+    check(fastest > 50.0f, "apertar de novo acelera");
+    restart();
+    bool spun = false;
+    for (int i = 0; i < 30 && !spun; i++) {
+        pad.stick_x = (int8_t) (78.0f * sinf(i * 0.7f));
+        pad.stick_y = (int8_t) (78.0f * cosf(i * 0.7f));
+        hold(1, 0);
+        spun = mario_now.action == SM64_ACT_GROUND_SPIN;
+    }
+    check(spun, "girar o analogico: giro no chao");
+    press(SM64_BUTTON_A, 0);
+    check(mario_now.action == SM64_ACT_SPIN_JUMP, "A durante o giro: pulo girando");
+    pad.stick_x = pad.stick_y = 0;
+    hold(70, 0);
+
+    printf("\nCappy\n");
+    restart();
+    press(SM64_BUTTON_B, 0);
+    check(mario_now.action == SM64_ACT_CAP_THROW, "arremesso no chao");
+    hold(6, 0);
+    check(cap_now.state == SM64_CAP_FLYING, "saiu da cabeca");
+    float reach = 0.0f;
+    bool waited = false, home = false;
+    for (int i = 0; i < 60 && !home; i++) {
+        hold(1, 0);
+        reach = fmaxf(reach, cap_now.state != SM64_CAP_WORN ? distance3(cap_now.pos, mario_now.pos) : 0.0f);
+        waited |= cap_now.state == SM64_CAP_WAITING;
+        home = cap_now.state == SM64_CAP_WORN;
+    }
+    printf("  foi ate %.0f\n", reach);
+    check(reach > 420.0f && reach < 620.0f && waited && home, "vai, espera e volta");
+    restart();
+    pad.buttons = SM64_BUTTON_B;
+    hold(45, 0);
+    check(cap_now.state == SM64_CAP_WAITING, "segurar o botao faz esperar");
+    pad.stick_x = 0;
+    SM64ObjectSnapshot target = { 0 };
+    memcpy(target.pos, cap_now.pos, sizeof(target.pos));
+    pad.buttons = SM64_BUTTON_B;
+    bool bounced = false;
+    for (int i = 0; i < 40 && !bounced; i++) {
+        face_object(&target);
+        hold(1, 0);
+        bounced = mario_now.action == SM64_ACT_CAP_BOUNCE;
+    }
+    check(bounced, "encostar no Cappy: pulo no chapeu");
+    hold(12, 0);
+    printf("  altura do pulo no chapeu: %.0f\n", highest - ground);
+    restart();
+    pad.buttons = SM64_BUTTON_A;
+    hold(14, 0);
+    pad.buttons = 0;
+    press(0, SM64_EXTRA_THROW_UP);
+    check(mario_now.action == SM64_ACT_CAP_THROW_AIR, "arremesso no ar");
+    hold(6, 0);
+    check(cap_now.pos[1] > mario_now.pos[1] + 150.0f, "para cima");
+    restart();
+    press(0, SM64_EXTRA_THROW_DOWN);
+    hold(18, 0);
+    check(cap_now.state != SM64_CAP_WORN && cap_now.pos[1] < mario_now.pos[1] + 90.0f, "rente ao chao");
+    restart();
+    press(0, SM64_EXTRA_PUNCH);
+    check(mario_now.action == 0x00800380, "o soco continua existindo");
+
+    printf("\nPulo no chapeu dos outros\n");
+    const SM64Rules bounce = { .star = SM64_STAR_ANY, .flags = SM64_RULE_CAP_BOUNCE };
+    const SM64Rules plain = { .star = SM64_STAR_ANY };
+    int32_t ids[4];
+    restart();
+    rival_ahead(300.0f, 0.0f);
+    press(SM64_BUTTON_B, 0);
+    hold(20, 0);
+    check(api.take_cap_hits(ids, 4) == 0, "sem a regra, atravessa");
+    api.set_rules(&bounce);
+    restart();
+    rival_ahead(300.0f, 0.0f);
+    press(SM64_BUTTON_B, 0);
+    hold(20, 0);
+    check(api.take_cap_hits(ids, 4) == 1 && ids[0] == 7, "no co-op, acerta uma vez");
+    api.set_rivals(NULL, 0);
+    api.set_rules(&plain);
+    for (int mode = 0; mode < 2; mode++) {
+        api.set_movement(mode);
+        restart();
+        const int health = mario_now.health;
+        check(api.receive_cap() == 1, mode ? "atingido no moderno" : "atingido no classico");
+        hold(12, 0);
+        check(highest > ground + 120.0f && mario_now.health == health, "pula sem dano");
+        hold(60, 0);
+        check(!(mario_now.action & ACT_FLAG_AIR), "e volta ao chao");
+    }
+}
+
+static bool capture(const char *name, int skip, float distance, float height) {
+    SM64ObjectSnapshot enemy;
+    if (!check(find_object(name, &enemy, skip), name)) {
+        return false;
+    }
+    for (int side = 0; side < 8; side++) {
+        const float angle = side * 0.785f;
+        const float pos[3] = { enemy.pos[0] + distance * sinf(angle), enemy.pos[1] + height,
+                               enemy.pos[2] + distance * cosf(angle) };
+        rest(1);
+        api.place_mario(pos);
+        rest(6);
+        if (!object_by_id(enemy.id, &enemy)) {
+            continue;
+        }
+        face_object(&enemy);
+        press(SM64_BUTTON_B, 0);
+        pad.stick_x = pad.stick_y = 0;
+        for (int i = 0; i < 40; i++) {
+            hold(1, 0);
+            if (mario_now.action == SM64_ACT_CAPTURED || mario_now.action == SM64_ACT_CAPTURED_AIR) {
+                printf("  %s capturado do lado %d\n", name, side);
+                hold(10, 0);
+                return true;
+            }
+        }
+    }
+    printf("  acao final 0x%08X, chapeu %d\n", mario_now.action, cap_now.state);
+    return false;
+}
+
+static void test_captures(void) {
+    SM64Look look;
+    SM64ObjectSnapshot enemy;
+    printf("\nCapturas\n");
+    api.set_movement(SM64_MOVEMENT_MODERN);
+    go_to(9);
+    if (check(capture("bhvGoomba", 0, 300.0f, 30.0f), "captura um Goomba")) {
+        check(!mario_now.visible && cap_now.state == SM64_CAP_ON_ENEMY, "Mario some e o chapeu fica nele");
+        check(api.get_capture(&look) == SM64_BRIDGE_OK && look.kind >= 0, "aparencia para os outros");
+        const float from[3] = { mario_now.pos[0], mario_now.pos[1], mario_now.pos[2] };
+        pad.stick_y = 80;
+        hold(20, 0);
+        check(find_object("bhvGoomba", &enemy, 0), "Goomba ainda existe");
+        printf("  andou %.0f\n", distance3(from, mario_now.pos));
+        check(distance3(from, mario_now.pos) > 100.0f, "anda");
+        pad.stick_y = 0;
+        press(SM64_BUTTON_A, 0);
+        hold(8, 0);
+        check(mario_now.action == SM64_ACT_CAPTURED_AIR, "pula");
+        hold(40, 0);
+        printf("  acao 0x%08X, energia 0x%X\n", mario_now.action, mario_now.health);
+        press(SM64_BUTTON_Z, 0);
+        check(mario_now.action == SM64_ACT_CAP_BOUNCE && mario_now.visible, "agachar solta");
+        hold(60, 0);
+        check(cap_now.state == SM64_CAP_WORN, "o chapeu volta");
+        check(api.get_capture(&look) == SM64_BRIDGE_ERR_NOT_AVAILABLE, "sem captura");
+    }
+    go_to(9);
+    if (check(capture("bhvBobomb", 0, 300.0f, 30.0f), "captura um Bob-omb")) {
+        press(SM64_BUTTON_B, 0);
+        hold(20, 0);
+        check(mario_now.visible && mario_now.health == 0x880, "explode sem machucar o Mario");
+    }
+    go_to(24);
+    if (check(capture("bhvSmallWhomp", 0, 400.0f, 30.0f), "captura um Whomp")) {
+        press(SM64_BUTTON_B, 0);
+        hold(60, 0);
+        check(mario_now.action == SM64_ACT_CAPTURED, "cai de barriga e levanta");
+        press(SM64_BUTTON_Z, 0);
+        hold(60, 0);
+        check(mario_now.visible && mario_now.health == 0x880, "sai inteiro");
+    }
+    go_to(24);
+    if (check(capture("bhvThwomp", 0, 350.0f, 30.0f) || capture("bhvThwomp2", 0, 350.0f, 30.0f),
+              "captura um Thwomp")) {
+        const float base = mario_now.pos[1];
+        pad.buttons = SM64_BUTTON_A;
+        hold(20, 0);
+        check(mario_now.pos[1] > base + 150.0f, "sobe com o A");
+        pad.buttons = 0;
+        check(hold(40, SM64_ACT_CAPTURED) > 0, "e cai quando solta");
+        press(SM64_BUTTON_Z, 0);
+        hold(60, 0);
+        check(mario_now.visible, "sai do Thwomp");
+    }
+    go_to(9);
+    const uint32_t caught = call_through_any("bhvGoomba", 300.0f, 30.0f, false);
+    check(caught == SM64_ACT_CAPTURED || caught == SM64_ACT_CAPTURED_AIR, "na volta, o Cappy tambem captura");
+    press(SM64_BUTTON_Z, 0);
+    hold(60, 0);
+    check(cap_now.state == SM64_CAP_WORN && mario_now.visible, "e quem ele solta nao e capturado de novo");
+}
+
+/* Joga o Cappy no chefe por tras ou pela frente. Devolve a acao em que o Mario ficou. */
+static uint32_t throw_at_boss(uint32_t id, float distance, bool behind, float ahead) {
+    SM64ObjectSnapshot boss;
+    uint32_t action = 0;
+    if (!object_by_id(id, &boss)) {
+        return 0;
+    }
+    const float yaw = boss.rot[1] * 3.14159265f / 32768.0f;
+    const float side = behind ? -distance : distance;
+    const float pos[3] = { boss.pos[0] + side * sinf(yaw), boss.pos[1] + 60.0f, boss.pos[2] + side * cosf(yaw) };
+    memset(&pad, 0, sizeof(pad));
+    api.place_mario(pos);
+    hold(3, 0);
+    object_by_id(id, &boss);
+    if (ahead != 0.0f) {
+        const float turned = boss.rot[1] * 3.14159265f / 32768.0f;
+        boss.pos[0] -= ahead * sinf(turned);
+        boss.pos[2] -= ahead * cosf(turned);
+    }
+    face_object(&boss);
+    press(SM64_BUTTON_B, 0);
+    pad.stick_x = pad.stick_y = 0;
+    for (int i = 0; i < 30; i++) {
+        hold(1, 0);
+        if (mario_now.action == 0x00000390 || mario_now.action == 0x00000391 || mario_now.action == 0x00000383) {
+            action = mario_now.action;
+            break;
+        }
+    }
+    return action;
+}
+
+static void test_bosses(void) {
+    SM64ObjectSnapshot boss;
+    printf("\nChefes\n");
+    api.set_movement(SM64_MOVEMENT_MODERN);
+
+    const SM64Rules arena = { 30, 1, SM64_STAR_ANY, 0 };
+    api.set_rules(&arena);
+    api.warp(30, SM64_ENTRY_AREA, SM64_ENTRY_NODE);
+    wait_playing(400);
+    if (check(find_object("bhvBowser", &boss, 0), "Bowser")) {
+        const int health = mario_now.health;
+        uint32_t action = 0;
+        for (int i = 0; i < 6 && action == 0; i++) {
+            action = throw_at_boss(boss.id, 700.0f, true, 100.0f);
+        }
+        printf("  acao 0x%08X, energia 0x%X -> 0x%X\n", action, health, mario_now.health);
+        check(action == 0x00000390 || action == 0x00000391, "o Cappy no rabo: Mario agarra o Bowser");
+        object_by_id(boss.id, &boss);
+        printf("  acao do Bowser: %d\n", boss.action);
+        const SM64Rules other_arena = { 33, 1, SM64_STAR_ANY, 0 };
+        api.set_rules(&other_arena);
+        api.warp(33, SM64_ENTRY_AREA, SM64_ENTRY_NODE);
+        wait_playing(400);
+        check(call_through_any("bhvBowser", 600.0f, 60.0f, true) == 0x00000390, "na volta tambem");
+    }
+
+    const SM64Rules summit = { 9, 1, SM64_STAR_ANY, 0 };
+    api.set_rules(&summit);
+    api.warp(9, SM64_ENTRY_AREA, SM64_ENTRY_NODE);
+    rest(30);
+    wait_playing(170);
+    if (check(find_object("bhvKingBobomb", &boss, 0), "Rei Bob-omb")) {
+        const float close[3] = { boss.pos[0], boss.pos[1] + 60.0f, boss.pos[2] + 400.0f };
+        api.place_mario(close);
+        wait_playing(300);
+        object_by_id(boss.id, &boss);
+        printf("  acao do rei: %d\n", boss.action);
+        uint32_t action = throw_at_boss(boss.id, 350.0f, false, 0.0f);
+        check(action == 0, "de frente, o Cappy so bate e volta");
+        for (int i = 0; i < 6 && action == 0; i++) {
+            action = throw_at_boss(boss.id, 350.0f, true, 0.0f);
+        }
+        check(action == 0x00000383, "por tras, Mario agarra o rei");
+        press(SM64_BUTTON_B, 0);
+        hold(150, 0);
+        check(call_through_any("bhvKingBobomb", 350.0f, 60.0f, true) == 0x00000383, "na volta tambem");
+        object_by_id(boss.id, &boss);
+        printf("  acao do rei: %d\n", boss.action);
+    }
+
+    const SM64Rules fortress = { 24, 1, SM64_STAR_ANY, 0 };
+    api.set_rules(&fortress);
+    api.warp(24, SM64_ENTRY_AREA, SM64_ENTRY_NODE);
+    rest(30);
+    wait_playing(170);
+    if (check(find_object("bhvWhompKingBoss", &boss, 0), "Rei Whomp")) {
+        const float close[3] = { boss.pos[0], boss.pos[1] + 60.0f, boss.pos[2] + 550.0f };
+        api.place_mario(close);
+        wait_playing(200);
+        throw_at_boss(boss.id, 450.0f, false, 0.0f);
+        check(mario_now.action != SM64_ACT_CAPTURED && mario_now.visible, "no rei Whomp, o Cappy bate como em uma parede");
+        check(object_by_id(boss.id, &boss) && boss.action != 8 && boss.action != 9, "e nao o machuca");
+    }
+}
+
+static void test_disguises(void) {
+    SM64Look look;
+    SM64ObjectSnapshot tree, puppet;
+    static SM64ObjectSnapshot objects[MAX_OBJECTS];
+    printf("\nDisfarces\n");
+    api.set_movement(SM64_MOVEMENT_CLASSIC);
+    go_to(9);
+    if (!check(find_object("bhvTree", &tree, 0), "arvore")) {
+        return;
+    }
+    const float beside[3] = { tree.pos[0] + 150.0f, tree.pos[1] + 30.0f, tree.pos[2] };
+    api.place_mario(beside);
+    rest(20);
+    check(api.find_look(400.0f, &look) == SM64_BRIDGE_OK, "acha a aparencia ao lado");
+    check(api.find_look(1.0f, &look) == SM64_BRIDGE_ERR_NOT_AVAILABLE, "nada tao perto");
+    api.find_look(400.0f, &look);
+    printf("  tipo %d, escala %.2f, altura %.0f\n", look.kind, look.scale, look.height);
+    const int before = api.get_objects(objects, MAX_OBJECTS);
+    SM64Puppet puppets[2] = { { .id = SM64_PUPPET_SELF, .look = look },
+                              { .id = 3, .look = look, .pos = { 100.0f, 50.0f, 200.0f }, .yaw = 0x2000 } };
+    check(api.set_puppets(puppets, 2) == SM64_BRIDGE_OK, "aceita os disfarces");
+    rest(3);
+    check(api.get_objects(objects, MAX_OBJECTS) == before + 2, "aparecem dois objetos");
+    check(!mario_now.visible, "o Mario some");
+    int near_mario = 0;
+    const int count = api.get_objects(objects, MAX_OBJECTS);
+    for (int i = 0; i < count; i++) {
+        if (objects[i].behavior_hash == tree.behavior_hash && distance3(objects[i].pos, mario_now.gfx_pos) < 5.0f + fabsf(look.height)) {
+            puppet = objects[i];
+            near_mario++;
+        }
+    }
+    check(near_mario == 1 && puppet.model_id == tree.model_id && puppet.visible, "com a cara da arvore, no lugar dele");
+    puppets[0].look.kind = 9999;
+    check(api.set_puppets(puppets, 1) == SM64_BRIDGE_ERR_INVALID_ARG, "recusa aparencia que nao existe");
+    api.set_puppets(NULL, 0);
+    rest(3);
+    check(api.get_objects(objects, MAX_OBJECTS) == before && mario_now.visible, "e desfaz");
+
+    printf("\nCaca\n");
+    SM64Rules rules = { 9, 2, SM64_STAR_ANY, SM64_RULE_HUNT };
+    int hits = 0;
+    api.set_rules(&rules);
+    rest(60);
+    rival_ahead(20.0f, 0.0f);
+    check(fight(0, 40, &hits) == 0 && hits == 0, "encostar nao pega ninguem");
+    rival_ahead(80.0f, 0.0f);
+    check(fight(SM64_BUTTON_B, 20, &hits) == (int) SM64_FATAL_DAMAGE, "bater pega");
+    api.set_rivals(NULL, 0);
+    SM64ObjectSnapshot sign;
+    if (check(find_object("bhvTree", &sign, 0), "um objeto comum")) {
+        const float close[3] = { sign.pos[0], sign.pos[1] + 20.0f, sign.pos[2] + 130.0f };
+        api.place_mario(close);
+        rest(20);
+        face_object(&sign);
+        hold(2, 0);
+        pad.stick_x = pad.stick_y = 0;
+        rest(10);
+        const int health = mario_now.health >> 8;
+        press(0, SM64_EXTRA_PUNCH);
+        hold(30, 0);
+        printf("  energia %d -> %d\n", health, mario_now.health >> 8);
+        check((mario_now.health >> 8) == health - 1, "bater no objeto custa uma fatia");
+    }
+    rules.flags = 0;
+    api.set_rules(&rules);
+}
+
+static int test_modern(bool captures, bool bosses, bool control) {
+    if (!wait_playing(80)) {
+        return 1;
+    }
+    memcpy(spot, mario_now.pos, sizeof(spot));
+    if (control) {
+        test_control();
+    } else if (bosses) {
+        test_bosses();
+    } else if (captures) {
+        test_captures();
+        test_disguises();
+    } else {
+        test_moves();
+    }
+    return 0;
+}
+
 static int test_original_boot(void) {
     SM64LevelInfo info, last = { 0 };
     SM64MarioSnapshot mario;
@@ -922,7 +1652,7 @@ static int test_original_boot(void) {
 
     for (frame = 1; frame <= ORIGINAL_BOOT_MAX_FRAMES && !reached; frame++) {
         /* START passa pelo titulo; A escolhe o arquivo */
-        SM64Input input = { 0, 0, 0 };
+        SM64Input input = { 0, 0, 0, 0 };
         if (frame % 40 < 3) {
             input.buttons = SM64_BUTTON_START;
         } else if (frame % 40 >= 20 && frame % 40 < 23) {
@@ -953,6 +1683,10 @@ int main(int argc, char **argv) {
     const bool warps = argc > 1 && strcmp(argv[1], "--warps") == 0;
     const bool join = argc > 1 && strcmp(argv[1], "--join") == 0;
     const bool rules = argc > 1 && strcmp(argv[1], "--rules") == 0;
+    const bool moves = argc > 1 && strcmp(argv[1], "--moves") == 0;
+    const bool control = argc > 1 && strcmp(argv[1], "--control") == 0;
+    const bool captures = argc > 1 && strcmp(argv[1], "--captures") == 0;
+    const bool bosses = argc > 1 && strcmp(argv[1], "--bosses") == 0;
     const bool original = argc > 1 && strcmp(argv[1], "--original") == 0;
     char save_dir[MAX_PATH];
 
@@ -979,7 +1713,7 @@ int main(int argc, char **argv) {
           "segundo init e recusado, com mensagem");
 
     if ((original ? test_original_boot() : warps ? test_warps() : join ? test_join() : rules ? test_rules()
-         : test_direct_boot()) != 0) {
+         : moves || captures || bosses || control ? test_modern(captures, bosses, control) : test_direct_boot()) != 0) {
         failures++;
     }
 

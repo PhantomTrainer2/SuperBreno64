@@ -57,7 +57,9 @@ var _red_coins := Counter.new(UiStyle.RED_COIN, 48, 36, "%d / 8")
 var _keys := Counter.new(UiStyle.KEY, 48, 36, "× %d")
 var _power := PowerMeter.new()
 var _timer := UiStyle.label("", 56)
+var _run_box := UiStyle.column(-6)
 var _run_time := UiStyle.label("", 48)
+var _run_style := UiStyle.label("", 22, UiStyle.DIM)
 var _crosshair := Crosshair.new()
 var _banner := UiStyle.column(4)
 var _banner_tween: Tween
@@ -103,11 +105,13 @@ func _ready() -> void:
 	root.add_child(UiStyle.fill(_fade))
 
 	root.add_child(_versus)
-	_run_time.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 24)
-	_run_time.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	_run_time.offset_left = MARGIN
-	_run_time.hide()
-	root.add_child(_run_time)
+	_run_box.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 24)
+	_run_box.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_run_box.offset_left = MARGIN
+	_run_box.add_child(_run_style)
+	_run_box.add_child(_run_time)
+	_run_box.hide()
+	root.add_child(_run_box)
 
 	_notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_notice_panel.add_child(_notice)
@@ -148,12 +152,13 @@ func toast(text: String, color := UiStyle.WHITE) -> void:
 
 
 ## O cronometro do modo speedrun, em ticks de 30 Hz; negativo para esconder.
-func show_run_time(ticks: int, finished: bool) -> void:
-	_run_time.visible = ticks >= 0
+func show_run_time(ticks: int, finished: bool, style := "") -> void:
+	_run_box.visible = ticks >= 0
 	if ticks < 0:
 		return
 	var seconds := ticks / 30
 	_run_time.text = "%d:%02d:%02d.%02d" % [seconds / 3600, seconds / 60 % 60, seconds % 60, ticks % 30 * 100 / 30]
+	_run_style.text = style
 	_run_time.modulate = UiStyle.GOLD if finished else Color.WHITE
 
 
@@ -180,6 +185,9 @@ func tick(runtime: SM64Runtime, session: Session, versus: Versus) -> void:
 	_mario = runtime.get_mario()
 	_info = runtime.get_level_info()
 	var ui := runtime.get_ui_state()
+	if versus.is_skipping_dialog(runtime):
+		ui.dialog_id = -1
+	pause.can_leave = not versus.is_playing() or not versus.has_seeker()
 
 	in_menu = ui.menu != SM64Runtime.MENU_NONE or ui.dialog_id >= 0
 	if ui.menu == SM64Runtime.MENU_SAVE:
@@ -221,7 +229,7 @@ func tick(runtime: SM64Runtime, session: Session, versus: Versus) -> void:
 	var place := Vector2i(ui.course, ui.act)
 	if place != _place:
 		_place = place
-		_show_banner(runtime, versus.mode != Versus.Mode.HIDE)
+		_show_banner(runtime, not versus.has_seeker())
 
 
 ## Nome da fase e da estrela, na chegada.

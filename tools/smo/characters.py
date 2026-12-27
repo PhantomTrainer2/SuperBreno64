@@ -81,13 +81,16 @@ MARIO = {
         176, 177, 179, 180, 181, 182, 183, 184, 185, 186, 200, 201, 205, 206]},
     # As citadas em godot_project/scripts/mario_animations.gd
     "anims": [
-        "CarryFront", "CarryFrontThrow", "Damage", "DashBrake", "DashFast", "Fall", "FireRun", "GrabCeilSwing",
-        "GrabCeilWait", "HipDrop", "HipDropLand", "HipDropStart", "Jump", "Jump2", "Jump3", "JumpBack", "JumpBroad",
-        "JumpTurn", "Kick", "KoopaCapPunchL", "KoopaCapPunchR", "Land", "LandJump3", "PoleClimb", "PoleHandStandEnd",
-        "PoleHandStandStart", "PoleHandStandWait", "PoleWait", "Push", "Rolling", "Run",
-        "SlopeSlide", "SpinJumpDownFallL", "SquatEnd", "SquatStart", "SquatWait", "SquatWalk", "SwimSurface",
-        "SwimWait", "Turn", "Wait", "WaitCold", "Walk", "WallCatch", "WallCatchEnd", "WallCatchEndFast", "WallJump",
-        "WallSlideL"
+        "CarryFront", "CarryFrontThrow", "CatchCap", "Damage", "DashBrake", "DashFast", "Fall", "FireRun",
+        "GrabCeilSwing", "GrabCeilWait", "HeadSliding", "HeadSlidingStart", "HipDrop", "HipDropLand", "HipDropStart",
+        "Jump", "Jump2", "Jump3", "JumpBack", "JumpBroad", "JumpCapCatchCommon", "JumpHipDrop", "JumpTurn", "Kick",
+        "KoopaCapPunchL", "KoopaCapPunchR", "Land", "LandJump3", "PoleClimb", "PoleHandStandEnd", "PoleHandStandStart",
+        "PoleHandStandWait", "PoleWait", "Push", "Rolling", "RollingStart", "Run", "SlopeSlide", "SpinCapAirStart",
+        "SpinCapAirStartDoubleDown", "SpinCapAirStartDoubleUp", "SpinCapAirStartLeft", "SpinCapStart",
+        "SpinCapStartDoubleDown", "SpinCapStartDoubleRight", "SpinCapStartDoubleUp", "SpinGroundL",
+        "SpinJumpDownFallL", "SpinJumpL", "SquatEnd", "SquatStart", "SquatWait", "SquatWalk",
+        "SwimSurface", "SwimWait", "Turn", "Wait", "WaitCold", "Walk", "WallCatch", "WallCatchEnd", "WallCatchEndFast",
+        "WallJump", "WallSlideL"
     ],
 }
 

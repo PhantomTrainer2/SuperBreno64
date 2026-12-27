@@ -53,6 +53,17 @@ const LOOKS: Dictionary[Bindings.Action, Vector2] = {
 	Bindings.Action.CAMERA_UP: Vector2(0, 1), Bindings.Action.CAMERA_DOWN: Vector2(0, -1),
 	Bindings.Action.CAMERA_LEFT: Vector2(-1, 0), Bindings.Action.CAMERA_RIGHT: Vector2(1, 0),
 }
+## So do movimento moderno; no classico, esses botoes continuam movendo a camera
+const THROWS: Dictionary[Bindings.Action, int] = {
+	Bindings.Action.CAP_UP: SM64Runtime.EXTRA_THROW_UP, Bindings.Action.CAP_DOWN: SM64Runtime.EXTRA_THROW_DOWN,
+}
+const CLASSIC_THROWS: Dictionary[Bindings.Action, Bindings.Action] = {
+	Bindings.Action.CAP_UP: Bindings.Action.CAMERA_UP, Bindings.Action.CAP_DOWN: Bindings.Action.CAMERA_DOWN,
+}
+const DPAD: Dictionary[JoyButton, Vector2] = {
+	JOY_BUTTON_DPAD_UP: Vector2(0, 1), JOY_BUTTON_DPAD_DOWN: Vector2(0, -1),
+	JOY_BUTTON_DPAD_LEFT: Vector2(-1, 0), JOY_BUTTON_DPAD_RIGHT: Vector2(1, 0),
+}
 const MENU_NAMES: Dictionary[int, Array] = {ACCEPT: ["Enter", "A", "✕"], BACK: ["Esc", "B", "○"]}
 
 ## O ultimo aparelho usado, que decide os nomes na tela
@@ -64,6 +75,10 @@ static var active_pad := -1
 var in_menu := false
 ## O Mario esta olhando em volta: o que move a camera vira a cabeca dele
 var first_person := false
+## SM64Runtime.EXTRA_* do proximo tick, e se o botao de transformar foi apertado agora;
+## quem os atualiza e take_buttons().
+var extra := 0
+var transforming := false
 
 var _focused := true
 var _pads: Dictionary[int, Device] = {}
@@ -92,8 +107,11 @@ static func get_button_name(button: int) -> String:
 			return "Analógico D"
 		if Bindings.keyboard[Bindings.Action.CAMERA_UP] == Bindings.DEFAULT_KEYBOARD[Bindings.Action.CAMERA_UP]:
 			return "Setas"
-	var action: Bindings.Action = BUTTONS.find_key(button)
-	return Bindings.describe(action, for_pad, device == Device.PLAYSTATION).get_slice(" / ", 0)
+	return get_action_name(BUTTONS.find_key(button))
+
+
+static func get_action_name(action: Bindings.Action) -> String:
+	return Bindings.describe(action, device != Device.KEYBOARD, device == Device.PLAYSTATION).get_slice(" / ", 0)
 
 
 ## A marca do controle, pelo nome ou pelo fabricante no GUID.
@@ -209,10 +227,11 @@ func get_stick() -> Vector2:
 		for action in LOOKS:
 			if _is_held(action):
 				stick += LOOKS[action]
+		stick += _get_dpad()
 	if _focused:
 		for pad in _pads:
 			stick += shape_stick(_get_axes(pad, JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y), Settings.stick_deadzone)
-	if first_person and Settings.modern_camera:
+	if first_person and Settings.uses_modern_camera():
 		stick += _get_look() / HEAD_SPEED
 	return stick.limit_length(1.0)
 
@@ -228,7 +247,7 @@ func take_look() -> Vector2:
 func _get_look() -> Vector2:
 	var look := Vector2.ZERO
 	for action in LOOKS:
-		if _is_held(action):
+		if _is_moving_camera(action):
 			look += LOOKS[action] * KEY_LOOK
 	if _focused:
 		for pad in _pads:
@@ -251,14 +270,24 @@ func is_recentering() -> bool:
 func take_buttons() -> int:
 	var buttons := 0
 	for action in BUTTONS:
-		if action in _latched or _is_held(action):
+		if action in _latched or _is_moving_camera(action):
 			buttons |= BUTTONS[action]
+	extra = 0
+	transforming = Bindings.Action.TRANSFORM in _latched and not in_menu
+	if Settings.uses_modern_movement() and not in_menu:
+		for action in THROWS:
+			if action in _latched or _is_held(action):
+				extra |= THROWS[action]
+	else:
+		for action in CLASSIC_THROWS:
+			if action in _latched:
+				buttons |= BUTTONS[CLASSIC_THROWS[action]]
 	if in_menu:
 		for action in LOOKS:
 			buttons &= ~BUTTONS[action]
 		if Input.is_physical_key_pressed(KEY_ENTER) or Input.is_physical_key_pressed(KEY_KP_ENTER):
 			buttons |= SM64Runtime.BUTTON_A
-	elif Settings.modern_camera:
+	elif Settings.uses_modern_camera():
 		# Aqui esses botoes movem a camera moderna, em take_look()
 		for action: Bindings.Action in LOOKS.keys() + [Bindings.Action.CAMERA_CENTER]:
 			buttons &= ~BUTTONS[action]
@@ -268,6 +297,25 @@ func take_buttons() -> int:
 		buttons |= SM64Runtime.BUTTON_C_DOWN if first_person else SM64Runtime.BUTTON_C_UP
 	_latched.clear()
 	return buttons
+
+
+## Se a acao esta apertada, contando os botoes do Cappy que no movimento classico sao da camera.
+func _is_moving_camera(action: Bindings.Action) -> bool:
+	if _is_held(action):
+		return true
+	var other: Variant = CLASSIC_THROWS.find_key(action)
+	return other != null and not Settings.uses_modern_movement() and _is_held(other)
+
+
+## Nos menus o direcional sempre move a selecao, seja qual for o bind dele.
+func _get_dpad() -> Vector2:
+	var stick := Vector2.ZERO
+	if _focused:
+		for pad in _pads:
+			for button in DPAD:
+				if Input.is_joy_button_pressed(pad, button):
+					stick += DPAD[button]
+	return stick
 
 
 func _latch(code: String) -> void:

@@ -1,20 +1,24 @@
 class_name ControlsPage
 extends VBoxContainer
-## Os binds de teclado, mouse e controle, que o jogador muda aqui, e a escolha da camera.
+## Os binds de teclado, mouse e controle, que o jogador muda aqui, e a escolha do movimento e da camera.
 
 signal closed
 
 const CAPTURE_SECONDS := 5.0
 const SPEEDS: Array[float] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
 const BIND_WIDTH := 250.0
+const STYLES: Array[String] = ["Clássica (Mario 64)", "Moderna (Odyssey)"]
 
 var _controls: Controls
+var _movement := OptionRow.new("Movimentação")
 var _camera := OptionRow.new("Câmera")
 var _speed := OptionRow.new("Velocidade da câmera")
 var _invert := OptionRow.new("Inverter vertical")
 var _vibration := OptionRow.new("Vibração")
 var _hint := UiStyle.label("", 24, UiStyle.DIM)
 var _pad_headers: Array[Label] = []
+## As opcoes na ordem de leitura
+var _options: Array[OptionRow] = [_movement, _camera, _vibration, _speed, _invert]
 var _names: Dictionary[Bindings.Action, Label] = {}
 ## [acao, do controle] -> botao
 var _binds: Dictionary[Array, Button] = {}
@@ -37,10 +41,11 @@ func _init(controls: Controls) -> void:
 	options.add_theme_constant_override("h_separation", 24)
 	options.add_theme_constant_override("v_separation", 10)
 	add_child(options)
-	for option: OptionRow in [_camera, _speed, _vibration, _invert]:
+	for option in _options:
 		option.custom_minimum_size.x = 820
 		option.set_title_width(270)
 		options.add_child(option)
+	_movement.picked.connect(func(index: int) -> void: Settings.modern_movement = index == 1; _save())
 	_camera.picked.connect(func(index: int) -> void: Settings.modern_camera = index == 1; _save())
 	_speed.picked.connect(func(index: int) -> void: Settings.camera_speed = SPEEDS[index]; _save())
 	_invert.picked.connect(func(index: int) -> void: Settings.invert_camera = index == 1; _save())
@@ -70,7 +75,8 @@ func _init(controls: Controls) -> void:
 
 
 func focus_first() -> void:
-	_camera.grab_focus()
+	_link_options()
+	(_movement if _movement.focus_mode == Control.FOCUS_ALL else _vibration).grab_focus()
 
 
 func is_capturing() -> bool:
@@ -98,24 +104,33 @@ func capture(event: InputEvent) -> bool:
 
 ## Textos de acordo com as preferencias e o controle ligado.
 func refresh(message := "") -> void:
-	_camera.show_values(["Clássica (Mario 64)", "Moderna (Odyssey)"], int(Settings.modern_camera), true)
+	var free := Settings.locked.is_empty()
+	var modern := Settings.uses_modern_camera()
+	_movement.show_values(STYLES, int(Settings.uses_modern_movement()), free)
+	_camera.show_values(STYLES, int(modern), free)
 	var speeds: Array[String] = []
 	speeds.assign(SPEEDS.map(func(speed: float) -> String: return "%d%%" % roundi(speed * 100)))
 	var nearest := 0
 	for i in SPEEDS.size():
 		if absf(SPEEDS[i] - Settings.camera_speed) < absf(SPEEDS[nearest] - Settings.camera_speed):
 			nearest = i
-	_speed.show_values(speeds, nearest, Settings.modern_camera)
-	_invert.show_values(["Não", "Sim"], int(Settings.invert_camera), Settings.modern_camera)
+	_speed.show_values(speeds, nearest, modern)
+	_invert.show_values(["Não", "Sim"], int(Settings.invert_camera), modern)
 	for option: OptionRow in [_speed, _invert]:
-		option.modulate.a = 1.0 if Settings.modern_camera else 0.4
+		option.modulate.a = 1.0 if modern else 0.4
 	_vibration.show_values(["Desligada", "Ligada"], int(Settings.vibration), true)
+	_link_options()
 	var playstation := _controls.has_playstation()
 	for header in _pad_headers:
 		header.text = "Controle (PlayStation)" if playstation else "Controle (Xbox)"
 	for action in _names:
-		var classic := action == Bindings.Action.CAMERA_CENTER and not Settings.modern_camera
-		_names[action].text = Bindings.CLASSIC_CENTER_NAME if classic else Bindings.NAMES[action]
+		_names[action].text = Bindings.NAMES[action]
+		if action == Bindings.Action.CAMERA_CENTER and not modern:
+			_names[action].text = Bindings.CLASSIC_CENTER_NAME
+		elif action == Bindings.Action.ATTACK and Settings.uses_modern_movement():
+			_names[action].text = Bindings.MODERN_ATTACK_NAME
+		if action in Bindings.CAP_ACTIONS:
+			_names[action].modulate.a = 1.0 if Settings.uses_modern_movement() else 0.4
 	for bind in _binds:
 		var text := Bindings.describe(bind[0], bind[1], playstation)
 		if bind[1] and bind[0] in Bindings.MOVES:
@@ -128,8 +143,22 @@ func refresh(message := "") -> void:
 	elif message != "":
 		_hint.text = message
 	else:
-		_hint.text = "Escolha um bind para trocar.  No controle, o analógico esquerdo anda e o direito move a câmera."
+		_hint.text = "O movimento e a câmera ficam como você escolheu até o fim da speedrun." if not free else "Escolha um bind para trocar.  No controle, o analógico esquerdo anda e o direito move a câmera."
 	_hint.add_theme_color_override("font_color", UiStyle.GOLD if is_capturing() or message != "" else UiStyle.DIM)
+
+
+## Para os lados se troca o valor: baixo e cima passam por todas as opcoes, nas duas colunas.
+func _link_options() -> void:
+	var before: OptionRow = null
+	for option in _options:
+		option.focus_neighbor_top = NodePath()
+		option.focus_neighbor_bottom = NodePath()
+		if option.focus_mode == Control.FOCUS_NONE or not option.is_inside_tree():
+			continue
+		if before != null:
+			option.focus_neighbor_top = option.get_path_to(before)
+			before.focus_neighbor_bottom = before.get_path_to(option)
+		before = option
 
 
 func _process(delta: float) -> void:

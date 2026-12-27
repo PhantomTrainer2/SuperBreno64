@@ -68,6 +68,18 @@ func get_shown_state() -> Dictionary:
 	return _snapshots[0] if _snapshots else {}
 
 
+## O que aparece no lugar dele, para o core desenhar entre os objetos, ou {}.
+func get_puppet(id: int) -> Dictionary:
+	var state := get_shown_state()
+	if not visible or state.is_empty() or state.look.is_empty():
+		return {}
+	var puppet: Dictionary = state.look.duplicate()
+	puppet.id = id
+	puppet.position = position
+	puppet.yaw = atan2(basis.z.x, basis.z.z)
+	return puppet
+
+
 ## A camera deste jogador agora: [Transform3D, fov], ou [].
 func get_camera() -> Array:
 	if _snapshots.is_empty() or not _snapshots[0].get("has_camera", false):
@@ -105,6 +117,7 @@ func animate(delta: float, info: Dictionary) -> void:
 		return
 	var place := from.model_position as Vector3
 	var turn := from.rotation as Quaternion
+	var cap: Dictionary = from.cap
 	if _snapshots.size() > 1:
 		var to := _snapshots[1]
 		var ticks: float = to.tick - from.tick
@@ -112,6 +125,9 @@ func animate(delta: float, info: Dictionary) -> void:
 		if to.valid and to.level_num == from.level_num and to.area_index == from.area_index \
 				and place.distance_to(to.model_position) < MAX_STEP * ticks:
 			place = place.lerp(to.model_position, fraction)
+			if cap and to.cap:
+				cap = cap.duplicate()
+				cap.position = from.cap.position.lerp(to.cap.position, fraction)
 			# Numa virada ele troca de lado de uma vez, e a animacao mostra o giro
 			turn = turn.slerp(to.rotation, fraction) if turn.angle_to(to.rotation) < MAX_TURN * ticks else to.rotation
 	transform = Transform3D(Basis(turn), place)
@@ -119,7 +135,7 @@ func animate(delta: float, info: Dictionary) -> void:
 		# As plaquinhas ficam de pe mesmo com o Mario deitado ou de cabeca para baixo
 		_name.global_position = place + Vector3.UP * NAME_HEIGHT
 		_plate.global_position = _name.global_position
-		mario.animate(delta)
+		mario.animate(delta, cap)
 
 
 ## Segue o relogio de quem envia, acelerando ou freando de leve em vez de saltar.

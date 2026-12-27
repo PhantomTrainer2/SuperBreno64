@@ -46,12 +46,15 @@ void bounce_back_from_attack(struct MarioState *m, u32 interaction);
 #define TOUCH_REACH 100.0f
 #define STOMP_MIN_HEIGHT 70.0f
 #define HIT_COOLDOWN 15
+// Trees and signs have hitboxes of their own; things without one still have a size
+#define CLAMP_RADIUS(radius) ((radius) < 60.0f ? 60.0f : (radius) > 160.0f ? 160.0f : (radius))
 #define FULL_HEALTH 0x880
 #define DEATH_TICKS 75 // from the fatal hit until Mario is taken off the level, before the game restarts it
 
 struct Rival {
     SM64Rival state;
     s32 cooldown;
+    s32 capCooldown;
 };
 
 static SM64Rules sRules = { .star = SM64_STAR_ANY };
@@ -59,6 +62,9 @@ static struct Rival sRivals[SM64_MAX_RIVALS];
 static s32 sRivalCount = 0;
 static SM64Hit sHits[SM64_MAX_RIVALS];
 static s32 sHitCount = 0;
+static s32 sCapHits[SM64_MAX_RIVALS];
+static s32 sCapHitCount = 0;
+static s32 sPenaltyTimer = 0; // until hitting an object may cost health again
 static s32 sDeathTimer = 0;
 static s32 sPendingCap = 0;
 static bool sMoonJump = false;
@@ -98,7 +104,7 @@ static void check_rival(struct Rival *rival) {
     s32 damage = 0;
     if ((sRules.flags & SM64_RULE_TOUCH) && distance < TOUCH_REACH) {
         damage = SM64_FATAL_DAMAGE;
-    } else if ((sRules.flags & SM64_RULE_FIGHT) && distance < MARIO_RADIUS + RIVAL_RADIUS
+    } else if ((sRules.flags & (SM64_RULE_FIGHT | SM64_RULE_HUNT)) && distance < MARIO_RADIUS + RIVAL_RADIUS
                && !(m->action & (ACT_FLAG_INVULNERABLE | ACT_FLAG_INTANGIBLE))) {
         vec3f_copy(&sRivalObject.oPosX, rival->state.pos);
         sRivalObject.hitboxHeight = MARIO_HEIGHT;
@@ -107,7 +113,7 @@ static void check_rival(struct Rival *rival) {
             || ((interaction & INT_HIT_FROM_ABOVE) && above < STOMP_MIN_HEIGHT)) {
             return;
         }
-        damage = get_damage(interaction);
+        damage = sRules.flags & SM64_RULE_HUNT ? SM64_FATAL_DAMAGE : get_damage(interaction);
         bounce_back_from_attack(m, interaction);
         if (interaction & INT_HIT_FROM_ABOVE) {
             bounce_off_object(m, &sRivalObject, 30.0f);
@@ -117,6 +123,70 @@ static void check_rival(struct Rival *rival) {
         rival->cooldown = HIT_COOLDOWN;
         sHits[sHitCount++] = (SM64Hit) { rival->state.id, damage };
     }
+}
+
+/** With SM64_RULE_HUNT, a hit on something that only looks like a player costs health. */
+void rules_check_target(const struct Object *obj) {
+    const s32 slice = 4, waitTicks = 30; // hurtCounter goes down by 1 for each quarter of a slice
+
+    if (!(sRules.flags & SM64_RULE_HUNT) || sPenaltyTimer > 0 || (obj->oInteractType & INTERACT_COIN)
+        || !puppets_can_look_like(obj)) {
+        return;
+    }
+    gMarioState->hurtCounter += slice;
+    sPenaltyTimer = waitTicks;
+    play_sound(SOUND_MARIO_ATTACKED, gMarioObject->header.gfx.cameraToObject);
+}
+
+static void check_wrong_target(struct MarioState *m) {
+    const f32 reach = 30.0f;
+
+    if (sPenaltyTimer > 0) {
+        sPenaltyTimer--;
+        return;
+    }
+    if (sHitCount > 0 || (m->action & (ACT_FLAG_INVULNERABLE | ACT_FLAG_INTANGIBLE))) {
+        return;
+    }
+    for (s32 i = 0; i < OBJECT_POOL_CAPACITY; i++) {
+        struct Object *obj = &gObjectPool[i];
+        if (!(obj->activeFlags & ACTIVE_FLAG_ACTIVE) || (obj->oInteractType & INTERACT_COIN)
+            || !puppets_can_look_like(obj)) {
+            continue;
+        }
+        const f32 radius = CLAMP_RADIUS(obj->hitboxRadius);
+        const f32 dx = obj->oPosX - m->pos[0], dz = obj->oPosZ - m->pos[2];
+        const f32 above = m->pos[1] - obj->oPosY;
+        const f32 distance = MARIO_RADIUS + radius + reach;
+        if (dx * dx + dz * dz > distance * distance || above > MARIO_HEIGHT || above < -MARIO_HEIGHT) {
+            continue;
+        }
+        const u32 interaction = determine_interaction(m, obj);
+        if (interaction == 0 || (interaction & (INT_HIT_FROM_ABOVE | INT_HIT_FROM_BELOW))) {
+            continue;
+        }
+        rules_check_target(obj);
+        return;
+    }
+}
+
+const f32 *rules_get_rival(s32 index, s32 *id) {
+    if (!(sRules.flags & SM64_RULE_CAP_BOUNCE) || is_spectating() || index >= sRivalCount) {
+        return NULL;
+    }
+    *id = sRivals[index].state.id;
+    return sRivals[index].state.pos;
+}
+
+bool rules_cap_hit(s32 id) {
+    for (s32 i = 0; i < sRivalCount; i++) {
+        if (sRivals[i].state.id == id && sRivals[i].capCooldown == 0 && sCapHitCount < SM64_MAX_RIVALS) {
+            sRivals[i].capCooldown = HIT_COOLDOWN;
+            sCapHits[sCapHitCount++] = id;
+            return true;
+        }
+    }
+    return false;
 }
 
 static bool can_cheat(struct MarioState *m) {
@@ -183,7 +253,13 @@ void rules_after_step(void) {
         return;
     }
     for (s32 i = 0; i < sRivalCount; i++) {
+        if (sRivals[i].capCooldown > 0) {
+            sRivals[i].capCooldown--;
+        }
         check_rival(&sRivals[i]);
+    }
+    if (sRules.flags & SM64_RULE_HUNT) {
+        check_wrong_target(gMarioState);
     }
 }
 
@@ -243,10 +319,11 @@ int32_t sm64_bridge_set_rivals(const SM64Rival *rivals, int32_t count) {
         return SM64_BRIDGE_ERR_INVALID_ARG;
     }
     for (s32 i = 0; i < count; i++) {
-        updated[i] = (struct Rival) { rivals[i], 0 };
+        updated[i] = (struct Rival) { rivals[i], 0, 0 };
         for (s32 j = 0; j < sRivalCount; j++) {
             if (sRivals[j].state.id == rivals[i].id) {
                 updated[i].cooldown = sRivals[j].cooldown;
+                updated[i].capCooldown = sRivals[j].capCooldown;
             }
         }
     }
@@ -262,6 +339,16 @@ int32_t sm64_bridge_take_hits(SM64Hit *out_buf, int32_t max_count) {
     const s32 count = sHitCount < max_count ? sHitCount : max_count;
     memcpy(out_buf, sHits, count * sizeof(sHits[0]));
     sHitCount = 0;
+    return count;
+}
+
+int32_t sm64_bridge_take_cap_hits(int32_t *out_ids, int32_t max_count) {
+    if (out_ids == NULL || max_count < 0) {
+        return SM64_BRIDGE_ERR_INVALID_ARG;
+    }
+    const s32 count = sCapHitCount < max_count ? sCapHitCount : max_count;
+    memcpy(out_ids, sCapHits, count * sizeof(sCapHits[0]));
+    sCapHitCount = 0;
     return count;
 }
 

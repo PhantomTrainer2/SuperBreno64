@@ -187,6 +187,20 @@ index b40408b..91a3e1d 100644
  
  #define o gCurrentObject
  
+diff --git a/src/game/behaviors/monty_mole.inc.c b/src/game/behaviors/monty_mole.inc.c
+index 685f5aa..621cf21 100644
+--- a/src/game/behaviors/monty_mole.inc.c
++++ b/src/game/behaviors/monty_mole.inc.c
+@@ -266,6 +266,9 @@ static void monty_mole_act_jump_into_hole(void) {
+  * Become intangible and enter the select hole action.
+  */
+ static void monty_mole_hide_in_hole(void) {
++#ifdef HEADLESS_DLL
++    if (o->oMontyMoleCurrentHole != NULL) // See below
++#endif
+     o->oMontyMoleCurrentHole->oMontyMoleHoleCooldown = 30;
+     o->oAction = MONTY_MOLE_ACT_SELECT_HOLE;
+     o->oVelY = 0.0f;
 diff --git a/src/game/behaviors/sparkle_spawn_star.inc.c b/src/game/behaviors/sparkle_spawn_star.inc.c
 index b660870..c4ad335 100644
 --- a/src/game/behaviors/sparkle_spawn_star.inc.c
@@ -248,7 +262,7 @@ index 9a194a5..44e5873 100644
      o->oStarSpawnDisFromHome = sqrtf(sqr(o->oHomeX - o->oPosX) + sqr(o->oHomeZ - o->oPosZ));
      o->oVelY = (o->oHomeY - o->oPosY) / 30.0f;
 diff --git a/src/game/camera.c b/src/game/camera.c
-index bde0662..4691009 100644
+index bde0662..2b3871d 100644
 --- a/src/game/camera.c
 +++ b/src/game/camera.c
 @@ -29,6 +29,9 @@
@@ -281,6 +295,17 @@ index bde0662..4691009 100644
      zoom_out_if_paused_and_outside(gc);
  }
  
+@@ -8233,7 +8242,9 @@ BAD_RETURN(s32) cutscene_bowser_arena_end(struct Camera *c) {
+     transition_next_state(c, 20);
+     sStatusFlags |= CAM_FLAG_UNUSED_CUTSCENE_ACTIVE;
+     sModeOffsetYaw = sMarioCamState->faceAngle[1] + DEGREES(90);
+-    gSecondCameraFocus->oBowserUnk88 = 2;
++    if (gSecondCameraFocus != NULL) { // Mario may have been moved away from Bowser
++        gSecondCameraFocus->oBowserUnk88 = 2;
++    }
+ }
+ 
+ /**
 diff --git a/src/game/ingame_menu.c b/src/game/ingame_menu.c
 index 7ae9f1e..3fc0560 100644
 --- a/src/game/ingame_menu.c
@@ -309,6 +334,33 @@ index 7ae9f1e..3fc0560 100644
              if (gCourseDoneMenuTimer > 110
                  && (gPlayer3Controller->buttonPressed & A_BUTTON
                   || gPlayer3Controller->buttonPressed & START_BUTTON
+diff --git a/src/game/interaction.c b/src/game/interaction.c
+index 7a9c520..7476e09 100644
+--- a/src/game/interaction.c
++++ b/src/game/interaction.c
+@@ -24,6 +24,10 @@
+ #include "sound_init.h"
+ #include "thread6.h"
+ 
++#ifdef HEADLESS_DLL
++#include "pc/headless/headless_hooks.h"
++#endif
++
+ #define INT_GROUND_POUND_OR_TWIRL (1 << 0) // 0x01
+ #define INT_PUNCH                 (1 << 1) // 0x02
+ #define INT_KICK                  (1 << 2) // 0x04
+@@ -386,6 +390,11 @@ void mario_retrieve_cap(void) {
+ u32 able_to_grab_object(struct MarioState *m, UNUSED struct Object *o) {
+     u32 action = m->action;
+ 
++#ifdef HEADLESS_DLL
++    if (headless_can_pick_up(m)) {
++        return TRUE;
++    }
++#endif
+     if (action == ACT_DIVE_SLIDE || action == ACT_DIVE) {
+         if (!(o->oInteractionSubtype & INT_SUBTYPE_GRABS_MARIO)) {
+             return TRUE;
 diff --git a/src/game/level_update.c b/src/game/level_update.c
 index 72a6a60..04f77c2 100644
 --- a/src/game/level_update.c
@@ -357,6 +409,140 @@ index 72a6a60..04f77c2 100644
  
      // If either initiate_painting_warp or initiate_delayed_warp initiated a
      // warp, change play mode accordingly.
+diff --git a/src/game/mario.c b/src/game/mario.c
+index 5f8e511..6d6829b 100644
+--- a/src/game/mario.c
++++ b/src/game/mario.c
+@@ -39,6 +39,10 @@
+ #include "bettercamera.h"
+ #endif
+ 
++#ifdef HEADLESS_DLL
++#include "pc/headless/headless_hooks.h"
++#endif
++
+ u32 unused80339F10;
+ s8 filler80339F1C[20];
+ 
+@@ -987,6 +991,9 @@ static u32 set_mario_action_cutscene(struct MarioState *m, u32 action, UNUSED u3
+  * specific function if needed.
+  */
+ u32 set_mario_action(struct MarioState *m, u32 action, u32 actionArg) {
++#ifdef HEADLESS_DLL
++    const f32 oldForwardVel = m->forwardVel;
++#endif
+     switch (action & ACT_GROUP_MASK) {
+         case ACT_GROUP_MOVING:
+             action = set_mario_action_moving(m, action, actionArg);
+@@ -1005,6 +1012,9 @@ u32 set_mario_action(struct MarioState *m, u32 action, u32 actionArg) {
+             break;
+     }
+ 
++#ifdef HEADLESS_DLL
++    headless_start_action(m, action, actionArg, oldForwardVel);
++#endif
+     // Resets the sound played flags, meaning Mario can play those sound types again.
+     m->flags &= ~(MARIO_ACTION_SOUND_PLAYED | MARIO_MARIO_SOUND_PLAYED);
+ 
+@@ -1766,10 +1776,18 @@ s32 execute_mario_action(UNUSED struct Object *o) {
+             return 0;
+         }
+ 
++#ifdef HEADLESS_DLL
++        headless_before_actions(gMarioState);
++#endif
+         // The function can loop through many action shifts in one frame,
+         // which can lead to unexpected sub-frame behavior. Could potentially hang
+         // if a loop of actions were found, but there has not been a situation found.
+         while (inLoop) {
++#ifdef HEADLESS_DLL
++            if (headless_execute_action(gMarioState, &inLoop)) {
++                continue;
++            }
++#endif
+             switch (gMarioState->action & ACT_GROUP_MASK) {
+                 case ACT_GROUP_STATIONARY:
+                     inLoop = mario_execute_stationary_action(gMarioState);
+diff --git a/src/game/mario_actions_moving.c b/src/game/mario_actions_moving.c
+index 0ccbccf..742276f 100644
+--- a/src/game/mario_actions_moving.c
++++ b/src/game/mario_actions_moving.c
+@@ -15,6 +15,10 @@
+ #include "pc/configfile.h"
+ #include "pc/cheats.h"
+ 
++#ifdef HEADLESS_DLL
++#include "pc/headless/headless_hooks.h"
++#endif
++
+ struct LandingAction {
+     s16 numFrames;
+     s16 unk02;
+@@ -424,7 +428,12 @@ s32 apply_slope_decel(struct MarioState *m, f32 decelCoef) {
+ s32 update_decelerating_speed(struct MarioState *m) {
+     s32 stopped = FALSE;
+ 
+-    if ((m->forwardVel = approach_f32(m->forwardVel, 0.0f, 1.0f, 1.0f)) == 0.0f) {
++#ifdef HEADLESS_DLL
++    const f32 decel = headless_get_stop_decel();
++#else
++    const f32 decel = 1.0f;
++#endif
++    if ((m->forwardVel = approach_f32(m->forwardVel, 0.0f, decel, decel)) == 0.0f) {
+         stopped = TRUE;
+     }
+ 
+@@ -439,6 +448,11 @@ void update_walking_speed(struct MarioState *m) {
+     f32 maxTargetSpeed;
+     f32 targetSpeed;
+ 
++#ifdef HEADLESS_DLL
++    if (headless_update_walking_speed(m)) {
++        return;
++    }
++#endif
+     if (m->floor != NULL && m->floor->type == SURFACE_SLOW) {
+         maxTargetSpeed = 24.0f;
+     } else {
+@@ -516,6 +530,11 @@ s32 begin_braking_action(struct MarioState *m) {
+         return set_mario_action(m, ACT_STANDING_AGAINST_WALL, 0);
+     }
+ 
++#ifdef HEADLESS_DLL
++    if (headless_skips_braking()) {
++        return set_mario_action(m, ACT_DECELERATING, 0);
++    }
++#endif
+     if (m->forwardVel >= 16.0f && m->floor->normal.y >= 0.17364818f) {
+         return set_mario_action(m, ACT_BRAKING, 0);
+     }
+diff --git a/src/game/mario_step.c b/src/game/mario_step.c
+index ba8315c..56234a5 100644
+--- a/src/game/mario_step.c
++++ b/src/game/mario_step.c
+@@ -9,6 +9,10 @@
+ #include "interaction.h"
+ #include "mario_step.h"
+ 
++#ifdef HEADLESS_DLL
++#include "pc/headless/headless_hooks.h"
++#endif
++
+ static s16 sMovingSandSpeeds[] = { 12, 8, 4, 0 };
+ 
+ struct Surface gWaterSurfacePseudoFloor = {
+@@ -533,6 +537,11 @@ u32 should_strengthen_gravity_for_jump_ascent(struct MarioState *m) {
+ }
+ 
+ void apply_gravity(struct MarioState *m) {
++#ifdef HEADLESS_DLL
++    if (headless_apply_gravity(m)) {
++        return;
++    }
++#endif
+     if (m->action == ACT_TWIRLING && m->vel[1] < 0.0f) {
+         apply_twirl_gravity(m);
+     } else if (m->action == ACT_SHOT_FROM_CANNON) {
 diff --git a/src/game/moving_texture.c b/src/game/moving_texture.c
 index 4946508..517ef6d 100644
 --- a/src/game/moving_texture.c

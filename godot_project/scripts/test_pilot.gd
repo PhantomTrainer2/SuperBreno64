@@ -8,6 +8,8 @@ const ARRIVAL_DISTANCE := 1.2
 var main: Main
 ## Pula de tempos em tempos enquanto anda.
 var jumping := false
+## Falso para conferir que o jogo nao depende de ninguem fechar um dialogo.
+var closing_dialogs := true
 ## Botoes extras para o proximo tick.
 var press := 0
 
@@ -19,7 +21,7 @@ func get_input(runtime: SM64Runtime) -> Dictionary:
 	_tick += 1
 	var buttons := press
 	press = 0
-	if runtime.get_ui_state().dialog_id >= 0:
+	if closing_dialogs and runtime.get_ui_state().dialog_id >= 0:
 		return {stick = Vector2.ZERO, buttons = SM64Runtime.BUTTON_A if _tick % 12 == 0 else 0}
 	if not runtime.has_mario() or _target == Vector2.INF:
 		return {stick = Vector2.ZERO, buttons = buttons}

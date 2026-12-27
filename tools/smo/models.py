@@ -41,6 +41,9 @@ MODELS = {
                       "materials": {"Stone00_AT": {"normal": False, "roughness": 0.8},
                                     "BrickWindow01_SR": {"normal": False, "roughness": 0.8},
                                     "GlassWindow00": {"normal": False, "roughness": 0.12, "tint": (0.2, 0.28, 0.45)}}},
+    # Os olhos do Cappy, que o jogo poe no bone do Mario
+    "cappy_eyes": {"archive": "CapManHeroEyes", "hide": "EyeClose|EyeHalf", "size": 256,
+                   "materials": {"EyePupilLeftMT": {"alpha": True}, "EyePupilRightMT": {"alpha": True}}},
     "koopa_shell": {"archive": "NokonokoShell", "size": 256},
     "chomp_chain": {"archive": "WanwanChain", "size": 256},
     "chomp_post": {"archive": "WanwanPile", "size": 256},

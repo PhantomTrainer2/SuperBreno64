@@ -21,11 +21,15 @@ func run(test: Node) -> void:
 	for suffix: String in ["", "_old", "_speedrun"]:
 		Main._erase_save(_main.save_dir + suffix)
 	await _test.wait(0.5)
-	await _check_new_game()
-	await _check_exit_course()
-	await _check_save_and_quit()
-	await _check_replace_save()
-	await _check_speedrun()
+	# --only=game,speedrun roda so essas partes
+	var only: String = _test.get_option("only", "game,speedrun")
+	if "game" in only:
+		await _check_new_game()
+		await _check_exit_course()
+		await _check_save_and_quit()
+		await _check_replace_save()
+	if "speedrun" in only:
+		await _check_speedrun()
 
 
 func _check_new_game() -> void:
@@ -127,8 +131,22 @@ func _check_speedrun() -> void:
 	await _tap(JOY_BUTTON_DPAD_RIGHT)
 	_test.check(_focused() == "Modo Speedrun", "botao do modo speedrun")
 	await _tap(JOY_BUTTON_A)
+	_test.check(_main.menu.page == StartMenu.Page.SPEEDRUN and not _runtime.is_running(), "pergunta o movimento e a camera")
+	await _tap(JOY_BUTTON_DPAD_RIGHT)
+	await _tap(JOY_BUTTON_DPAD_DOWN)
+	await _tap(JOY_BUTTON_DPAD_RIGHT)
+	await _tap(JOY_BUTTON_DPAD_LEFT)
+	await _shoot("speedrun_choice")
+	await _tap(JOY_BUTTON_DPAD_DOWN)
+	_test.check(_focused() == "Começar", "e comeca: %s" % _focused())
+	await _tap(JOY_BUTTON_A)
 	await _test.wait(3.0)
-	_test.check(_main.hud._run_time.visible and _main._run_ticks > 60 and _runtime.get_ui_state().stars == 0, "cronometro correndo: %s" % _main.hud._run_time.text)
+	_test.check(Settings.uses_modern_movement() and not Settings.uses_modern_camera() and not Settings.modern_movement, "movimento moderno e camera classica, so na corrida")
+	Settings.modern_camera = true
+	_test.check(not Settings.uses_modern_camera(), "travados ate o fim")
+	Settings.modern_camera = false
+	_test.check(_main.hud._run_style.text == "Movimento moderno · Câmera clássica", "escrito na tela: %s" % _main.hud._run_style.text)
+	_test.check(_main.hud._run_box.visible and _main._run_ticks > 60 and _runtime.get_ui_state().stars == 0, "cronometro correndo: %s" % _main.hud._run_time.text)
 	_test.check(not _main.can_debug(), "sem Debug no speedrun")
 	await _shoot("speedrun")
 	await _collect_star()
@@ -147,10 +165,11 @@ func _check_speedrun() -> void:
 	var ticks := _main._run_ticks
 	_main.start_core()
 	await _test.wait(1.0)
-	_test.check(_main._run_ticks < ticks and _runtime.get_ui_state().stars == 0, "F5 recomeca do zero")
+	_test.check(_main._run_ticks < ticks and _runtime.get_ui_state().stars == 0 and Settings.locked == [true, false], "F5 recomeca do zero, com as mesmas escolhas")
 	_main.quit_to_menu()
 	await _test.wait(0.5)
-	_test.check(not _main.hud._run_time.visible and not _main._speedrun, "o cronometro some com o modo")
+	_test.check(Settings.locked.is_empty(), "e destrava ao sair")
+	_test.check(not _main.hud._run_box.visible and not _main._speedrun, "o cronometro some com o modo")
 
 
 func _enter_fortress() -> bool:

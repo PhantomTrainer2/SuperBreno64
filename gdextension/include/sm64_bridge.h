@@ -23,7 +23,7 @@
 # define SM64_BRIDGE_API
 #endif
 
-#define SM64_BRIDGE_API_VERSION 9
+#define SM64_BRIDGE_API_VERSION 10
 
 #ifdef __cplusplus
 extern "C" {
@@ -87,12 +87,20 @@ enum {
     SM64_BUTTON_C_RIGHT = 0x0001
 };
 
+/* Botoes que o N64 nao tem */
+enum {
+    SM64_EXTRA_THROW_UP   = 1 << 0, /* movimento moderno: joga o Cappy para cima */
+    SM64_EXTRA_THROW_DOWN = 1 << 1, /* e rente ao chao */
+    SM64_EXTRA_PUNCH      = 1 << 2  /* o soco do SM64, tambem no movimento moderno */
+};
+
 typedef struct SM64Input {
     /* Valores crus do analogico do N64, limitados a [-80, 80]. O jogo aplica a
      * propria zona morta (8). +X = direita, +Y = para frente. */
     int8_t stick_x;
     int8_t stick_y;
     uint16_t buttons; /* SM64_BUTTON_* */
+    uint16_t extra;   /* SM64_EXTRA_* */
 } SM64Input;
 
 /* O input vale para todos os passos seguintes, ate ser trocado. */
@@ -130,6 +138,50 @@ typedef struct SM64MarioSnapshot {
 
 /* ERR_NOT_AVAILABLE (e *out zerado) quando nao ha Mario na cena. */
 SM64_BRIDGE_API int32_t sm64_bridge_get_mario_state(SM64MarioSnapshot *out);
+
+/* ---- Movimento --------------------------------------------------------- */
+
+enum {
+    SM64_MOVEMENT_CLASSIC = 0, /* o do SM64, sem nenhuma mudanca */
+    SM64_MOVEMENT_MODERN  = 1  /* no estilo do Odyssey: Cappy, rolamento, pulos novos e capturas */
+};
+
+/* Vale ate ser trocado. O padrao e o classico. */
+SM64_BRIDGE_API int32_t sm64_bridge_set_movement(int32_t mode);
+
+/* Acoes que o SM64 nao tem, em SM64MarioSnapshot.action */
+#define SM64_ACT_CAP_THROW         0x0000044C
+#define SM64_ACT_ROLLING           0x0080844D
+#define SM64_ACT_GROUND_SPIN       0x0000044E
+#define SM64_ACT_CAP_REEL          0x0000144F /* puxado pelo Cappy ate o que ele pegou */
+#define SM64_ACT_CAPTURED          0x0000045B
+#define SM64_ACT_CAP_THROW_AIR     0x01000890
+#define SM64_ACT_CAP_BOUNCE        0x01000891 /* o pulo em cima do Cappy */
+#define SM64_ACT_GROUND_POUND_JUMP 0x01000892
+#define SM64_ACT_SPIN_JUMP         0x01000893
+#define SM64_ACT_WALL_SLIDE        0x00000895
+#define SM64_ACT_ROLL_AIR          0x01808896
+#define SM64_ACT_CAPTURED_AIR      0x000008B9
+
+enum {
+    SM64_CAP_WORN      = 0, /* na cabeca do Mario */
+    SM64_CAP_FLYING    = 1,
+    SM64_CAP_WAITING   = 2, /* girando parado no ar */
+    SM64_CAP_RETURNING = 3,
+    SM64_CAP_ON_ENEMY  = 4  /* na cabeca do inimigo capturado */
+};
+
+enum { SM64_THROW_FORWARD = 0, SM64_THROW_UP = 1, SM64_THROW_DOWN = 2, SM64_THROW_SPIN = 3 };
+
+typedef struct SM64CapSnapshot {
+    int32_t state;      /* SM64_CAP_* */
+    int32_t throw_kind; /* SM64_THROW_* */
+    float pos[3];
+    int16_t yaw;
+    int16_t reserved;
+} SM64CapSnapshot;
+
+SM64_BRIDGE_API int32_t sm64_bridge_get_cap_state(SM64CapSnapshot *out);
 
 /* ---- Camera ------------------------------------------------------------ */
 
@@ -190,6 +242,38 @@ SM64_BRIDGE_API int32_t sm64_bridge_get_objects(SM64ObjectSnapshot *out_buf, int
 
 /* Nome do behavior (ex.: "bhvMario"), ou NULL se o hash nao existir. */
 SM64_BRIDGE_API const char *sm64_bridge_get_behavior_name(uint32_t behavior_hash);
+
+/* A aparencia de um objeto do jogo, para outro jogador ou um disfarce usarem */
+typedef struct SM64Look {
+    int32_t kind;           /* indice na lista fixa do core; -1 = nenhuma */
+    float scale;
+    float height;           /* acima dos pes de quem a usa */
+    int16_t pitch;
+    int16_t anim_id;        /* -1 = sem animacao */
+} SM64Look;
+
+#define SM64_MAX_PUPPETS 9
+#define SM64_PUPPET_SELF 0
+
+/* Um objeto que so aparece: ninguem o toca, e ele fica onde o programa mandar. */
+typedef struct SM64Puppet {
+    int32_t id;             /* SM64_PUPPET_SELF: acompanha o Mario deste jogo, que some */
+    SM64Look look;
+    float pos[3];
+    int16_t yaw;
+    int16_t reserved;
+} SM64Puppet;
+
+/* A lista inteira dos que devem aparecer; vale ate ser trocada. Aparencias cujo modelo
+ * a fase nao tem sao ignoradas. */
+SM64_BRIDGE_API int32_t sm64_bridge_set_puppets(const SM64Puppet *puppets, int32_t count);
+
+/* A aparencia do objeto mais perto do Mario. ERR_NOT_AVAILABLE se nenhum da lista
+ * estiver a menos de max_distance. */
+SM64_BRIDGE_API int32_t sm64_bridge_find_look(float max_distance, SM64Look *out);
+
+/* A do inimigo que o Mario controla. ERR_NOT_AVAILABLE sem captura. */
+SM64_BRIDGE_API int32_t sm64_bridge_get_capture(SM64Look *out);
 
 enum {
     SM64_WATER_NORMAL = 0,
@@ -340,7 +424,10 @@ enum SM64RuleFlags {
     SM64_RULE_TOUCH = 1 << 1,    /* encostar em outro jogador e um golpe fatal */
     SM64_RULE_SAFE = 1 << 2,     /* nada machuca o Mario */
     SM64_RULE_SPECTATE = 1 << 3, /* o Mario sai de cena */
-    SM64_RULE_SKIP_SAVE = 1 << 4 /* depois de uma estrela, continua sem salvar e sem perguntar */
+    SM64_RULE_SKIP_SAVE = 1 << 4, /* depois de uma estrela, continua sem salvar e sem perguntar */
+    SM64_RULE_HUNT = 1 << 5,     /* o golpe em outro jogador e fatal; em um objeto, custa
+                                  * uma fatia de energia a quem bateu */
+    SM64_RULE_CAP_BOUNCE = 1 << 6 /* o Cappy acerta os outros jogadores, que pulam */
 };
 
 typedef struct SM64Rules {
@@ -372,6 +459,12 @@ SM64_BRIDGE_API int32_t sm64_bridge_take_hits(SM64Hit *out_buf, int32_t max_coun
 /* Um golpe de outro jogador, vindo de from. Dano, empurrao e protecao depois do golpe
  * sao os do jogo. Devolve 1 se machucou, 0 se o Mario estava protegido. */
 SM64_BRIDGE_API int32_t sm64_bridge_receive_hit(const float from[3], int32_t damage);
+
+/* Os jogadores que o Cappy acertou desde a ultima chamada, com SM64_RULE_CAP_BOUNCE. */
+SM64_BRIDGE_API int32_t sm64_bridge_take_cap_hits(int32_t *out_ids, int32_t max_count);
+
+/* O Cappy de outro jogador acertou este: um pulo, sem dano. Devolve 1 se pulou. */
+SM64_BRIDGE_API int32_t sm64_bridge_receive_cap(void);
 
 /* ---- Trapacas do menu Debug --------------------------------------------- */
 

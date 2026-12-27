@@ -45,6 +45,10 @@ var retro := false:
 
 var _shadow := BlobShadow.new()
 var _wings := CapWings.new()
+var _cappy := CappyView.new()
+## Onde o Cappy esta neste tick, ou {} na cabeca, e o que aparece no lugar do Mario
+var _cap := {}
+var _look := {}
 var _player: AnimationPlayer
 var _tree: AnimationTree
 var _transition: AnimationNodeTransition
@@ -79,6 +83,7 @@ static var _scene: PackedScene
 func _ready() -> void:
 	_shadow.top_level = true
 	add_child(_shadow)
+	add_child(_cappy)
 	if not ResourceLoader.exists(GameFiles.model("mario")):
 		push_warning("o modelo do Mario nao existe; rode tools/convert_smo_assets.ps1")
 		return
@@ -111,6 +116,10 @@ func get_clip() -> StringName:
 	return _clip
 
 
+func get_clip_time() -> float:
+	return _clip_time
+
+
 ## Le o estado do tick atual.
 func tick(mario: Dictionary) -> void:
 	_shadow.tick(mario)
@@ -119,15 +128,28 @@ func tick(mario: Dictionary) -> void:
 	_action = mario.action
 	_speed = absf(mario.forward_velocity)
 	_invincible = mario.invincibility_timer
-	if _flags != mario.flags:
+	var returned: bool = not _cap.is_empty() and mario.get("cap", {}).is_empty()
+	var is_capped := _cap.is_empty()
+	_cap = mario.get("cap", {})
+	_look = mario.get("look", {})
+	_shadow.visible = _look.is_empty()
+	if _flags != mario.flags or is_capped != _cap.is_empty():
 		_flags = mario.flags
 		_update_outfit()
 		_update_cap()
 	retro = mario.get("retro", retro)
 
-	var entry := MarioAnimations.find(mario.action, mario.anim_id)
+	var entry := MarioAnimations.find(mario.action, mario.anim_id, mario.get("modern", false), mario.get("throw", 0))
+	var rolling: bool = entry.get("rolling", false)
+	if rolling and _clip == &"Rolling":
+		entry = _entry # Pousou rolando: continua, sem se encolher de novo
+	if returned and entry.clip == &"Wait":
+		_start_special(MarioAnimations.CATCH)
+	if entry.clip == &"Fall" and _entry_time < _entry.get("linger", 0.0) \
+			or _entry == MarioAnimations.CATCH and entry.clip == &"Wait":
+		return
 	# O SM64 pode recomecar a mesma animacao, como em dois golpes seguidos
-	var again: bool = mario.anim_id == _anim_id and mario.anim_frame < _anim_frame - 1 and not _loops(entry.clip)
+	var again: bool = mario.anim_id == _anim_id and mario.anim_frame < _anim_frame - 1 and not _loops(entry.clip) and not rolling
 	_anim_id = mario.anim_id
 	_anim_frame = mario.anim_frame
 	if entry != _entry or again:
@@ -137,13 +159,23 @@ func tick(mario: Dictionary) -> void:
 		_play(entry.clip, entry.get("fade", MarioAnimations.DEFAULT_FADE), entry.get("speed", 1.0), again)
 
 
-func animate(delta: float) -> void:
+## Uma animacao que nao vem do estado do Mario, mas do que acabou de acontecer.
+func _start_special(entry: Dictionary) -> void:
+	_entry = entry
+	_entry_time = 0.0
+	_finished = false
+	_play(entry.clip, entry.fade, 1.0, true)
+
+
+## cap: onde o Cappy esta neste quadro
+func animate(delta: float, cap := {}) -> void:
 	_shadow.follow(global_position)
 	if model == null:
 		return
 	_entry_time += delta
+	_cappy.update(cap if not cap.is_empty() else _cap, _meshes[&"Cap"], delta)
 	# Pisca enquanto esta invencivel, como no jogo
-	model.visible = _invincible < BLINK_FROM or Engine.get_process_frames() / 4 % 2 == 0
+	model.visible = _look.is_empty() and (_invincible < BLINK_FROM or Engine.get_process_frames() / 4 % 2 == 0)
 
 	_clip_time += delta * _entry.get("speed", 1.0)
 	if not _finished and not _loops(_clip) and _clip_time > _get_length(_clip) - MarioAnimations.NEXT_FADE * 0.5:
@@ -161,6 +193,8 @@ func animate(delta: float) -> void:
 	_carry = move_toward(_carry, 1.0 if _entry.get("carry", false) else 0.0, delta * 8.0)
 	_tree["parameters/carry/blend_amount"] = _carry
 	_update_move(_speed)
+	if _entry.get("rolling", false):
+		_tree["parameters/speed/scale"] = MarioAnimations.get_roll_rate(_speed)
 	_wings.animate(delta, _action == ACTION_FLYING)
 	_blink_timer -= delta
 	if _blink_timer < -BLINK_SECONDS:
@@ -217,7 +251,7 @@ func _build_tree() -> void:
 	root.connect_node(&"carry", 1, &"carry_pose")
 	_transition.set_input_name(0, String(MarioAnimations.MOVE))
 	root.connect_node(&"state", 0, &"carry")
-	for table: Dictionary in [MarioAnimations.BY_ACTION, MarioAnimations.BY_ANIM]:
+	for table: Dictionary in [MarioAnimations.BY_ACTION, MarioAnimations.MODERN, MarioAnimations.BY_ANIM]:
 		for entry: Variant in table.values():
 			if entry is Dictionary and entry.get("loop", false) and _player.has_animation(entry.clip):
 				_player.get_animation(entry.clip).loop_mode = Animation.LOOP_LINEAR
@@ -357,7 +391,7 @@ func _update_eyes(closed: bool) -> void:
 
 
 func _update_cap() -> void:
-	var on_head := _flags & FLAG_CAP_ON_HEAD != 0
+	var on_head := _flags & FLAG_CAP_ON_HEAD != 0 and _cap.is_empty()
 	var bare := not on_head or _flags & FLAG_VANISH_CAP != 0
 	_show(&"Cap", not bare)
 	_show(&"Hair", not bare)

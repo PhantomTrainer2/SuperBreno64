@@ -135,7 +135,7 @@ func _check_arrival() -> void:
 		friend.setup("Amigo", color)
 		var spent := (Time.get_ticks_usec() - start) / 1000.0
 		var info := _main.runtime.get_level_info()
-		var state := PlayerState.decode(PlayerState.encode(_main.runtime, 1))
+		var state := PlayerState.decode(PlayerState.encode(PlayerState.read(_main.runtime, {}), _main.runtime, 1))
 		state.model_position += Vector3(color * 1.5 - 3.0, 0.0, -1.5)
 		friend.add_state(state)
 		for i in 60:

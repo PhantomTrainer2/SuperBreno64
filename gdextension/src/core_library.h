@@ -35,6 +35,13 @@
 	X(set_rivals)              \
 	X(take_hits)               \
 	X(receive_hit)             \
+	X(take_cap_hits)           \
+	X(receive_cap)             \
+	X(set_movement)            \
+	X(get_cap_state)           \
+	X(get_capture)             \
+	X(find_look)               \
+	X(set_puppets)             \
 	X(give_cap)                \
 	X(set_moon_jump)           \
 	X(warp)                    \

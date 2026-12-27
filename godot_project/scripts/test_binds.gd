@@ -32,8 +32,8 @@ func _check_konami() -> void:
 	_test.check(_main.mario.retro and _main.mario._outfit[0] == PlayerColors.RETRO_MODEL, "Konami code veste o Mario 64")
 	await _test.wait(1.0)
 	await _shoot("retro")
-	var state := PlayerState.decode(PlayerState.encode(_runtime, 1, _main.mario.retro))
-	_test.check(state.retro and not PlayerState.decode(PlayerState.encode(_runtime, 1)).retro, "o traje vai para os amigos")
+	var state := PlayerState.decode(PlayerState.encode(PlayerState.read(_runtime, {}), _runtime, 1, _main.mario.retro))
+	_test.check(state.retro and not PlayerState.decode(PlayerState.encode(PlayerState.read(_runtime, {}), _runtime, 1)).retro, "o traje vai para os amigos")
 	for last: JoyButton in [JOY_BUTTON_X, JOY_BUTTON_B]:
 		var before := _main.mario.retro
 		for button: JoyButton in [JOY_BUTTON_DPAD_UP, JOY_BUTTON_DPAD_UP, JOY_BUTTON_DPAD_DOWN, JOY_BUTTON_DPAD_DOWN, JOY_BUTTON_DPAD_LEFT,
@@ -102,7 +102,7 @@ func _check_binds() -> void:
 	var attack := [Bindings.Action.ATTACK, true]
 	await _click(page._binds[attack])
 	await _press(JOY_BUTTON_RIGHT_SHOULDER)
-	_test.check(Bindings.pad[Bindings.Action.ATTACK] == ["pad:10"] and "pad:10" not in Bindings.pad[Bindings.Action.CROUCH], "RB ataca, e deixa de agachar")
+	_test.check(Bindings.pad[Bindings.Action.ATTACK] == ["pad:10"] and "pad:10" not in Bindings.pad[Bindings.Action.TRANSFORM], "RB ataca, e deixa de transformar")
 	await _click(page._binds[[Bindings.Action.PAUSE, true]])
 	await _press(JOY_BUTTON_BACK)
 	await _shoot("changed")
@@ -135,6 +135,12 @@ func _check_binds() -> void:
 	page = pause._controls_page
 	if not _test.check(page != null, "o controle abre os binds"):
 		return
+	await _press(JOY_BUTTON_DPAD_RIGHT)
+	_test.check(Settings.modern_movement, "a movimentacao moderna liga aqui")
+	await _shoot("movement")
+	await _press(JOY_BUTTON_DPAD_RIGHT)
+	_test.check(not Settings.modern_movement, "e desliga")
+	await _press(JOY_BUTTON_DPAD_DOWN)
 	await _press(JOY_BUTTON_DPAD_RIGHT)
 	_test.check(Settings.modern_camera, "a camera moderna liga aqui")
 	await _shoot("modern")

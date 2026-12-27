@@ -257,6 +257,7 @@ static void step_game(void) {
     apply_join();
     apply_placement();
     rules_before_step();
+    puppets_before_step();
     const f32 master = (f32) configMasterVolume / 127.0f;
     set_sequence_player_volume(SEQ_PLAYER_LEVEL, (f32) configMusicVolume / 127.0f * master);
     set_sequence_player_volume(SEQ_PLAYER_SFX, (f32) configSfxVolume / 127.0f * master);
@@ -264,6 +265,8 @@ static void step_game(void) {
 
     game_loop_one_iteration();
     rules_after_step();
+    cappy_update();
+    puppets_follow_mario();
     thread6_rumble_loop(NULL);
     produce_audio();
 }
@@ -345,6 +348,7 @@ int32_t sm64_bridge_set_input(const SM64Input *input) {
     s8 x = input->stick_x > 80 ? 80 : input->stick_x < -80 ? -80 : input->stick_x;
     s8 y = input->stick_y > 80 ? 80 : input->stick_y < -80 ? -80 : input->stick_y;
     headless_set_pad(x, y, input->buttons);
+    modern_moves_set_extra(input->extra);
     return SM64_BRIDGE_OK;
 }
 
@@ -427,7 +431,8 @@ int32_t sm64_bridge_get_mario_state(SM64MarioSnapshot *out) {
     memcpy(out->gfx_angle, gfx->angle, sizeof(out->gfx_angle));
 
     memcpy(out->up, sMarioUp, sizeof(out->up));
-    out->visible = (gfx->node.flags & GRAPH_RENDER_ACTIVE) != 0;
+    out->visible = (gfx->node.flags & GRAPH_RENDER_ACTIVE) != 0 && !captures_hide_mario()
+                   && !puppets_hide_mario();
 
     // Same query the game makes to place Mario's shadow
     struct FloorGeometry *floor = NULL;
@@ -666,7 +671,7 @@ int32_t sm64_bridge_get_objects(SM64ObjectSnapshot *out_buf, int32_t max_count) 
             SM64ObjectSnapshot *out = &out_buf[count];
             memset(out, 0, sizeof(*out));
             out->id = i;
-            out->behavior_hash = behavior_hash(obj->behavior);
+            out->behavior_hash = behavior_hash(puppets_get_behavior(obj));
             memcpy(out->pos, gfx->pos, sizeof(out->pos));
             memcpy(out->rot, gfx->angle, sizeof(out->rot));
             memcpy(out->scale, gfx->scale, sizeof(out->scale));

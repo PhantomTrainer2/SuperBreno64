@@ -1,6 +1,6 @@
 extends Node
 ## Validacao automatica, usada por tools/run_godot_test.ps1:
-##   godot --path godot_project -- --test [--scenario=garden|tour|restart|controls|showcase|moves|levels|doors|actions|hud|menu|solo|mp|versus|binds|caps|camera|update|poses] [--shot=arquivo.png]
+##   godot --path godot_project -- --test [--scenario=garden|tour|restart|controls|showcase|moves|levels|doors|actions|hud|menu|solo|mp|versus|binds|caps|camera|update|poses|modern] [--shot=arquivo.png]
 ## Imprime as metricas, salva uma captura e sai com 0 se tudo passar.
 
 const WARMUP_SECONDS := 2.0
@@ -60,7 +60,7 @@ func _ready() -> void:
 	await get_tree().process_frame
 	match scenario:
 		"garden": await _run_garden()
-		"tour", "showcase", "moves", "levels", "doors", "actions", "hud", "menu", "solo", "mp", "versus", "binds", "caps", "camera", "debug", "security", "poses", "update":
+		"tour", "showcase", "moves", "levels", "doors", "actions", "hud", "menu", "solo", "mp", "versus", "binds", "caps", "camera", "debug", "modern", "security", "poses", "update":
 			await _run_script("test_%s.gd" % scenario)
 		"restart": await _run_restart()
 		"controls": await _run_controls()

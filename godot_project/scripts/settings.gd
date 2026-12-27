@@ -11,12 +11,25 @@ static var color := PlayerColors.RED
 static var vibration := true
 ## A camera que gira livre em volta do Mario, no lugar da do SM64
 static var modern_camera := false
+## O movimento no estilo do Odyssey, com o Cappy, no lugar do do SM64
+static var modern_movement := false
 static var camera_speed := 1.0
 static var invert_camera := false
 ## Zona morta radial dos analogicos; so muda editando o arquivo.
 static var stick_deadzone := 0.15
+## Na speedrun valem o movimento e a camera escolhidos na largada, ate ela acabar:
+## [movimento moderno, camera moderna], ou vazio
+static var locked: Array[bool] = []
 ## Os testes nao mexem nas preferencias de quem joga.
 static var persistent := true
+
+
+static func uses_modern_movement() -> bool:
+	return locked[0] if locked else modern_movement
+
+
+static func uses_modern_camera() -> bool:
+	return locked[1] if locked else modern_camera
 
 
 static func load_file() -> void:
@@ -29,6 +42,7 @@ static func load_file() -> void:
 	color = clampi(int(file.get_value(SECTION, "color", color)), 0, PlayerColors.COUNT - 1)
 	vibration = bool(file.get_value(SECTION, "vibration", vibration))
 	modern_camera = bool(file.get_value(SECTION, "modern_camera", modern_camera))
+	modern_movement = bool(file.get_value(SECTION, "modern_movement", modern_movement))
 	camera_speed = clampf(float(file.get_value(SECTION, "camera_speed", camera_speed)), 0.1, 5.0)
 	invert_camera = bool(file.get_value(SECTION, "invert_camera", invert_camera))
 	Bindings.load_from(file)
@@ -41,7 +55,7 @@ static func save_file() -> void:
 	var file := ConfigFile.new()
 	for entry: Array in [["nickname", nickname], ["address", address], ["port", port], ["color", color],
 			["vibration", vibration], ["stick_deadzone", stick_deadzone],
-			["modern_camera", modern_camera], ["camera_speed", camera_speed], ["invert_camera", invert_camera]]:
+			["modern_camera", modern_camera], ["modern_movement", modern_movement], ["camera_speed", camera_speed], ["invert_camera", invert_camera]]:
 		file.set_value(SECTION, entry[0], entry[1])
 	Bindings.save_to(file)
 	file.save(PATH)

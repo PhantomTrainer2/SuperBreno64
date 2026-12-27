@@ -30,6 +30,8 @@ var moon_jump := false
 var players: Dictionary = {}
 ## O host pode encerrar a partida e levar todos ao lobby
 var can_end := false
+## No esconde-esconde ninguem sai da fase
+var can_leave := true
 
 var controls: Controls
 
@@ -187,15 +189,16 @@ func _build_course(runtime: SM64Runtime, ui: Dictionary) -> void:
 	_content.add_child(UiStyle.spacer(8))
 	var list := _list()
 	_add_button(list, "Continuar", resume_chosen.emit.bind(false))
-	_add_button(list, "Sair da fase", resume_chosen.emit.bind(true))
-	if ui.option_count == 0:
+	if can_leave:
+		_add_button(list, "Sair da fase", resume_chosen.emit.bind(true))
+	if can_leave and ui.option_count == 0:
 		# A regra e do jogo: so sai quem esta parado
 		_buttons[-1].disabled = true
 		_buttons[-1].focus_mode = Control.FOCUS_NONE
 		var reason := UiStyle.label("Para sair da fase, pare o Mario no chão antes de pausar.", 22, UiStyle.DIM)
 		reason.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		list.add_child(reason)
-	if ui.option_count >= 3 and not Settings.modern_camera:
+	if ui.option_count >= 3 and not Settings.uses_modern_camera():
 		var option: int = ui.camera_option
 		_add_button(list, "Botão da câmera: %s" % ["Mario", "Parada"][clampi(option - 1, 0, 1)], camera_chosen.emit.bind(3 - option), "camera")
 	_add_program_buttons(list)

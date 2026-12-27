@@ -23,7 +23,7 @@ signal ended(reason: String)
 enum Role { NONE, HOST, CLIENT }
 
 ## Muda sempre que as mensagens abaixo mudarem.
-const PROTOCOL := 5
+const PROTOCOL := 6
 const MAX_PLAYERS := 4
 const DEFAULT_PORT := 27015
 const HOST_ID := 1
@@ -510,11 +510,11 @@ func set_playing(ids: Array[int]) -> void:
 
 # Estado dos jogadores, a cada tick
 
-func send_state(runtime: SM64Runtime, retro := false) -> void:
+func send_state(mario: Dictionary, runtime: SM64Runtime, retro := false) -> void:
 	if not is_active():
 		return
 	_tick += 1
-	var bytes := PlayerState.encode(runtime, _tick, retro)
+	var bytes := PlayerState.encode(mario, runtime, _tick, retro)
 	var id := get_my_id()
 	states[id] = PlayerState.decode(bytes)
 	if role == Role.HOST:

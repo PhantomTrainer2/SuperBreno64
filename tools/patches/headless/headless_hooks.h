@@ -49,4 +49,20 @@ s32 headless_moving_texture_speed(u32 id, GraphNodeFunc func);
 /** Defined in star_select.c. */
 void headless_get_star_select(s32 *visible, s32 *selected);
 
+struct MarioState;
+
+// The modern movement. In the classic one, these leave everything to the game.
+
+/** Gives an action its own speeds, over the game's. oldForwardVel is from before them. */
+s32 headless_start_action(struct MarioState *m, u32 action, u32 actionArg, f32 oldForwardVel);
+/** What the buttons start, before the current action runs. */
+void headless_before_actions(struct MarioState *m);
+/** Runs the current action if it is not the game's; inLoop is what the game's functions return. */
+s32 headless_execute_action(struct MarioState *m, s32 *inLoop);
+s32 headless_apply_gravity(struct MarioState *m);
+s32 headless_update_walking_speed(struct MarioState *m);
+f32 headless_get_stop_decel(void);
+s32 headless_skips_braking(void);
+s32 headless_can_pick_up(const struct MarioState *m);
+
 #endif // HEADLESS_HOOKS_H

@@ -8,7 +8,7 @@ signal game_entered
 ## Refazer game_data, no assistente
 signal rebuild_chosen
 
-enum Page { TITLE, SOLO, HOST, JOIN, LOBBY, PICK, UPDATE }
+enum Page { TITLE, SOLO, SPEEDRUN, HOST, JOIN, LOBBY, PICK, UPDATE }
 enum Solo { CONTINUE, NEW_GAME, SPEEDRUN }
 
 const MARGIN := 110
@@ -144,6 +144,9 @@ func _unhandled_input(event: InputEvent) -> void:
 func back() -> void:
 	if _text_pad.visible:
 		_text_pad.close()
+	elif page == Page.SPEEDRUN:
+		MenuSounds.play(MenuSounds.Effect.BACK)
+		_show_page(Page.SOLO)
 	elif page != Page.TITLE and _updater.state != Updater.State.DOWNLOADING:
 		MenuSounds.play(MenuSounds.Effect.BACK)
 		_session.leave()
@@ -172,6 +175,7 @@ func _show_page(new_page: Page) -> void:
 	match page:
 		Page.TITLE: _build_title()
 		Page.SOLO: _build_solo()
+		Page.SPEEDRUN: _build_speedrun()
 		Page.HOST: _build_host()
 		Page.JOIN: _build_join()
 		Page.LOBBY: _build_lobby()
@@ -271,7 +275,7 @@ func _build_solo() -> void:
 	_new_game = _add_button(actions, "Novo Jogo", _press_new_game.bind(saved))
 	if not saved:
 		primary = _new_game
-	_add_button(actions, "Modo Speedrun", solo_chosen.emit.bind(Solo.SPEEDRUN))
+	_add_button(actions, "Modo Speedrun", _show_page.bind(Page.SPEEDRUN))
 	_add_button(actions, "Voltar", back)
 	var about := UiStyle.label("Speedrun: jogo do zero, com cronômetro. As estrelas não perguntam se é para salvar, e o seu save não muda.",
 			24, Color(1, 1, 1, 0.85))
@@ -288,6 +292,30 @@ func _pick_solo_color(color: int) -> void:
 	Settings.color = color
 	Settings.save_file()
 	picker.show_state(color, {}, false)
+
+
+## O movimento e a camera da corrida, que nao mudam mais ate ela acabar.
+func _build_speedrun() -> void:
+	var column := _add_wide_column("Modo Speedrun")
+	column.add_child(UiStyle.label("Escolha como jogar. O movimento e a câmera ficam travados até o fim.", 28, UiStyle.DIM))
+	column.add_child(UiStyle.spacer(10))
+	var rows: Array[OptionRow] = []
+	for option: Array in [["Movimentação", Settings.modern_movement], ["Câmera", Settings.modern_camera]]:
+		var row := OptionRow.new(option[0])
+		row.custom_minimum_size = Vector2(820, 66)
+		row.set_title_width(270)
+		row.show_values(ControlsPage.STYLES, int(option[1]), true)
+		row.picked.connect(func(index: int) -> void: row.show_values(ControlsPage.STYLES, index, true))
+		column.add_child(row)
+		rows.append(row)
+	column.add_child(UiStyle.spacer(10))
+	var actions := UiStyle.row(20)
+	column.add_child(actions)
+	primary = _add_button(actions, "Começar", func() -> void:
+		Settings.locked = [rows[0].index == 1, rows[1].index == 1]
+		solo_chosen.emit(Solo.SPEEDRUN))
+	_add_button(actions, "Voltar", back)
+	rows[0].grab_focus()
 
 
 ## Com um save guardado, um jogo novo pede um segundo toque.
@@ -489,7 +517,7 @@ func _update_rules() -> void:
 			if _versus.save == Versus.Save.LAST_NEW or (_session.role == Session.Role.HOST and has_room_save.call()):
 				values.append("Último jogo novo")
 			selected = _versus.save
-		Versus.Mode.HIDE:
+		Versus.Mode.HIDE, Versus.Mode.PROP_HUNT:
 			for minutes in Versus.MINUTES:
 				values.append("%d minutos" % minutes)
 			selected = maxi(Versus.MINUTES.find(_versus.minutes), 0)
@@ -498,12 +526,14 @@ func _update_rules() -> void:
 			selected = _versus.course - 1
 	_detail_row.visible = not values.is_empty()
 	if _detail_row.visible:
-		_detail_row.set_title({Versus.Mode.COOP: "Save", Versus.Mode.HIDE: "Tempo", Versus.Mode.LEVEL_RACE: "Fase"}[mode])
+		_detail_row.set_title({Versus.Mode.COOP: "Save", Versus.Mode.HIDE: "Tempo", Versus.Mode.PROP_HUNT: "Tempo", Versus.Mode.LEVEL_RACE: "Fase"}[mode])
 		_detail_row.show_values(values, selected, editable)
 	_about.text = {
 		Versus.Mode.COOP: "Todos no mesmo jogo: as estrelas de cada um valem para o grupo.",
 		Versus.Mode.RACE: "Todos do zero, cada um com as suas estrelas, e os golpes machucam. Vence quem zerar o jogo primeiro.",
 		Versus.Mode.HIDE: "O caçador sorteado escolhe a fase. Encostou, pegou!",
+		Versus.Mode.PROP_HUNT: "Copie os objetos da fase com [%s] e se misture. O caçador precisa atacar, e errar o alvo custa energia." \
+				% Controls.get_action_name(Bindings.Action.TRANSFORM),
 		Versus.Mode.LEVEL_RACE: "As 7 estrelas da fase, em ordem, e os golpes machucam. Vence quem pegar todas primeiro.",
 	}[mode]
 	primary.text = "Entrar no Jogo" if mode == Versus.Mode.COOP else "Entrar na Partida" if _versus.can_join_running() \
@@ -532,7 +562,7 @@ func _pick_mode(index: int) -> void:
 func _pick_detail(index: int) -> void:
 	match _versus.mode:
 		Versus.Mode.COOP: _versus.configure(_versus.mode, _versus.course, _versus.minutes, index as Versus.Save)
-		Versus.Mode.HIDE: _versus.configure(_versus.mode, _versus.course, Versus.MINUTES[index], _versus.save)
+		Versus.Mode.HIDE, Versus.Mode.PROP_HUNT: _versus.configure(_versus.mode, _versus.course, Versus.MINUTES[index], _versus.save)
 		Versus.Mode.LEVEL_RACE: _versus.configure(_versus.mode, index + 1, _versus.minutes, _versus.save)
 
 

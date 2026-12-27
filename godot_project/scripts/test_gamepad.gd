@@ -124,11 +124,10 @@ func _check_triggers() -> void:
 		_axis(axis, 0.0)
 		await _test.wait(0.6)
 		_test.check(not early and pressed and held and not _is_doing("CROUCH"), "gatilho %s: Z a partir de 0.25, solta sem tremer" % side)
-	for button: JoyButton in [JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_RIGHT_SHOULDER]:
-		_button(button, true)
-		_test.check(await _test._wait_for_action("CROUCH"), "%s tambem e Z" % ("LB" if button == JOY_BUTTON_LEFT_SHOULDER else "RB"))
-		_button(button, false)
-		await _test.wait(0.6)
+	_button(JOY_BUTTON_LEFT_SHOULDER, true)
+	_test.check(await _test._wait_for_action("CROUCH"), "LB tambem e Z")
+	_button(JOY_BUTTON_LEFT_SHOULDER, false)
+	await _test.wait(0.6)
 
 
 func _return_to_flat() -> void:

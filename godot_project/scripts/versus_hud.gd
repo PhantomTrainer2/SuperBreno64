@@ -81,9 +81,9 @@ func tick(runtime: SM64Runtime, session: Session, versus: Versus, in_menu: bool)
 			runtime.play_sound(SOUND_RACE_GUN_SHOT)
 		if versus.phase == Versus.Phase.RUNNING:
 			_go_until = Time.get_ticks_msec() + int(GO_TIME * 1000.0)
-			if versus.mode == Versus.Mode.HIDE and versus.is_seeker():
-				_show_notice("Encontre os outros jogadores!")
-			elif versus.mode == Versus.Mode.HIDE and not versus.is_caught():
+			if versus.is_seeker():
+				_show_notice("Ataque quem estiver disfarçado!" if versus.mode == Versus.Mode.PROP_HUNT else "Encontre os outros jogadores!")
+			elif versus.has_seeker() and not versus.is_caught():
 				_show_notice("O caçador está solto!")
 		_last_phase = versus.phase
 	_announce_stage(runtime, versus)
@@ -91,7 +91,7 @@ func tick(runtime: SM64Runtime, session: Session, versus: Versus, in_menu: bool)
 	_update_top(runtime, session, versus)
 	_top.visible = _title.text != "" and not in_menu and not _black.visible and versus.phase != Versus.Phase.RESULTS
 	_update_center(versus)
-	if in_menu:
+	if in_menu and not _black.visible:
 		_center.hide()
 	_notice.visible = not in_menu
 	_update_watching(session, versus)
@@ -131,18 +131,23 @@ func _update_top(runtime: SM64Runtime, session: Session, versus: Versus) -> void
 		Versus.Phase.HIDING:
 			_title.text = _clock(versus.get_countdown())
 			_subtitle.text = "Esconda-se! O caçador é %s" % hunter
+			if versus.mode == Versus.Mode.PROP_HUNT:
+				_subtitle.text = _get_disguise_hint(versus)
 		Versus.Phase.COUNTDOWN, Versus.Phase.RUNNING:
 			if versus.mode == Versus.Mode.LEVEL_RACE:
 				var stage := mini(versus.stage, Versus.STAGES - 1)
 				_title.text = "Estrela %d de %d" % [stage + 1, Versus.STAGES]
 				_subtitle.text = UiStyle.act_name(runtime, versus.course, stage + 1) if stage < Versus.STAGES - 1 \
 						else "Junte 100 moedas e pegue a estrela  (%d/100)" % mini(runtime.get_ui_state().coins, 100)
-			elif versus.mode == Versus.Mode.HIDE:
+			elif versus.has_seeker():
 				_title.text = _clock(versus.get_countdown())
 				if versus.is_caught():
-					_subtitle.text = "Você foi pego!"
+					_subtitle.text = "Você morreu!" if versus.has_died() else "Você foi pego!"
 				elif versus.is_seeker():
-					_subtitle.text = "Encoste nos outros para pegá-los  (%d de %d)" % [versus.caught.size(), versus.ids.size() - 1]
+					_subtitle.text = ("Ataque os disfarçados; errar custa energia  (%d de %d)" if versus.mode == Versus.Mode.PROP_HUNT \
+							else "Encoste nos outros para pegá-los  (%d de %d)") % [versus.caught.size(), versus.ids.size() - 1]
+				elif versus.mode == Versus.Mode.PROP_HUNT:
+					_subtitle.text = _get_disguise_hint(versus)
 				else:
 					_subtitle.text = "Fuja do caçador: %s" % hunter
 
@@ -151,12 +156,13 @@ func _update_center(versus: Versus) -> void:
 	_center_small.text = ""
 	_center_big.text = ""
 	if versus.is_blind():
-		_center_small.text = "Você é o caçador!\nOs outros estão se escondendo…"
+		_center_small.text = "Você é o caçador!\n%s" % ("Os outros estão se escondendo…" if versus.phase == Versus.Phase.HIDING \
+				else "Esperando todos chegarem…")
 		if versus.phase == Versus.Phase.HIDING:
 			_center_big.text = str(versus.get_countdown())
 	elif versus.phase == Versus.Phase.COUNTDOWN:
 		_center_big.text = str(clampi(versus.get_countdown(), 1, 3))
-	elif versus.phase == Versus.Phase.RUNNING and versus.mode != Versus.Mode.HIDE and Time.get_ticks_msec() < _go_until:
+	elif versus.phase == Versus.Phase.RUNNING and not versus.has_seeker() and Time.get_ticks_msec() < _go_until:
 		_center_big.text = "VAI!"
 	_center.visible = _center_big.text != "" or _center_small.text != ""
 
@@ -186,8 +192,9 @@ func _update_results(session: Session, versus: Versus) -> void:
 	UiStyle.clear(_results_list)
 	var title := ""
 	var order := versus.ids.duplicate()
-	if versus.mode == Versus.Mode.HIDE:
-		title = "O caçador venceu!" if versus.winner == versus.seeker else "Os escondidos venceram!"
+	if versus.has_seeker():
+		title = "O caçador venceu!" if versus.winner == versus.seeker \
+				else "O caçador morreu: os escondidos venceram!" if versus.seeker in versus.dead else "Os escondidos venceram!"
 		order.erase(versus.seeker)
 		order.push_front(versus.seeker)
 	else:
@@ -204,8 +211,8 @@ func _update_results(session: Session, versus: Versus) -> void:
 		name_label.custom_minimum_size.x = 340
 		name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		line.add_child(name_label)
-		if versus.mode == Versus.Mode.HIDE:
-			var fate := UiStyle.label("Caçador" if id == versus.seeker else "Pego" if id in versus.caught else "Escapou", 30, UiStyle.DIM)
+		if versus.has_seeker():
+			var fate := UiStyle.label("Caçador" if id == versus.seeker else "Morreu" if id in versus.dead else "Pego" if id in versus.caught else "Escapou", 30, UiStyle.DIM)
 			fate.custom_minimum_size.x = 130
 			line.add_child(fate)
 		else:
@@ -219,6 +226,11 @@ func _update_results(session: Session, versus: Versus) -> void:
 		_results_list.add_child(UiStyle.hints([[SM64Runtime.BUTTON_A, "Voltar ao lobby"]]))
 	else:
 		_add_centered(_results_list, [UiStyle.label("Esperando o host voltar ao lobby…", 26, UiStyle.DIM)])
+
+
+static func _get_disguise_hint(versus: Versus) -> String:
+	var button := Controls.get_action_name(Bindings.Action.TRANSFORM)
+	return "[%s] perto de um objeto: ficar igual a ele" % button if versus.disguise.is_empty() else "[%s] trocar ou tirar o disfarce" % button
 
 
 static func _get_name(session: Session, id: int) -> String:

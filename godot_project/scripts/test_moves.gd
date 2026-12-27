@@ -9,6 +9,9 @@ const A := SM64Runtime.BUTTON_A
 const B := SM64Runtime.BUTTON_B
 const Z := SM64Runtime.BUTTON_Z
 const LAND := -1
+const UP := SM64Runtime.EXTRA_THROW_UP
+const DOWN := SM64Runtime.EXTRA_THROW_DOWN
+const PUNCH := SM64Runtime.EXTRA_PUNCH
 const FLAG_AIR := 1 << 11
 
 ## [nome, animacoes aceitas, roteiro de [ticks, analogico, botoes]]. Com LAND
@@ -36,6 +39,26 @@ var _moves: Array[Array] = [
 	["cair", [&"Land"], [[2, 0, A], [35, 0, 0]]],
 ]
 
+## Apertando sem parar
+const ROLL_PRESSES := [[2, 1, Z | B], [2, 1, Z], [2, 1, Z | B], [2, 1, Z], [2, 1, Z | B], [2, 1, Z], [2, 1, Z | B], [2, 1, Z], [2, 1, Z | B], [2, 1, Z]]
+
+## Os da movimentacao moderna: --only=modern. O quarto numero e o extra do input.
+var _modern: Array[Array] = [
+	["jogar o Cappy", [&"SpinCapStart"], [[2, 0, B], [35, 0, 0]]],
+	["Cappy para cima", [&"SpinCapStartDoubleUp"], [[2, 0, 0, UP], [35, 0, 0]]],
+	["Cappy para baixo", [&"SpinCapStartDoubleDown"], [[2, 0, 0, DOWN], [35, 0, 0]]],
+	["Cappy no ar", [&"SpinCapAirStart"], [[10, 0, A], [2, 0, B], [LAND, 0, 0], [20, 0, 0]]],
+	["Cappy para cima no ar", [&"SpinCapAirStartDoubleUp"], [[10, 0, A], [2, 0, 0, UP], [LAND, 0, 0], [20, 0, 0]]],
+	["Cappy para baixo no ar", [&"SpinCapAirStartDoubleDown"], [[10, 0, A], [2, 0, 0, DOWN], [LAND, 0, 0], [20, 0, 0]]],
+	["pulo no Cappy", [&"JumpCapCatchCommon"], [[4, 0, 0], [2, 1, B], [12, 0, B], [2, 1, A | B], [50, 1, B]]],
+	["bundada e pulo", [&"JumpHipDrop"], [[12, 0, A], [2, 0, 0], [2, 0, Z], [LAND, 0, 0], [2, 0, 0], [3, 0, A], [40, 0, 0]]],
+	["mergulho da bundada", [&"HeadSlidingStart"], [[12, 0, A], [2, 0, 0], [4, 0, Z], [2, 1, B], [50, 0, 0]]],
+	["rolar", [&"Rolling", &"RollingStart"], [[12, 0, Z]] + ROLL_PRESSES + [[20, 1, Z], [20, 0, 0]]],
+	["pulo longo", [&"JumpBroad"], [[30, 1, 0], [2, 1, Z], [4, 1, Z | A], [35, 1, 0]]],
+	["soco", [&"KoopaCapPunchL"], [[2, 0, 0, PUNCH], [30, 0, 0]]],
+	["parado", [&"Wait"], [[60, 0, 0]]],
+]
+
 var _script: Array = []
 var _direction := Vector2.RIGHT
 var _step := 0
@@ -56,6 +79,9 @@ func run(test: Node) -> void:
 	add_child(_camera)
 	await test.wait(1.0)
 	var part: String = test.get_option("only", "")
+	if part == "modern" or test.get_option("modern", "") == "1":
+		Settings.modern_movement = true
+		_moves = _modern
 	if part.begins_with("film:"):
 		await _run_film(part.trim_prefix("film:"))
 	elif part == "world":
@@ -181,10 +207,15 @@ func _run_moves() -> void:
 		var held := 0
 		var seen := {}
 		var captured := false
+		var restarts := 0
+		var clip_time := 0.0
 		while _step < _script.size():
 			await get_tree().physics_frame
 			var clip := main.mario.get_clip()
 			seen[clip] = true
+			if clip in move[1] and main.mario.get_clip_time() < clip_time:
+				restarts += 1
+			clip_time = main.mario.get_clip_time() if clip in move[1] else 0.0
 			held = held + 1 if clip in move[1] else 0
 			var last := _step == _script.size() - 1
 			# As animacoes de locomocao precisam embalar; as outras, so da transicao
@@ -192,6 +223,8 @@ func _run_moves() -> void:
 				captured = true
 				await _shoot(i)
 		test.check(captured, "%s: %s" % [move[0], seen.keys()])
+		if move[0] == "rolar":
+			test.check(restarts <= 1, "o giro nao recomeca no meio: %d" % restarts)
 
 
 func _get_input(_core: SM64Runtime) -> Dictionary:
@@ -209,4 +242,4 @@ func _get_input(_core: SM64Runtime) -> Dictionary:
 	# Anda ao longo do eixo X do mundo, qualquer que seja a camera do jogo
 	var basis := _runtime.get_camera_transform(1.0).basis
 	var world := Vector3(_direction.x, 0, 0) * float(now[1])
-	return {stick = Vector2(world.dot(basis.x), -world.dot(basis.z)).limit_length(absf(now[1])) , buttons = now[2]}
+	return {stick = Vector2(world.dot(basis.x), -world.dot(basis.z)).limit_length(absf(now[1])) , buttons = now[2], extra = now[3] if now.size() > 3 else 0}

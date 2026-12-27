@@ -21,6 +21,16 @@ func animate(delta: float, info: Dictionary, can_show: bool) -> void:
 		view.animate(delta, info)
 
 
+## Os disfarces e os inimigos que os outros controlam, para SM64Runtime.set_puppets().
+func get_puppets() -> Array[Dictionary]:
+	var puppets: Array[Dictionary] = []
+	for id: int in views:
+		var puppet := views[id].get_puppet(id) if visible else {}
+		if puppet:
+			puppets.append(puppet)
+	return puppets
+
+
 func _on_players_changed() -> void:
 	for id: int in views.keys():
 		if id not in _session.players or not _session.players[id].playing:

@@ -109,6 +109,7 @@ void SM64Runtime::reset_state() {
 	quit = false;
 	mario[0] = mario[1] = MarioTick();
 	camera[0] = camera[1] = CameraTick();
+	cap[0] = cap[1] = CapTick();
 	level = {};
 	level.area_index = -1;
 	objects.clear();
@@ -168,7 +169,7 @@ void SM64Runtime::shutdown_core() {
 	batch_cache.clear();
 }
 
-void SM64Runtime::set_input(const Vector2 &p_stick, int p_buttons) {
+void SM64Runtime::set_input(const Vector2 &p_stick, int p_buttons, int p_extra) {
 	if (!running) {
 		return;
 	}
@@ -177,6 +178,7 @@ void SM64Runtime::set_input(const Vector2 &p_stick, int p_buttons) {
 	input.stick_x = static_cast<int8_t>(Math::round(stick.x));
 	input.stick_y = static_cast<int8_t>(Math::round(stick.y));
 	input.buttons = static_cast<uint16_t>(p_buttons);
+	input.extra = static_cast<uint16_t>(p_extra);
 	core.set_input(&input);
 }
 
@@ -240,6 +242,14 @@ void SM64Runtime::read_tick(bool p_area_changed) {
 				direction.dot(previous_direction) < CAMERA_CUT_COS) {
 			camera[0] = c;
 		}
+	}
+
+	cap[0] = cap[1];
+	core.get_cap_state(&cap[1].state);
+	cap[1].position = to_vector(cap[1].state.pos);
+	if (p_area_changed || cap[0].state.state == SM64_CAP_WORN ||
+			cap[0].position.distance_to(cap[1].position) > TELEPORT_DISTANCE) {
+		cap[0] = cap[1];
 	}
 
 	read_objects(p_area_changed);
@@ -485,6 +495,7 @@ Dictionary SM64Runtime::mario_to_dictionary(const MarioTick &p_tick) {
 	d["face_angle"] = Vector3(s.face_angle[0], s.face_angle[1], s.face_angle[2]) * ANGLE;
 	d["action"] = static_cast<int64_t>(s.action);
 	d["previous_action"] = static_cast<int64_t>(s.prev_action);
+	d["action_arg"] = static_cast<int64_t>(s.action_arg);
 	d["action_state"] = s.action_state;
 	d["action_timer"] = s.action_timer;
 	d["flags"] = static_cast<int64_t>(s.flags);
@@ -1079,6 +1090,82 @@ void SM64Runtime::set_moon_jump(bool p_enabled) {
 	}
 }
 
+PackedInt32Array SM64Runtime::take_cap_hits() {
+	int32_t list[SM64_MAX_RIVALS];
+	const int count = core.is_loaded() ? core.take_cap_hits(list, SM64_MAX_RIVALS) : 0;
+	PackedInt32Array ids;
+	for (int i = 0; i < count; i++) {
+		ids.push_back(list[i]);
+	}
+	return ids;
+}
+
+bool SM64Runtime::receive_cap() {
+	return core.is_loaded() && core.receive_cap() == 1;
+}
+
+bool SM64Runtime::set_movement(bool p_modern) {
+	return core.is_loaded() && core.set_movement(p_modern ? SM64_MOVEMENT_MODERN : SM64_MOVEMENT_CLASSIC) == SM64_BRIDGE_OK;
+}
+
+Dictionary SM64Runtime::get_thrown_cap(float p_fraction) const {
+	Dictionary d;
+	if (cap[1].state.state != SM64_CAP_WORN) {
+		d["state"] = cap[1].state.state;
+		d["kind"] = cap[1].state.throw_kind;
+		d["position"] = cap[0].position.lerp(cap[1].position, p_fraction);
+		d["yaw"] = cap[1].state.yaw * ANGLE;
+	}
+	return d;
+}
+
+static Dictionary look_to_dictionary(const SM64Look &p_look) {
+	Dictionary d;
+	d["kind"] = p_look.kind;
+	d["scale"] = p_look.scale;
+	d["height"] = p_look.height * SCALE;
+	d["pitch"] = p_look.pitch * ANGLE;
+	d["anim"] = p_look.anim_id;
+	return d;
+}
+
+Dictionary SM64Runtime::find_look(float p_max_distance) {
+	SM64Look look;
+	if (!core.is_loaded() || core.find_look(p_max_distance / SCALE, &look) != SM64_BRIDGE_OK) {
+		return Dictionary();
+	}
+	return look_to_dictionary(look);
+}
+
+Dictionary SM64Runtime::get_capture() {
+	SM64Look look;
+	if (!core.is_loaded() || core.get_capture(&look) != SM64_BRIDGE_OK) {
+		return Dictionary();
+	}
+	return look_to_dictionary(look);
+}
+
+bool SM64Runtime::set_puppets(const Array &p_puppets) {
+	SM64Puppet puppets[SM64_MAX_PUPPETS] = {};
+	const int count = static_cast<int>(MIN(p_puppets.size(), SM64_MAX_PUPPETS));
+	for (int i = 0; i < count; i++) {
+		const Dictionary d = p_puppets[i];
+		const Vector3 position = Vector3(d.get("position", Vector3())) / SCALE;
+		SM64Puppet &puppet = puppets[i];
+		puppet.id = d.get("id", 0);
+		puppet.look.kind = d.get("kind", -1);
+		puppet.look.scale = d.get("scale", 1.0f);
+		puppet.look.height = static_cast<float>(d.get("height", 0.0f)) / SCALE;
+		puppet.look.pitch = static_cast<int16_t>(Math::wrapf(static_cast<float>(d.get("pitch", 0.0f)), -Math::PI, Math::PI) / ANGLE);
+		puppet.look.anim_id = static_cast<int16_t>(static_cast<int>(d.get("anim", -1)));
+		puppet.pos[0] = position.x;
+		puppet.pos[1] = position.y;
+		puppet.pos[2] = position.z;
+		puppet.yaw = static_cast<int16_t>(static_cast<int>(Math::wrapf(static_cast<float>(d.get("yaw", 0.0f)), -Math::PI, Math::PI) / ANGLE));
+	}
+	return core.is_loaded() && core.set_puppets(puppets, count) == SM64_BRIDGE_OK;
+}
+
 bool SM64Runtime::receive_hit(const Vector3 &p_from, int p_damage) {
 	const Vector3 position = p_from / SCALE;
 	const float from[3] = { static_cast<float>(position.x), static_cast<float>(position.y), static_cast<float>(position.z) };
@@ -1157,7 +1244,7 @@ void SM64Runtime::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_core_path", "path"), &SM64Runtime::set_core_path);
 	ClassDB::bind_method(D_METHOD("get_core_path"), &SM64Runtime::get_core_path);
 	ClassDB::bind_method(D_METHOD("is_setup_complete"), &SM64Runtime::is_setup_complete);
-	ClassDB::bind_method(D_METHOD("set_input", "stick", "buttons"), &SM64Runtime::set_input);
+	ClassDB::bind_method(D_METHOD("set_input", "stick", "buttons", "extra"), &SM64Runtime::set_input, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("step_frame"), &SM64Runtime::step_frame);
 
 	ClassDB::bind_method(D_METHOD("has_mario"), &SM64Runtime::has_mario);
@@ -1203,6 +1290,13 @@ void SM64Runtime::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_rivals", "ids", "positions"), &SM64Runtime::set_rivals);
 	ClassDB::bind_method(D_METHOD("take_hits"), &SM64Runtime::take_hits);
 	ClassDB::bind_method(D_METHOD("receive_hit", "from", "damage"), &SM64Runtime::receive_hit);
+	ClassDB::bind_method(D_METHOD("take_cap_hits"), &SM64Runtime::take_cap_hits);
+	ClassDB::bind_method(D_METHOD("receive_cap"), &SM64Runtime::receive_cap);
+	ClassDB::bind_method(D_METHOD("set_movement", "modern"), &SM64Runtime::set_movement);
+	ClassDB::bind_method(D_METHOD("get_thrown_cap", "fraction"), &SM64Runtime::get_thrown_cap);
+	ClassDB::bind_method(D_METHOD("find_look", "max_distance"), &SM64Runtime::find_look);
+	ClassDB::bind_method(D_METHOD("get_capture"), &SM64Runtime::get_capture);
+	ClassDB::bind_method(D_METHOD("set_puppets", "puppets"), &SM64Runtime::set_puppets);
 	ClassDB::bind_method(D_METHOD("give_cap", "cap"), &SM64Runtime::give_cap);
 	ClassDB::bind_method(D_METHOD("set_moon_jump", "enabled"), &SM64Runtime::set_moon_jump);
 	ClassDB::bind_method(D_METHOD("has_quit"), &SM64Runtime::has_quit);
@@ -1260,6 +1354,11 @@ void SM64Runtime::_bind_methods() {
 	BIND_CONSTANT(RULE_SAFE);
 	BIND_CONSTANT(RULE_SPECTATE);
 	BIND_CONSTANT(RULE_SKIP_SAVE);
+	BIND_CONSTANT(RULE_HUNT);
+	BIND_CONSTANT(RULE_CAP_BOUNCE);
+	BIND_CONSTANT(EXTRA_THROW_UP);
+	BIND_CONSTANT(EXTRA_THROW_DOWN);
+	BIND_CONSTANT(EXTRA_PUNCH);
 	BIND_CONSTANT(CAP_WING);
 	BIND_CONSTANT(CAP_METAL);
 	BIND_CONSTANT(CAP_VANISH);

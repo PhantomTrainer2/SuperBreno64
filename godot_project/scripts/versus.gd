@@ -1,20 +1,23 @@
 class_name Versus
 extends Node
-## Os modos da partida em grupo: co-op, corrida, esconde-esconde e corrida na fase.
+## Os modos da partida em grupo: co-op, corrida, esconde-esconde, corrida na fase e
+## Prop Hunt, o esconde-esconde em que os escondidos copiam os objetos da fase.
 ## O host guarda o estado e o manda inteiro a todos a cada mudanca; cada jogo aplica
 ## as regras no proprio core e avisa o host do que aconteceu nele.
 
 ## Modo, opcoes, fase da partida, placar ou resultado mudaram.
 signal changed
 signal phase_changed
+## Algo a dizer a quem joga aqui
+signal notice(text: String)
 
-enum Mode { COOP, RACE, HIDE, LEVEL_RACE }
+enum Mode { COOP, RACE, HIDE, LEVEL_RACE, PROP_HUNT }
 enum Phase { LOBBY, PICK, LOADING, COUNTDOWN, HIDING, RUNNING, RESULTS }
 
 ## Com que save o co-op comeca: o do host, um do zero, ou o ultimo que comecou do zero
 enum Save { HOST, NEW, LAST_NEW }
 
-const MODE_NAMES: Array[String] = ["Co-op", "Corrida", "Esconde-Esconde", "Corrida na Fase"]
+const MODE_NAMES: Array[String] = ["Co-op", "Corrida", "Esconde-Esconde", "Corrida na Fase", "Prop Hunt"]
 const MINUTES: Array[int] = [2, 3, 5]
 const COURSE_NAMES: Array[String] = [
 	"Bob-omb Battlefield", "Whomp's Fortress", "Jolly Roger Bay", "Cool, Cool Mountain", "Big Boo's Haunt",
@@ -36,6 +39,10 @@ const RESULTS_MSEC := 1500
 
 ## Metros entre quem bate, ou pega, e quem apanha: o alcance e mais o atraso da rede
 const MAX_REACH := 12.0
+## O mesmo para o Cappy, que voa ate 10 m
+const MAX_CAP_REACH := 24.0
+## Ate onde um escondido copia a aparencia de um objeto, em metros
+const DISGUISE_REACH := 3.5
 ## Entre dois golpes do mesmo jogador no mesmo rival
 const STRIKE_MSEC := 250
 const TOUCH_MSEC := 600
@@ -49,6 +56,10 @@ const ACT_DISAPPEARED := 0x00001300
 const ACT_GRAND_STAR := 0x00001909
 const GROUP_MASK := 0x1C0
 const GROUP_CUTSCENE := 0x100
+## Abaixo disto o Mario morreu
+const MIN_HEALTH := 1
+## Tempo da queda de quem morreu sozinho, antes de passar a assistir
+const DEATH_MSEC := 1500
 ## Intocavel ou invulneravel
 const FLAGS_PROTECTED := 0x00021000
 ## Chapeus especiais, que no jogo completo ja estariam liberados
@@ -68,6 +79,8 @@ var phase := Phase.LOBBY
 var ids: Array[int] = []
 var seeker := 0
 var caught: Array[int] = []
+## Quem perdeu a vida ou saiu da fase no esconde-esconde
+var dead: Array[int] = []
 ## Estrelas de cada um: id -> int
 var scores: Dictionary[int, int] = {}
 ## Quem venceu; 0 = ninguem, ou os escondidos
@@ -82,6 +95,8 @@ var round_seconds := 0.0
 var stage := 0
 ## Quem esta sendo assistido
 var watched := 0
+## A aparencia que este jogador copiou no Prop Hunt, como em SM64Runtime.find_look(), ou {}
+var disguise := {}
 
 var _session: Session
 var _remotes: RemotePlayers
@@ -92,7 +107,14 @@ var _settling := 0
 var _rules := {}
 var _had_rivals := false
 var _strikes: Array[Array] = []
+## Quantas vezes o Cappy de um amigo acertou este jogador e ainda nao teve efeito
+var _caps := 0
 var _fallen := false
+## Quando este jogador perdeu a vida sozinho, em msec, ou 0
+var _died_at := 0
+## A carga da fase em que ele estava no tick anterior
+var _generation := -1
+var _odd_tick := false
 ## Quem o cacador tocou: id -> msec ate quando avisar
 var _touched: Dictionary[int, int] = {}
 var _next_catch := 0
@@ -130,8 +152,13 @@ func is_playing() -> bool:
 	return mode != Mode.COOP and phase >= Phase.LOADING and _session.get_my_id() in ids
 
 
+## Os modos em que um cacador procura os outros.
+func has_seeker() -> bool:
+	return mode in [Mode.HIDE, Mode.PROP_HUNT]
+
+
 func is_seeker() -> bool:
-	return mode == Mode.HIDE and seeker == _session.get_my_id()
+	return has_seeker() and seeker == _session.get_my_id()
 
 
 func is_caught() -> bool:
@@ -141,6 +168,22 @@ func is_caught() -> bool:
 ## O cacador, enquanto os outros se escondem
 func is_blind() -> bool:
 	return is_playing() and is_seeker() and phase in [Phase.LOADING, Phase.HIDING]
+
+
+## A placa de boas-vindas da fase fecha sozinha: o cacador nem a veria, e todos a
+## esperariam. As que o jogador abre, como as de madeira, sao cenas do Mario.
+func is_skipping_dialog(runtime: SM64Runtime) -> bool:
+	return is_playing() and runtime.get_ui_state().dialog_id >= 0 and (is_locked() or is_spectating() or (mode != Mode.RACE
+			and runtime.has_mario() and runtime.get_mario().action & GROUP_MASK != GROUP_CUTSCENE))
+
+
+func can_disguise() -> bool:
+	return is_playing() and mode == Mode.PROP_HUNT and not is_seeker() and not is_caught() and not has_died() \
+			and phase in [Phase.HIDING, Phase.RUNNING]
+
+
+func has_died() -> bool:
+	return _session.get_my_id() in dead
 
 
 func is_locked() -> bool:
@@ -172,7 +215,7 @@ func get_status(id: int) -> String:
 	match mode:
 		Mode.RACE: return "★ %d" % scores.get(id, 0)
 		Mode.LEVEL_RACE: return "★ %d de %d" % [scores.get(id, 0), STAGES]
-	return "Caçador" if id == seeker else "Pego" if id in caught else "Escondido"
+	return "Caçador" if id == seeker else "Morreu" if id in dead else "Pego" if id in caught else "Escondido"
 
 
 func get_level() -> int:
@@ -229,12 +272,13 @@ func start() -> void:
 	ids = get_candidates()
 	scores.clear()
 	caught.clear()
+	dead.clear()
 	_last_strikes.clear()
 	_last_scores.clear()
 	winner = 0
 	seeker = 0
 	match mode:
-		Mode.HIDE:
+		Mode.HIDE, Mode.PROP_HUNT:
 			seeker = ids.pick_random()
 			_enter(Phase.PICK, PICK_SECONDS)
 		Mode.RACE:
@@ -286,7 +330,7 @@ func _push_join() -> void:
 
 
 func _begin() -> void:
-	if mode == Mode.HIDE:
+	if has_seeker():
 		_enter(Phase.HIDING, hide_seconds)
 	else:
 		_enter(Phase.COUNTDOWN, COUNTDOWN_SECONDS)
@@ -327,8 +371,9 @@ func _on_players_changed() -> void:
 		if id not in _session.players:
 			ids.erase(id)
 			caught.erase(id)
+			dead.erase(id)
 			scores.erase(id)
-	if mode == Mode.HIDE and phase > Phase.LOBBY and phase < Phase.RESULTS:
+	if has_seeker() and phase > Phase.LOBBY and phase < Phase.RESULTS:
 		if seeker not in ids or ids.size() < 2:
 			if phase in [Phase.PICK, Phase.LOADING]:
 				return_to_lobby()
@@ -347,6 +392,7 @@ func _reset() -> void:
 	_deadline = 0
 	ids.clear()
 	caught.clear()
+	dead.clear()
 	scores.clear()
 	save = Save.HOST
 	seeker = 0
@@ -359,7 +405,7 @@ func _reset() -> void:
 func _broadcast() -> void:
 	var state := {
 		mode = mode, course = course, minutes = minutes, save = save, phase = phase, ids = ids, seeker = seeker,
-		caught = caught, scores = scores, winner = winner, race_id = race_id, time_left = get_time_left(),
+		caught = caught, dead = dead, scores = scores, winner = winner, race_id = race_id, time_left = get_time_left(),
 	}
 	for id: int in _session.players:
 		if id != Session.HOST_ID:
@@ -380,6 +426,7 @@ func _sync(state: Dictionary) -> void:
 	ids.assign(state.ids)
 	seeker = state.seeker
 	caught.assign(state.caught)
+	dead.assign(state.get("dead", []))
 	scores.assign(state.scores)
 	winner = state.winner
 	race_id = state.race_id
@@ -397,7 +444,7 @@ static func is_valid_state(state: Dictionary) -> bool:
 		var number: Variant = state.get(limits[0])
 		if not number is int or number < limits[1] or number > limits[2]:
 			return false
-	for list: Variant in [state.get("ids"), state.get("caught")]:
+	for list: Variant in [state.get("ids"), state.get("caught"), state.get("dead", [])]:
 		if not list is Array or list.size() > Session.MAX_PLAYERS or not list.all(func(id: Variant) -> bool: return id is int and id > 0):
 			return false
 	var points: Variant = state.get("scores")
@@ -417,9 +464,12 @@ static func is_valid_state(state: Dictionary) -> bool:
 func begin(runtime: SM64Runtime) -> void:
 	_rules = {}
 	_strikes.clear()
+	_caps = 0
+	disguise = {}
 	_touched.clear()
 	_had_rivals = false
 	_fallen = false
+	_died_at = 0
 	_reported = -1
 	watched = 0
 	if not is_playing():
@@ -433,6 +483,7 @@ func begin(runtime: SM64Runtime) -> void:
 
 
 func end() -> void:
+	disguise = {}
 	_arrival = Arrival.NONE
 	stage = 0
 
@@ -449,10 +500,12 @@ func _unlock(runtime: SM64Runtime) -> void:
 	runtime.merge_progress(bytes)
 
 
-## O input que vale neste tick.
-func filter_input(runtime: SM64Runtime, stick: Vector2, buttons: int) -> Array:
+## O input que vale neste tick: [analogico, botoes, extra]. transforming: o botao de
+## transformar foi apertado agora; quem nao se disfarca soca com ele.
+func filter_input(runtime: SM64Runtime, stick: Vector2, buttons: int, extra := 0, transforming := false) -> Array:
+	var punch := SM64Runtime.EXTRA_PUNCH if transforming and Settings.uses_modern_movement() else 0
 	if not is_playing():
-		return [stick, buttons]
+		return [stick, buttons, extra | punch]
 	var confirmed := buttons & (SM64Runtime.BUTTON_A | SM64Runtime.BUTTON_START) != 0
 	var pressed := confirmed and not _held_a
 	_held_a = confirmed
@@ -460,20 +513,41 @@ func filter_input(runtime: SM64Runtime, stick: Vector2, buttons: int) -> Array:
 		# O tempo evita que um pulo de ultima hora feche o resultado
 		if pressed and Time.get_ticks_msec() > _results_from + RESULTS_MSEC:
 			return_to_lobby()
-		return [Vector2.ZERO, 0]
+		return [Vector2.ZERO, 0, 0]
+	if is_skipping_dialog(runtime):
+		_odd_tick = not _odd_tick
+		return [Vector2.ZERO, SM64Runtime.BUTTON_A if _odd_tick else 0, 0]
 	if is_spectating():
 		if pressed:
 			_watch_next()
-		return [Vector2.ZERO, 0]
-	# Uma placa que se abre sozinha na chegada ainda precisa ser fechada
-	if is_locked() and runtime.get_ui_state().dialog_id < 0:
-		return [Vector2.ZERO, 0]
-	return [stick, buttons]
+		return [Vector2.ZERO, 0, 0]
+	if is_locked():
+		return [Vector2.ZERO, 0, 0]
+	if transforming and can_disguise():
+		_change_disguise(runtime)
+		punch = 0
+	elif transforming and mode == Mode.PROP_HUNT and is_seeker() and punch == 0:
+		buttons |= SM64Runtime.BUTTON_B
+	return [stick, buttons, extra | punch]
+
+
+## Copia o objeto mais perto; sem outro por perto, volta a ser o Mario.
+func _change_disguise(runtime: SM64Runtime) -> void:
+	var found := runtime.find_look(DISGUISE_REACH)
+	if not found.is_empty() and found.kind != disguise.get("kind", -1):
+		disguise = found
+	elif disguise.is_empty():
+		notice.emit("Chegue perto de um objeto para copiar a aparência dele.")
+	else:
+		disguise = {}
 
 
 func before_tick(runtime: SM64Runtime) -> void:
 	if not is_playing():
+		_help_friends(runtime)
 		return
+	if not can_disguise():
+		disguise = {}
 	if _arrival == Arrival.WARP and runtime.has_mario():
 		_apply_rules(runtime)
 		if runtime.warp(get_level(), SM64Runtime.ENTRY_AREA, SM64Runtime.ENTRY_NODE):
@@ -482,22 +556,45 @@ func before_tick(runtime: SM64Runtime) -> void:
 		runtime.receive_hit(strike[0], strike[1])
 	_strikes.clear()
 	if is_caught() and not _fallen:
-		_fall(runtime)
+		if _died_at == 0:
+			_fall(runtime)
+		elif Time.get_ticks_msec() > _died_at + DEATH_MSEC:
+			_fallen = true
+			watched = seeker
 	_apply_rules(runtime)
 	_send_rivals(runtime)
 	if is_spectating():
 		_follow_watched(runtime)
 
 
+## No co-op, o Cappy de um faz o outro pular.
+func _help_friends(runtime: SM64Runtime) -> void:
+	var together := mode == Mode.COOP and _session.is_active()
+	if not together and _rules.is_empty():
+		return
+	_set_rules(runtime, {level_num = 0, act = 0, star = SM64Runtime.STAR_ANY, flags = SM64Runtime.RULE_CAP_BOUNCE if together else 0})
+	_send_rivals(runtime, together)
+	if _caps > 0:
+		_caps = 0
+		runtime.receive_cap()
+
+
 func after_tick(runtime: SM64Runtime) -> void:
 	if not is_playing():
+		for id in runtime.take_cap_hits():
+			if mode != Mode.COOP or id not in _session.players:
+				continue
+			if _session.role == Session.Role.HOST:
+				_accept_cap(_session.get_my_id(), id)
+			elif _session.role == Session.Role.CLIENT:
+				_push_cap.rpc_id(Session.HOST_ID, id)
 		return
 	_arrive(runtime)
 	var hits := runtime.take_hits()
 	for id: int in hits:
 		if phase != Phase.RUNNING or id not in ids:
 			continue
-		if mode == Mode.HIDE:
+		if has_seeker():
 			_touched[id] = Time.get_ticks_msec() + TOUCH_MSEC
 		elif id in _session.players:
 			if _session.role == Session.Role.HOST:
@@ -505,6 +602,8 @@ func after_tick(runtime: SM64Runtime) -> void:
 			else:
 				_push_strike.rpc_id(Session.HOST_ID, id, hits[id])
 	_report_catches()
+	if has_seeker():
+		_check_death(runtime)
 	if _arrival == Arrival.DONE:
 		_check_score(runtime)
 
@@ -522,6 +621,7 @@ func _arrive(runtime: SM64Runtime) -> void:
 			_settling -= 1
 			if _settling <= 0:
 				_arrival = Arrival.DONE
+				_generation = runtime.get_level_info().generation
 				if _session.role == Session.Role.HOST:
 					_accept_ready(_session.get_my_id())
 				else:
@@ -548,33 +648,38 @@ func _apply_rules(runtime: SM64Runtime) -> void:
 	match mode:
 		Mode.LEVEL_RACE:
 			rules = {level_num = get_level(), act = mini(stage + 1, 6), star = mini(stage, STAGES - 1)}
-		Mode.HIDE:
+		Mode.HIDE, Mode.PROP_HUNT:
 			rules = {level_num = get_level(), act = HIDE_ACT, star = SM64Runtime.STAR_NONE}
 			if is_caught():
-				flags = SM64Runtime.RULE_SPECTATE
+				flags = SM64Runtime.RULE_SPECTATE if _fallen or _died_at == 0 else 0
 			elif is_seeker() and phase == Phase.RUNNING:
-				flags |= SM64Runtime.RULE_TOUCH
-	if mode != Mode.HIDE and phase == Phase.RUNNING:
+				# No Prop Hunt encostar nao basta: ele precisa atacar, e errar o alvo custa energia
+				flags |= SM64Runtime.RULE_HUNT if mode == Mode.PROP_HUNT else SM64Runtime.RULE_TOUCH
+	if not has_seeker() and phase == Phase.RUNNING:
 		flags |= SM64Runtime.RULE_FIGHT
 	rules.flags = flags
+	_set_rules(runtime, rules)
+
+
+func _set_rules(runtime: SM64Runtime, rules: Dictionary) -> void:
 	if rules != _rules:
 		_rules = rules
 		runtime.set_rules(rules)
 
 
 ## Os rivais ficam onde esta tela os mostra: acerta quem o jogador ve que acertou.
-func _send_rivals(runtime: SM64Runtime) -> void:
+func _send_rivals(runtime: SM64Runtime, friends := false) -> void:
 	var rivals := PackedInt32Array()
 	var positions := PackedVector3Array()
 	var here := runtime.get_level_info()
-	if phase == Phase.RUNNING and not is_caught():
+	if friends or (is_playing() and phase == Phase.RUNNING and not is_caught()):
 		for id: int in _remotes.views:
 			var view := _remotes.views[id]
 			var state := view.get_shown_state()
-			if id not in ids or id in caught or state.is_empty() or not state.valid \
+			if (not friends and (id not in ids or id in caught)) or state.is_empty() or not state.valid \
 					or state.level_num != here.level_num or state.area_index != here.area_index:
 				continue
-			if mode != Mode.HIDE and (state.invincibility_timer > 0 or state.action & FLAGS_PROTECTED):
+			if not friends and not has_seeker() and (state.invincibility_timer > 0 or state.action & FLAGS_PROTECTED):
 				continue
 			rivals.append(id)
 			positions.append(view.position)
@@ -590,16 +695,16 @@ func _get_sender() -> int:
 
 
 ## Se dois jogadores estao mesmo perto, pelo que cada um disse de si.
-func _are_close(a: int, b: int) -> bool:
+func _are_close(a: int, b: int, reach := MAX_REACH) -> bool:
 	var first: Dictionary = _session.states.get(a, {})
 	var second: Dictionary = _session.states.get(b, {})
 	return not first.is_empty() and not second.is_empty() and first.valid and second.valid and first.level_num == second.level_num \
-			and first.area_index == second.area_index and first.model_position.distance_to(second.model_position) <= MAX_REACH
+			and first.area_index == second.area_index and first.model_position.distance_to(second.model_position) <= reach
 
 
 ## Enquanto conta de olhos fechados, o cacador nem recebe onde os outros se escondem.
 func _may_see(from: int, to: int) -> bool:
-	return mode != Mode.HIDE or to != seeker or from == seeker or phase not in [Phase.LOADING, Phase.HIDING]
+	return not has_seeker() or to != seeker or from == seeker or phase not in [Phase.LOADING, Phase.HIDING]
 
 
 @rpc("any_peer", "reliable")
@@ -627,6 +732,35 @@ func _strike(from: Vector3, damage: int) -> void:
 	if is_playing() and phase == Phase.RUNNING and mode in [Mode.RACE, Mode.LEVEL_RACE] and from.is_finite() \
 			and from.length() < PlayerState.MAX_COORDINATE * 2.0 and _strikes.size() < 4:
 		_strikes.append([from, clampi(damage, 1, MAX_DAMAGE)])
+
+
+@rpc("any_peer", "reliable")
+func _push_cap(target: int) -> void:
+	_accept_cap(_get_sender(), target)
+
+
+func _accept_cap(by: int, target: int) -> void:
+	if _session.role != Session.Role.HOST or mode != Mode.COOP or by == target or not _is_in_game(by) or not _is_in_game(target) \
+			or not _are_close(by, target, MAX_CAP_REACH):
+		return
+	var now := Time.get_ticks_msec()
+	if now - _last_strikes.get([by, target], -STRIKE_MSEC) < STRIKE_MSEC:
+		return
+	_last_strikes[[by, target]] = now
+	if target == _session.get_my_id():
+		_receive_cap()
+	else:
+		_receive_cap.rpc_id(target)
+
+
+@rpc("authority", "reliable")
+func _receive_cap() -> void:
+	if mode == Mode.COOP:
+		_caps = 1
+
+
+func _is_in_game(id: int) -> bool:
+	return _session.players.get(id, {}).get("playing", false)
 
 
 # Placar das corridas
@@ -728,15 +862,60 @@ func _push_catch(id: int) -> void:
 	_accept_catch(_get_sender(), id)
 
 
-func _accept_catch(by: int, id: int) -> void:
-	if _session.role != Session.Role.HOST or mode != Mode.HIDE or phase != Phase.RUNNING or by != seeker \
-			or id == seeker or id not in ids or id in caught or not _are_close(by, id):
+## Quem morre so perde com isso, entao o host acredita: se era o cacador, os escondidos
+## vencem; se era um deles, conta como pego.
+func _accept_death(id: int) -> void:
+	if _session.role != Session.Role.HOST or not has_seeker() or phase not in [Phase.HIDING, Phase.RUNNING] \
+			or id not in ids or id in caught or id in dead:
 		return
+	dead.append(id)
+	if id == seeker:
+		_finish(0)
+	else:
+		_add_caught(id)
+
+
+func _accept_catch(by: int, id: int) -> void:
+	if by == id:
+		_accept_death(id)
+		return
+	if _session.role != Session.Role.HOST or not has_seeker() or phase != Phase.RUNNING or by != seeker \
+			or id not in ids or id in caught or not _are_close(by, id):
+		return
+	_add_caught(id)
+
+
+func _add_caught(id: int) -> void:
 	caught.append(id)
 	if caught.size() >= ids.size() - 1:
 		_finish(seeker)
 	else:
 		_broadcast()
+
+
+## Sem energia, ou de volta a chegada: caiu no vazio ou saiu da fase. Dentro das 15
+## fases nenhuma passagem leva a esse ponto, entao so se volta a ele assim.
+func _check_death(runtime: SM64Runtime) -> void:
+	if _arrival != Arrival.DONE or phase not in [Phase.HIDING, Phase.RUNNING] or is_caught() or has_died():
+		return
+	var now := Time.get_ticks_msec()
+	if _died_at == 0 and runtime.has_mario():
+		var here := runtime.get_level_info()
+		if here.generation != _generation:
+			_generation = here.generation
+			var location := runtime.get_location()
+			if location.entry_area == SM64Runtime.ENTRY_AREA and location.entry_node == SM64Runtime.ENTRY_NODE:
+				_died_at = now - DEATH_MSEC
+		elif runtime.get_ui_state().health < MIN_HEALTH:
+			_died_at = now
+	if _died_at == 0 or now < _next_report:
+		return
+	# Insiste ate o host confirmar
+	_next_report = now + REPORT_MSEC
+	if _session.role == Session.Role.HOST:
+		_accept_catch(_session.get_my_id(), _session.get_my_id())
+	else:
+		_push_catch.rpc_id(Session.HOST_ID, _session.get_my_id())
 
 
 ## O golpe do cacador, que sempre mata; depois o core tira o Mario de cena.

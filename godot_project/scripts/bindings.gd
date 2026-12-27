@@ -5,21 +5,26 @@ class_name Bindings
 
 enum Action {
 	FORWARD, BACKWARD, LEFT, RIGHT, JUMP, ATTACK, CROUCH, CAMERA_UP, CAMERA_DOWN, CAMERA_LEFT, CAMERA_RIGHT,
-	CAMERA_CENTER, FIRST_PERSON, PAUSE,
+	CAMERA_CENTER, FIRST_PERSON, PAUSE, TRANSFORM, CAP_UP, CAP_DOWN,
 }
 
 ## Como as acoes se chamam no arquivo de preferencias, na ordem do enum
 const KEYS: Array[String] = [
 	"forward", "backward", "left", "right", "jump", "attack", "crouch", "camera_up", "camera_down", "camera_left",
-	"camera_right", "camera_center", "first_person", "pause",
+	"camera_right", "camera_center", "first_person", "pause", "transform", "cap_up", "cap_down",
 ]
 const NAMES: Array[String] = [
 	"Andar para frente", "Andar para trás", "Andar para a esquerda", "Andar para a direita", "Pular / Confirmar", "Atacar",
 	"Agachar", "Câmera para cima", "Câmera para baixo", "Câmera para a esquerda", "Câmera para a direita",
-	"Centralizar a câmera", "Primeira pessoa", "Pausar",
+	"Centralizar a câmera", "Primeira pessoa", "Pausar", "Transformar / Socar", "Cappy para cima", "Cappy para baixo",
 ]
 ## Na camera classica, o R do N64 alterna entre a de longe e a do Mario.
 const CLASSIC_CENTER_NAME := "Trocar a câmera (R)"
+
+## No movimento moderno, atacar e jogar o Cappy.
+const MODERN_ATTACK_NAME := "Jogar o Cappy"
+## O que so existe no movimento moderno
+const CAP_ACTIONS: Array[Action] = [Action.CAP_UP, Action.CAP_DOWN]
 
 ## No controle, o analogico esquerdo sempre anda e o direito sempre move a camera.
 const MOVES: Array[Action] = [Action.FORWARD, Action.BACKWARD, Action.LEFT, Action.RIGHT]
@@ -31,11 +36,13 @@ const DEFAULT_KEYBOARD: Dictionary[Action, Array] = {
 	Action.CAMERA_UP: ["key:4194320"], Action.CAMERA_DOWN: ["key:4194322"],
 	Action.CAMERA_LEFT: ["key:4194319"], Action.CAMERA_RIGHT: ["key:4194321"],
 	Action.CAMERA_CENTER: ["key:69"], Action.FIRST_PERSON: ["key:70"], Action.PAUSE: ["key:4194305"],
+	Action.TRANSFORM: ["key:81"], Action.CAP_UP: ["key:82"], Action.CAP_DOWN: ["key:67"],
 }
 const DEFAULT_PAD: Dictionary[Action, Array] = {
-	Action.JUMP: ["pad:0"], Action.ATTACK: ["pad:2", "pad:1"], Action.CROUCH: ["axis:4", "axis:5", "pad:9", "pad:10"],
-	Action.CAMERA_UP: ["pad:11"], Action.CAMERA_DOWN: ["pad:12"], Action.CAMERA_LEFT: ["pad:13"], Action.CAMERA_RIGHT: ["pad:14"],
+	Action.JUMP: ["pad:0"], Action.ATTACK: ["pad:2", "pad:1"], Action.CROUCH: ["axis:4", "axis:5", "pad:9"],
+	Action.CAMERA_UP: [], Action.CAMERA_DOWN: [], Action.CAMERA_LEFT: ["pad:13"], Action.CAMERA_RIGHT: ["pad:14"],
 	Action.CAMERA_CENTER: ["pad:8"], Action.FIRST_PERSON: ["pad:3"], Action.PAUSE: ["pad:6"],
+	Action.TRANSFORM: ["pad:10"], Action.CAP_UP: ["pad:11"], Action.CAP_DOWN: ["pad:12"],
 }
 
 const KEY_NAMES: Dictionary[int, String] = {
@@ -152,3 +159,15 @@ static func load_from(file: ConfigFile) -> void:
 			if saved is Array and saved.all(func(code: Variant) -> bool:
 					return code is String and (code.begins_with(section[2]) or code.begins_with(section[3]))):
 				section[1][action] = saved
+		_drop_repeated(section[1], func(action: Action) -> bool: return file.has_section_key(section[0], KEYS[action]))
+
+
+## Uma versao nova pode trazer uma acao em um botao que o jogador ja tinha dado a outra: a
+## escolha dele vale mais.
+static func _drop_repeated(table: Dictionary, is_chosen: Callable) -> void:
+	for action: Action in table:
+		if is_chosen.call(action):
+			continue
+		table[action] = table[action].filter(func(code: String) -> bool:
+			return not table.keys().any(func(other: Action) -> bool:
+				return other != action and is_chosen.call(other) and code in table[other]))

@@ -1,8 +1,6 @@
 extends MpTest
 ## Co-op em grupo neste PC, usado por tools/run_mp_test.ps1.
 
-const LAST := 3
-const CRASHER := 2
 const FORTRESS := 24
 const BATTLEFIELD := 9
 const GROUNDS := 16
@@ -11,6 +9,9 @@ const A := SM64Runtime.BUTTON_A
 const ROW: Array[float] = [-3.9, -1.3, 1.3, 3.9]
 const ROW_Z := 15.0
 
+## Quem entra por ultimo, sai e volta, e quem trava no fim
+var _last := 3
+var _crasher := 2
 var _refused: Array[int] = []
 var _camera := Camera3D.new()
 ## Por jogador: animacoes vistas, quadros na tela e o maior salto entre dois quadros
@@ -22,6 +23,8 @@ var _calm := 0.0
 
 func run(test: Node) -> void:
 	_prepare(test)
+	_last = _count - 1
+	_crasher = mini(2, _last)
 	_session.color_refused.connect(func(color: int) -> void: _refused.append(color))
 	add_child(_camera)
 	if not await _connect_all():
@@ -57,7 +60,8 @@ func _process(delta: float) -> void:
 func _pick_colors() -> void:
 	var picker := _main.menu.picker
 	if _slot == 0:
-		await _refuse_fifth()
+		if _count == Session.MAX_PLAYERS:
+			await _refuse_fifth()
 	else:
 		_test.check(picker.cards[PlayerColors.RED].disabled, "a cor do host aparece bloqueada")
 		_session.request_color(PlayerColors.RED)
@@ -92,7 +96,7 @@ func _pick_colors() -> void:
 func _has_all_colors() -> bool:
 	var colors := _session.players.values().map(func(player: Dictionary) -> int: return player.color)
 	colors.sort()
-	return colors == [0, 1, 2, 3]
+	return colors == range(_count)
 
 
 ## Um quinto jogador, em outra arvore multiplayer deste processo.
@@ -120,17 +124,17 @@ func _refuse_fifth() -> void:
 
 func _enter_game() -> void:
 	# O ultimo entra com o jogo ja em andamento
-	if _slot == LAST:
-		await _until(func() -> bool: return _count_playing() == 3, 20.0)
+	if _slot == _last:
+		await _until(func() -> bool: return _count_playing() == _count - 1, 20.0)
 		await _test.wait(1.5)
 	_main.menu.primary.pressed.emit()
 	if _slot == 0:
 		await _until(func() -> bool: return _main.runtime.has_mario(), 15.0)
 		_test.mark()
 	_test.check(await _until(func() -> bool: return _main.runtime.is_running() and _main.runtime.has_mario(), 15.0),
-			"entrou no jogo%s" % (" ja em andamento" if _slot == LAST else ""))
+			"entrou no jogo%s" % (" ja em andamento" if _slot == _last else ""))
 	_test.check(_main.mario.costume == _slot, "traje %s" % PlayerColors.COSTUMES[_slot])
-	_test.check(await _until(func() -> bool: return _main.remotes.views.size() == 3, 20.0), "os outros 3 aparecem")
+	_test.check(await _until(func() -> bool: return _main.remotes.views.size() == _count - 1, 20.0), "todos os outros aparecem")
 	if _slot == 0:
 		_test.report_hitches("chegada dos amigos")
 	await _barrier("no jardim")
@@ -148,7 +152,7 @@ func _walk_together() -> void:
 	_test.pilot.jumping = false
 	await _barrier("andaram")
 	_watching = false
-	_check_views(3)
+	_check_views(_count - 1)
 
 
 ## Confere o que esta tela mostrou dos outros desde o ultimo exame.
@@ -188,7 +192,7 @@ func _line_up() -> void:
 		await _test.wait(0.5) # Gravar a foto trava alguns quadros
 		_test.start_measuring()
 		await _test.wait(6.0)
-		_test.report_performance("Jardim do Castelo, 4 jogadores (e mais 3 instancias neste PC)")
+		_test.report_performance("Jardim do Castelo, %d jogadores, todos neste PC" % _count)
 		_main.camera.make_current()
 	else:
 		await _shoot("client%d" % _slot)
@@ -302,45 +306,45 @@ func _meet_host() -> void:
 	await _barrier("foto da fase")
 
 
-## Wanda sai, a cor dela fica livre, e ela volta com o jogo andando.
+## O ultimo sai, a cor dele fica livre, e ele volta com o jogo andando.
 func _leave_and_return() -> void:
-	if _slot == LAST:
+	if _slot == _last:
 		_main.quit_to_menu()
 		_test.check(_main.menu.visible and not _main.runtime.is_running(), "saiu para o menu")
 		await _test.wait(2.0)
 		var menu := _main.menu
 		menu._show_page(StartMenu.Page.JOIN)
-		menu.fill_fields(NAMES[LAST], int(_test.get_option("port", "27115")), "127.0.0.1", CODE)
+		menu.fill_fields(NAMES[_last], int(_test.get_option("port", "27115")), "127.0.0.1", CODE)
 		menu.join_room()
 		_test.check(await _until(_session.is_active, 9.0), "voltou a sala")
-		_test.check(range(3).all(func(color: int) -> bool: return menu.picker.cards[color].disabled)
-				and not menu.picker.cards[LAST].disabled, "so a cor livre pode ser escolhida")
-		_session.request_color(LAST)
+		_test.check(range(_last).all(func(color: int) -> bool: return menu.picker.cards[color].disabled)
+				and not menu.picker.cards[_last].disabled, "so a cor livre pode ser escolhida")
+		_session.request_color(_last)
 		await _until(func() -> bool: return not menu.primary.disabled, 3.0)
 		menu.primary.pressed.emit()
 		await _until(func() -> bool: return _main.runtime.is_running() and _main.runtime.has_mario(), 15.0)
 		_test.check(await _until(func() -> bool: return _main.runtime.get_ui_state().stars == 1, 5.0),
 				"o progresso da partida chegou a quem entrou agora")
 	else:
-		_test.check(await _until(func() -> bool: return _session.players.size() == 3, 3.0), "a saida chega na hora")
-		_test.check(_session.get_owner_of(LAST) == 0 and _main.remotes.views.size() == 2, "cor liberada e boneco removido")
-		_test.check(await _until(func() -> bool: return _main.remotes.views.size() == 3, 25.0), "e volta quando ela retorna")
-	# Ela perdeu a contagem de etapas dos outros, mas nao a desta
+		_test.check(await _until(func() -> bool: return _session.players.size() == _count - 1, 3.0), "a saida chega na hora")
+		_test.check(_session.get_owner_of(_last) == 0 and _main.remotes.views.size() == _count - 2, "cor liberada e boneco removido")
+		_test.check(await _until(func() -> bool: return _main.remotes.views.size() == _count - 1, 25.0), "e volta quando ele retorna")
+	# Quem saiu perdeu a contagem de etapas dos outros, mas nao a desta
 	await _barrier("retorno")
 
 
-## Walter trava sem se despedir; depois o host fecha a sala.
+## Um cliente trava sem se despedir; depois o host fecha a sala.
 func _crash_and_close() -> void:
-	if _slot == CRASHER:
+	if _slot == _crasher:
 		print("RESULTADO: %s" % ("PASSOU" if _test.failures == 0 else "FALHOU (%d)" % _test.failures))
 		await _test.wait(0.5)
 		OS.kill(OS.get_process_id())
 		return
 	var start := Time.get_ticks_msec()
-	_test.check(await _until(func() -> bool: return _session.get_owner_of(CRASHER) == 0, 15.0),
+	_test.check(await _until(func() -> bool: return _session.get_owner_of(_crasher) == 0, 15.0),
 			"quem trava sai da sala (%.1f s)" % ((Time.get_ticks_msec() - start) / 1000.0))
-	_test.check(_main.runtime.is_running() and await _until(func() -> bool: return _main.remotes.views.size() == 2, 1.0), "os outros seguem jogando")
-	await _barrier("fim", 3)
+	_test.check(_main.runtime.is_running() and await _until(func() -> bool: return _main.remotes.views.size() == _count - 2, 1.0), "os outros seguem jogando")
+	await _barrier("fim", _count - 1)
 	if _slot == 0:
 		await _test.wait(0.3)
 		_session.leave()

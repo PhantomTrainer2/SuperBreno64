@@ -12,6 +12,8 @@ class_name MarioAnimations
 ##   offset   deslocamento do modelo, em metros, onde a origem das animacoes difere
 ##   carry    os bracos seguram algo, com as pernas livres
 ##   eyes     segundos ate os olhos fecharem
+##   rolling  gira de acordo com a velocidade e nao recomeca no meio
+##   linger   segundos em que uma queda comum nao a interrompe: o fim de um arremesso no ar
 ##
 ## Sm64_<numero> sao as animacoes do proprio SM64 no esqueleto do Odyssey, para o que ele
 ## nao tem (tools/smo/sm64_anims.py). Duram o mesmo que as do jogo.
@@ -23,8 +25,12 @@ const DEFAULT_FADE := 0.12
 const NEXT_FADE := 0.16
 const SM64_PREFIX := "Sm64_"
 ## Animacoes que comecam depois do inicio, em segundos: o preparo do soco do Odyssey
-## vira o Mario de costas por um instante, o que atrasa e estraga o combo do SM64.
-const STARTS: Dictionary[StringName, float] = {&"KoopaCapPunchL": 0.05, &"KoopaCapPunchR": 0.05}
+## vira o Mario de costas por um instante, o que atrasa e estraga o combo do SM64. Os
+## arremessos do Cappy soltam o bone 0,1 s depois de comecar.
+const STARTS: Dictionary[StringName, float] = {
+	&"KoopaCapPunchL": 0.05, &"KoopaCapPunchR": 0.05, &"SpinCapStartDoubleUp": 0.06, &"SpinCapStartDoubleDown": 0.06,
+	&"SpinCapAirStartDoubleUp": 0.1, &"SpinCapAirStartDoubleDown": 0.1,
+}
 ## O fim da queda, que vai e volta enquanto ele nao toca o chao
 const FALLING := &"FallLoop"
 const FALLING_FROM := 0.25
@@ -53,6 +59,36 @@ const BY_ACTION := {
 	0x010208B4: &"FireRun", # BURNING_JUMP
 	0x010208B5: &"FireRun", # BURNING_FALL
 }
+
+## As do movimento moderno (SM64_ACT_* em sm64_bridge.h), que vencem as de cima.
+const MODERN := {
+	0x0080844D: {clip = &"RollingStart", fade = 0.05, then = &"Rolling", rolling = true}, # ROLLING
+	0x01808896: {clip = &"Rolling", fade = 0.05, rolling = true}, # ROLL_AIR
+	0x0000044E: {clip = &"SpinGroundL", loop = true, fade = 0.08}, # GROUND_SPIN
+	0x01000893: {clip = &"SpinJumpL", loop = true, fade = 0.06}, # SPIN_JUMP
+	0x0000144F: {clip = &"HeadSlidingStart", speed = 1.6, fade = 0.05, then = HOLD}, # CAP_REEL
+	0x01000891: {clip = &"JumpCapCatchCommon", fade = 0.05}, # CAP_BOUNCE
+	0x01000892: {clip = &"JumpHipDrop", fade = 0.05}, # GROUND_POUND_JUMP
+	0x00000895: {clip = &"WallSlideL", fade = 0.08}, # WALL_SLIDE
+	0x0188088A: {clip = &"HeadSlidingStart", speed = 1.3, fade = 0.05, then = HOLD}, # DIVE
+	0x00880456: {clip = &"HeadSliding", loop = true, fade = 0.06}, # DIVE_SLIDE
+}
+## Como o Cappy e jogado, por SM64_THROW_*: para a frente, para cima, para baixo e em volta
+const ACT_CAP_THROW := 0x0000044C
+const ACT_CAP_THROW_AIR := 0x01000890
+const ACT_CAP_BOUNCE := 0x01000891
+const THROWS := [
+	{clip = &"SpinCapStart", fade = 0.04}, {clip = &"SpinCapStartDoubleUp", fade = 0.04},
+	{clip = &"SpinCapStartDoubleDown", fade = 0.04}, {clip = &"SpinCapStartDoubleRight", speed = 1.8, fade = 0.04},
+]
+const AIR_THROWS := [
+	{clip = &"SpinCapAirStart", speed = 1.2, fade = 0.04, linger = 0.6},
+	{clip = &"SpinCapAirStartDoubleUp", fade = 0.04, linger = 0.33},
+	{clip = &"SpinCapAirStartDoubleDown", fade = 0.04, linger = 0.36},
+	{clip = &"SpinCapAirStartLeft", speed = 1.2, fade = 0.04, linger = 0.6},
+]
+## Ao receber o Cappy de volta, parado
+const CATCH := {clip = &"CatchCap", fade = 0.06, then = &"Wait"}
 
 ## Animacoes do SM64 (include/mario_animation_ids.h).
 const BY_ANIM := {
@@ -166,13 +202,25 @@ const BY_ANIM := {
 # Bits de m->action
 const _GROUP_MASK := 0x1C0
 const _GROUP_SUBMERGED := 0x0C0
-const _FLAG_AIR := 1 << 11
+const FLAG_AIR := 1 << 11
 const _FLAG_MOVING := 1 << 10
 
 
-## Entrada completa para o estado, sempre com todos os campos.
-static func find(action: int, anim_id: int) -> Dictionary:
+## Quanto mais rapido o Mario rola, mais rapido ele gira. speed em m/s.
+static func get_roll_rate(speed: float) -> float:
+	return remap(clampf(speed, 3.0, 21.0), 3.0, 21.0, 0.2, 1.0)
+
+
+## Entrada completa para o estado, sempre com todos os campos. throw: SM64_THROW_*
+static func find(action: int, anim_id: int, modern := false, throw := 0) -> Dictionary:
+	if action == ACT_CAP_THROW:
+		return THROWS[throw]
+	if action == ACT_CAP_THROW_AIR:
+		return AIR_THROWS[throw]
 	var entry: Variant = BY_ACTION.get(action, BY_ANIM.get(anim_id))
+	# O pulo no Cappy de um amigo vale tambem no movimento classico
+	if modern or action == ACT_CAP_BOUNCE:
+		entry = MODERN.get(action, entry)
 	if entry == null:
 		entry = get_fallback(action)
 	if entry is StringName:
@@ -184,7 +232,7 @@ static func find(action: int, anim_id: int) -> Dictionary:
 static func get_fallback(action: int) -> Variant:
 	if action & _GROUP_MASK == _GROUP_SUBMERGED:
 		return {clip = &"SwimWait", offset = FLOATING}
-	if action & _FLAG_AIR:
+	if action & FLAG_AIR:
 		return &"Fall"
 	if action & _FLAG_MOVING:
 		return MOVE
@@ -200,7 +248,7 @@ static func get_next(entry: Dictionary, clip: StringName, action: int, speed: fl
 		return entry.then
 	if String(entry.clip).begins_with(SM64_PREFIX):
 		return HOLD
-	if action & _FLAG_AIR or String(entry.clip).contains("Jump") and not String(entry.clip).begins_with("Land"):
+	if action & FLAG_AIR or String(entry.clip).contains("Jump") and not String(entry.clip).begins_with("Land"):
 		return &"Fall"
 	return MOVE if speed > 1.0 and action & _FLAG_MOVING else &"Wait"
 
@@ -208,8 +256,8 @@ static func get_next(entry: Dictionary, clip: StringName, action: int, speed: fl
 ## Todas as animacoes citadas, sem repetir.
 static func get_clips() -> Array[StringName]:
 	var clips: Array[StringName] = [&"Wait", &"Fall", &"SwimWait", FALLING]
-	for table: Dictionary in [BY_ACTION, BY_ANIM]:
-		for entry: Variant in table.values():
+	for list: Array in [BY_ACTION.values(), MODERN.values(), THROWS, AIR_THROWS, [CATCH], BY_ANIM.values()]:
+		for entry: Variant in list:
 			for clip: StringName in [entry] if entry is StringName else [entry.clip, entry.get("then", HOLD)]:
 				if clip != MOVE and clip != HOLD and not clips.has(clip):
 					clips.append(clip)

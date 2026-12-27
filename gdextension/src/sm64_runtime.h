@@ -30,6 +30,13 @@ public:
 		BUTTON_C_RIGHT = SM64_BUTTON_C_RIGHT,
 	};
 
+	// Buttons the N64 does not have, in p_extra of set_input()
+	enum {
+		EXTRA_THROW_UP = SM64_EXTRA_THROW_UP,
+		EXTRA_THROW_DOWN = SM64_EXTRA_THROW_DOWN,
+		EXTRA_PUNCH = SM64_EXTRA_PUNCH,
+	};
+
 	enum MaterialFlag {
 		MATERIAL_TEXTURED = SM64_MATERIAL_TEXTURED,
 		MATERIAL_LIT = SM64_MATERIAL_LIT,
@@ -78,6 +85,8 @@ public:
 		RULE_SAFE = SM64_RULE_SAFE,
 		RULE_SPECTATE = SM64_RULE_SPECTATE,
 		RULE_SKIP_SAVE = SM64_RULE_SKIP_SAVE,
+		RULE_HUNT = SM64_RULE_HUNT,
+		RULE_CAP_BOUNCE = SM64_RULE_CAP_BOUNCE,
 		CAP_WING = SM64_CAP_WING,
 		CAP_METAL = SM64_CAP_METAL,
 		CAP_VANISH = SM64_CAP_VANISH,
@@ -96,7 +105,7 @@ public:
 	godot::String get_core_path() const { return core_path; }
 	bool is_setup_complete();
 
-	void set_input(const godot::Vector2 &p_stick, int p_buttons);
+	void set_input(const godot::Vector2 &p_stick, int p_buttons, int p_extra);
 	bool step_frame();
 
 	bool has_mario() const { return mario[1].valid; }
@@ -144,7 +153,15 @@ public:
 	void set_rivals(const godot::PackedInt32Array &p_ids, const godot::PackedVector3Array &p_positions);
 	godot::Dictionary take_hits();
 	bool receive_hit(const godot::Vector3 &p_from, int p_damage);
+	godot::PackedInt32Array take_cap_hits();
+	bool receive_cap();
 	bool give_cap(int p_cap);
+	bool set_movement(bool p_modern);
+	// Where the thrown cap is; empty while Mario wears it
+	godot::Dictionary get_thrown_cap(float p_fraction) const;
+	godot::Dictionary find_look(float p_max_distance);
+	godot::Dictionary get_capture();
+	bool set_puppets(const godot::Array &p_puppets);
 	void set_moon_jump(bool p_enabled);
 	bool has_quit() const { return quit; }
 
@@ -176,6 +193,11 @@ private:
 		bool free = false; // The modern camera, moved by the player
 		bool first_person = false;
 		bool valid = false;
+	};
+
+	struct CapTick {
+		SM64CapSnapshot state = {};
+		godot::Vector3 position;
 	};
 
 	struct ObjectState {
@@ -228,6 +250,7 @@ private:
 	// [0] is the previous tick, [1] the current one
 	MarioTick mario[2];
 	CameraTick camera[2];
+	CapTick cap[2];
 	SM64LevelInfo level = {};
 
 	std::vector<SM64ObjectSnapshot> object_snapshots;
