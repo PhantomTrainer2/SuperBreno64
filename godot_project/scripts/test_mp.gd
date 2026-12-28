@@ -45,14 +45,16 @@ func _process(delta: float) -> void:
 		return
 	for id: int in _main.remotes.views:
 		var view := _main.remotes.views[id]
-		var seen: Dictionary = _seen.get_or_add(id, {clips = {}, frames = 0, shown = 0, worst = 0.0, last = view.position})
+		var seen: Dictionary = _seen.get_or_add(id, {clips = {}, frames = 0, shown = 0, worst = 0.0, last = view.position, was_shown = false})
 		seen.clips[view.mario.get_clip()] = true
 		seen.frames += 1
 		seen.shown += int(view.is_visible_in_tree())
-		if _calm > 2.0 and seen.frames > 1:
+		# Escondido, ele ainda pode estar onde nasceu, longe do primeiro lugar em que aparece
+		if _calm > 2.0 and seen.was_shown and view.is_visible_in_tree():
 			# Em m/s, descontado o tempo do quadro
 			seen.worst = maxf(seen.worst, view.position.distance_to(seen.last) / maxf(delta, 0.004))
 		seen.last = view.position
+		seen.was_shown = view.is_visible_in_tree()
 
 
 # Etapas
@@ -90,7 +92,23 @@ func _pick_colors() -> void:
 	await _barrier("cores")
 	if _slot == 0:
 		await _test.wait(0.3)
+		_main.versus.configure(Versus.Mode.COOP, 1, 3, _get_save())
 		await _shoot("lobby")
+	_test.check(await _until(func() -> bool: return _main.versus.save == _get_save(), 3.0), "todos veem o save do host: %s" % _main.menu._detail_row._label.text)
+	await _barrier("save escolhido")
+
+
+## Em dois, o jogo do zero que nao fica guardado; em mais, o segundo save do host.
+func _get_save() -> int:
+	return Versus.UNSAVED if _count == 2 else 1
+
+
+## Nada muda nos saves que o host nao escolheu.
+func _check_host_saves() -> void:
+	var base := Roms.get_save_dir(_main.save_dir)
+	for slot in SaveSlots.COUNT:
+		var stars := SaveSlots.count_stars(SaveSlots.get_dir(base, slot))
+		_test.check(stars == int(slot == _get_save()), "Save %d do host: %d estrelas" % [slot + 1, stars])
 
 
 func _has_all_colors() -> bool:
@@ -239,14 +257,19 @@ func _collect_star() -> void:
 	_test.check(runtime.get_course_progress(2).x != 0, "e gravada na fase certa")
 	if _slot == 1:
 		# Deixa a comemoracao e o menu de salvar passarem
+		var asked := false
 		for i in 40:
+			asked = asked or runtime.get_ui_state().menu == SM64Runtime.MENU_SAVE
 			await _test.wait(0.4)
 			if runtime.get_level_info().level_num != FORTRESS and runtime.has_mario() \
 					and runtime.get_ui_state().menu == SM64Runtime.MENU_NONE \
 					and runtime.get_mario().action & Main.GROUP_MASK != Main.GROUP_CUTSCENE:
 				break
 			_test.pilot.press = A
+		_test.check(asked == (_get_save() != Versus.UNSAVED), "so pergunta se e para salvar quando ha onde: %s" % asked)
 	await _barrier("estrela")
+	if _slot == 0:
+		_check_host_saves()
 
 
 func _get_walk_target() -> Vector2:

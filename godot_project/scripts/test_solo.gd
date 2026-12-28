@@ -18,8 +18,12 @@ func run(test: Node) -> void:
 	_runtime = _main.runtime
 	_main.controls.set_focused(true)
 	_main.controls.add_pad(PAD, "Xbox Wireless Controller", "")
-	for suffix: String in ["", "_old", "_speedrun"]:
-		Main._erase_save(_main.save_dir + suffix)
+	var base := Roms.get_save_dir(_main.save_dir)
+	for suffix: String in ["", "_speedrun", "_room"]:
+		SaveSlots.erase(base + suffix)
+	for slot in SaveSlots.COUNT:
+		for suffix: String in ["", "_old"]:
+			SaveSlots.erase(SaveSlots.get_dir(base, slot) + suffix)
 	await _test.wait(0.5)
 	# --only=game,speedrun roda so essas partes
 	var only: String = _test.get_option("only", "game,speedrun")
@@ -27,7 +31,7 @@ func run(test: Node) -> void:
 		await _check_new_game()
 		await _check_exit_course()
 		await _check_save_and_quit()
-		await _check_replace_save()
+		await _check_saves()
 	if "speedrun" in only:
 		await _check_speedrun()
 
@@ -36,6 +40,9 @@ func _check_new_game() -> void:
 	var menu := _main.menu
 	await _tap(JOY_BUTTON_A)
 	_test.check(menu.page == StartMenu.Page.SOLO and _focused() == "Novo Jogo", "sem save, Jogar Solo oferece o jogo novo")
+	_test.check(menu._save_row._values == ["Save 1  ·  vazio", "Save 2  ·  vazio", "Save 3  ·  vazio", "Save 4  ·  vazio"], "com 4 saves vazios")
+	await _tap(JOY_BUTTON_DPAD_UP)
+	_test.check(get_viewport().gui_get_focus_owner() == menu._save_row, "o save fica logo acima")
 	await _tap(JOY_BUTTON_DPAD_UP)
 	await _tap(JOY_BUTTON_DPAD_RIGHT)
 	await _tap(JOY_BUTTON_A)
@@ -51,6 +58,7 @@ func _check_new_game() -> void:
 	menu.picker.cards[PlayerColors.GREEN].grab_focus()
 	await _tap(JOY_BUTTON_A)
 	await _shoot("menu")
+	await _tap(JOY_BUTTON_DPAD_DOWN)
 	await _tap(JOY_BUTTON_DPAD_DOWN)
 	_test.check(_focused() == "Novo Jogo", "e o foco volta aos botoes")
 	await _tap(JOY_BUTTON_A)
@@ -111,33 +119,84 @@ func _check_save_and_quit() -> void:
 	await _shoot("quit")
 
 
-func _check_replace_save() -> void:
+func _check_saves() -> void:
+	var menu := _main.menu
+	var base := Roms.get_save_dir(_main.save_dir)
+	var first := SaveSlots.get_dir(base, 0)
+	var second := SaveSlots.get_dir(base, 1)
 	await _tap(JOY_BUTTON_A)
-	_test.check(_focused() == "Continuar", "agora ha um save para continuar")
+	_test.check(_focused() == "Continuar" and menu._save_row._label.text == "Save 1  ·  ★ 1", "agora ha um save para continuar: %s" % menu._save_row._label.text)
 	await _tap(JOY_BUTTON_A)
 	await _test.wait(1.5)
 	_test.check(_runtime.get_ui_state().stars == 1, "com a estrela guardada")
 	_main.quit_to_menu()
 	await _test.wait(0.3)
+
 	await _tap(JOY_BUTTON_A)
 	await _tap(JOY_BUTTON_DPAD_RIGHT)
+	_test.check(_focused() == "Clonar / Apagar", "botao dos saves")
 	await _tap(JOY_BUTTON_A)
-	_test.check(_main.menu.visible and _focused() == "Confirmar", "um jogo novo pede confirmacao")
-	await _shoot("confirm")
+	_test.check(menu.page == StartMenu.Page.SAVES and _focused() == "Clonar", "a tela dos saves")
+	await _shoot("saves")
+	await _tap(JOY_BUTTON_A)
+	_test.check(menu._cloning == 0 and _focused() == "Clonar Aqui", "clonar pergunta para onde")
+	await _shoot("clone")
+	await _tap(JOY_BUTTON_B)
+	_test.check(menu.page == StartMenu.Page.SAVES and menu._cloning < 0 and not SaveSlots.has_progress(second), "B desiste")
+	await _tap(JOY_BUTTON_A)
+	await _tap(JOY_BUTTON_A)
+	_test.check(SaveSlots.count_stars(second) == 1 and _read_save(first) == _read_save(second), "o Save 2 e uma copia do Save 1")
+
+	await _tap(JOY_BUTTON_DPAD_RIGHT)
+	await _tap(JOY_BUTTON_A)
+	_test.check(_focused() == "Confirmar" and SaveSlots.has_progress(first), "apagar pede confirmacao")
+	await _shoot("erase")
 	await _tap(JOY_BUTTON_DPAD_LEFT)
-	_test.check(_main.menu._new_game.text == "Novo Jogo", "sair do botao cancela")
 	await _tap(JOY_BUTTON_DPAD_RIGHT)
+	_test.check(_focused() == "Apagar" and menu._message.text == "", "sair do botao cancela")
 	await _tap(JOY_BUTTON_A)
+	await _tap(JOY_BUTTON_A)
+	_test.check(not SaveSlots.has_progress(first) and SaveSlots.has_progress(first + "_old") and SaveSlots.has_progress(second),
+			"so o Save 1 e apagado, e o ultimo apagado fica ao lado")
+
+	await _tap(JOY_BUTTON_B)
+	_test.check(menu.page == StartMenu.Page.SOLO and _focused() == "Novo Jogo", "o Save 1 volta a ser um jogo novo")
+	await _tap(JOY_BUTTON_DPAD_UP)
+	await _tap(JOY_BUTTON_DPAD_RIGHT)
+	_test.check(Settings.get_slot() == 1 and menu.primary.text == "Continuar", "e o Save 2 continua")
+	await _shoot("slot")
+	await _tap(JOY_BUTTON_DPAD_DOWN)
 	await _tap(JOY_BUTTON_A)
 	await _test.wait(1.5)
-	_test.check(_runtime.get_ui_state().stars == 0, "o jogo novo comeca sem estrelas")
-	_test.check(Main.has_progress(Roms.get_save_dir(_main.save_dir) + "_old"), "e o save de antes fica guardado")
+	_test.check(_runtime.get_ui_state().stars == 1 and _main.get_meta(&"save_dir") == second, "o Save 2 tem a estrela")
 	_main.quit_to_menu()
 	await _test.wait(0.3)
+
+	# O co-op do zero de antes dos 4 saves
+	SaveSlots.copy(second, base + "_room")
+	menu.get_save_base.call()
+	_test.check(SaveSlots.count_stars(first) == 1 and not SaveSlots.has_progress(base + "_room"), "o co-op antigo vira o primeiro save vazio")
+
+	# Clonar por cima de um save usado
+	SaveSlots.erase(second + "_old")
+	menu._show_saves(0)
+	await _tap(JOY_BUTTON_A)
+	_test.check(_focused() == "Confirmar" and not SaveSlots.has_progress(second + "_old"), "clonar por cima de outro save pede confirmacao")
+	await _tap(JOY_BUTTON_A)
+	_test.check(SaveSlots.has_progress(second + "_old") and _read_save(first) == _read_save(second) and menu._cloning < 0,
+			"e guarda ao lado o que foi trocado: %s" % menu._message.text)
+	await _tap(JOY_BUTTON_B)
+	await _tap(JOY_BUTTON_B)
+	Settings.set_slot(0)
+
+
+func _read_save(directory: String) -> PackedByteArray:
+	return FileAccess.get_file_as_bytes(directory.path_join(SaveSlots.ROM_FILE if Roms.is_hack() else SaveSlots.FILE))
 
 
 func _check_speedrun() -> void:
 	await _tap(JOY_BUTTON_A)
+	await _tap(JOY_BUTTON_DPAD_RIGHT)
 	await _tap(JOY_BUTTON_DPAD_RIGHT)
 	_test.check(_focused() == "Modo Speedrun", "botao do modo speedrun")
 	await _tap(JOY_BUTTON_A)
@@ -171,7 +230,7 @@ func _check_speedrun() -> void:
 			break
 	_test.check(returned and not asked, "depois da estrela o jogo segue sem perguntar")
 	_test.check(_runtime.get_ui_state().stars == 1, "e a estrela vale")
-	_test.check(not Main.has_progress(_main.save_dir + "_speedrun"), "sem salvar nada")
+	_test.check(not SaveSlots.has_progress(Roms.get_save_dir(_main.save_dir) + "_speedrun"), "sem salvar nada")
 	var ticks := _main._run_ticks
 	_main.start_core()
 	await _test.wait(1.0)

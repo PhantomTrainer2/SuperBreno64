@@ -51,10 +51,10 @@ func run(test: Node) -> void:
 
 	menu._pick_rom("")
 	_test.check(not Roms.is_hack(), "volta a original")
-	Main._erase_save(_main.save_dir)
+	SaveSlots.erase(_main.save_dir)
 	menu._pick_rom(id)
-	Main._erase_save(Roms.get_save_dir(_main.save_dir))
-	menu.solo_chosen.emit(StartMenu.Solo.NEW_GAME)
+	SaveSlots.erase(Roms.get_save_dir(_main.save_dir))
+	menu.solo_chosen.emit(StartMenu.Solo.PLAY)
 	await _test.wait(2.0)
 	_test.check(_main.runtime.is_running() and _main.runtime.has_mario() and "libsm64_rom" in _main.runtime.get_core_path(), "e o hack roda no motor das hackroms")
 	_test.check(_main.get_meta(&"save_dir") == _main.save_dir + "_" + id.left(12), "com o proprio save")

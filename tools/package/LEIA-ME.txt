@@ -113,7 +113,11 @@ Personagens
             inimigos engolidos viram moedas. Ele não captura
   O Cappy, a Tiara e a língua são da movimentação moderna. A língua e o Cappy agarram os chefes
   que o Mario agarraria (King Bob-omb e Bowser, pelo rabo); nos outros, batem como na parede.
-  Cada um tem a própria voz: a da Peach sai da sua ROM, e as do Luigi e do Yoshi, do seu RomFS.
+  Cada um tem a própria voz: as do Luigi e da Peach saem da sua ROM, e a do Yoshi, do seu RomFS.
+
+Saves
+  Cada ROM tem 4 saves, escolhidos em "Jogar Solo". "Clonar / Apagar" copia um save para outro ou
+  apaga; os dois pedem confirmação antes de fazer você perder alguma coisa.
 
 O Modo Speedrun pergunta a movimentação e a câmera antes de começar, e elas não mudam mais até
 o fim.
@@ -139,6 +143,7 @@ Quem HOSPEDA
   3. O lobby mostra o SEU IP (da Radmin, começa com 26.) e o CÓDIGO DA SALA. Mande os dois
      ao amigo. O código muda a cada sala.
   4. Escolha o modo: co-op, corrida, esconde-esconde, corrida na fase ou Prop Hunt.
+     No co-op, escolha também qual dos seus 4 saves usar, ou "Novo, sem salvar".
   5. Quando todos aparecerem prontos, "Entrar no Jogo".
 
 Quem ENTRA
@@ -179,7 +184,7 @@ e o multiplayer daqui. As texturas das fases são as da hackrom.
 
   - Aceita a ROM pronta (.z64, .n64 ou .v64) ou o patch (.bps ou .ips), aplicado à sua ROM
     original. O pacote não traz nem ajuda a conseguir hackroms.
-  - Cada ROM tem os próprios saves.
+  - Cada ROM tem os próprios 4 saves.
   - Na sala, todos precisam estar com a mesma ROM do host. Se não for a mesma, o jogo diz qual
     carregar. A ROM nunca é enviada pela rede.
   - Funcionam as hackroms feitas sobre a ROM original e as compiladas de novo a partir do

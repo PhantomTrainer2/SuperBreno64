@@ -17,9 +17,6 @@ const GROUP_CUTSCENE := 0x100
 const SAVE_AND_CLOSE := 3
 ## SM64_PUPPET_SELF: a aparencia que acompanha o Mario deste jogo
 const SELF_PUPPET := 0
-const SAVE_FILE := "sm64_save_file.bin"
-## O das hackroms e a memoria do cartucho, com os jogos no mesmo formato
-const ROM_SAVE_FILE := "save.eep"
 
 ## Os shaders estao prontos: o menu ou a fase ja vai abrir
 signal prepared
@@ -82,8 +79,9 @@ func _ready() -> void:
 	add_child(voice)
 	menu.setup(session, versus)
 	menu.solo_chosen.connect(play_solo)
-	menu.has_save = func() -> bool: return has_progress(Roms.get_save_dir(save_dir))
-	menu.has_room_save = func() -> bool: return has_progress(_get_room_save_dir())
+	menu.get_save_base = func() -> String:
+		SaveSlots.adopt_room(_get_save_dir())
+		return _get_save_dir()
 	menu.game_entered.connect(_play_together)
 	menu.rebuild_chosen.connect(func() -> void:
 		Boot.wants_setup = true
@@ -133,19 +131,14 @@ func _warm_up_shaders() -> void:
 	print("  shaders prontos em %d ms" % (Time.get_ticks_msec() - started))
 
 
-func play_solo(start := StartMenu.Solo.CONTINUE) -> void:
+func play_solo(start := StartMenu.Solo.PLAY) -> void:
 	session.leave()
 	_load_costumes(Heroes.get_files(Settings.hero, Settings.color))
 	mario.hero = Settings.hero
 	mario.costume = Settings.color
 	match start:
-		StartMenu.Solo.CONTINUE:
-			start_core(_get_save_dir())
-		StartMenu.Solo.NEW_GAME:
-			# O save trocado fica ao lado, para quem se arrepender
-			_copy_save(_get_save_dir(), _get_save_dir() + "_old")
-			_erase_save(_get_save_dir())
-			start_core(_get_save_dir())
+		StartMenu.Solo.PLAY:
+			start_core(SaveSlots.get_dir(_get_save_dir(), Settings.get_slot()))
 		StartMenu.Solo.SPEEDRUN:
 			_speedrun = true
 			if Settings.locked.is_empty():
@@ -165,21 +158,21 @@ func _play_together() -> void:
 	if _in_match:
 		var match_directory := versus.get_save_dir(_get_save_dir())
 		if versus.mode != Versus.Mode.RACE:
-			_erase_save(match_directory)
+			SaveSlots.erase(match_directory)
 		start_core(match_directory)
 	elif session.role == Session.Role.HOST:
-		if versus.save == Versus.Save.HOST:
-			# Os amigos somam ao save do host; a copia de antes da partida fica ao lado
-			_copy_save(_get_save_dir(), _get_save_dir() + "_backup")
-			start_core(_get_save_dir())
+		var directory := _get_save_dir() + "_unsaved"
+		if versus.save == Versus.UNSAVED:
+			SaveSlots.erase(directory)
 		else:
-			if versus.save == Versus.Save.NEW:
-				_erase_save(_get_room_save_dir())
-			start_core(_get_room_save_dir())
+			# Os amigos somam ao save do host; a copia de antes da partida fica ao lado
+			directory = SaveSlots.get_dir(_get_save_dir(), versus.save)
+			SaveSlots.copy(directory, directory + "_backup")
+		start_core(directory)
 	else:
 		# Apelidos e cores sao unicos na sala: cada janela deste PC tem a sua pasta
 		var directory := Roms.get_save_dir(guest_save_dir % color)
-		_erase_save(directory)
+		SaveSlots.erase(directory)
 		start_core(directory)
 
 
@@ -216,14 +209,14 @@ func _warm_up_caps() -> void:
 func start_core(directory := "") -> void:
 	if directory != "":
 		set_meta(&"save_dir", directory)
-	directory = get_meta(&"save_dir", _get_save_dir())
+	directory = get_meta(&"save_dir", SaveSlots.get_dir(_get_save_dir(), Settings.get_slot()))
 	menu.close()
 	_load_costumes([PlayerColors.METAL_MODEL])
 	for hero in Heroes.CLASSICS.size():
 		_load_costumes([Heroes.get_classic(hero)])
 	DirAccess.make_dir_recursive_absolute(directory)
 	if _speedrun:
-		_erase_save(directory)
+		SaveSlots.erase(directory)
 	_run_ticks = 0
 	_run_finished = false
 	_had_puppets = false
@@ -631,35 +624,6 @@ func _on_pad_changed(pad_name: String, connected: bool) -> void:
 	hud.toast("Controle conectado: %s" % pad_name if connected else "Controle desconectado")
 
 
-## O co-op que comecou do zero tem a sua pasta e nao mexe no save do host.
-func _get_room_save_dir() -> String:
-	return _get_save_dir() + "_room"
-
-
+## O que nao e nenhum dos 4 saves fica em pastas ao lado, que comecam por esta.
 func _get_save_dir() -> String:
 	return Roms.get_save_dir(save_dir)
-
-
-## O core cria o arquivo mesmo sem nada salvo: vale o primeiro jogo dele ter alguma flag
-## (SaveFile.flags em src/game/save_file.h).
-static func has_progress(directory: String) -> bool:
-	var file := FileAccess.open(directory.path_join(ROM_SAVE_FILE if Roms.is_hack() else SAVE_FILE), FileAccess.READ)
-	if file == null or file.get_length() < 12:
-		return false
-	file.seek(8)
-	return file.get_32() != 0
-
-
-static func _copy_save(from: String, to: String) -> void:
-	if not DirAccess.dir_exists_absolute(from):
-		return
-	DirAccess.make_dir_recursive_absolute(to)
-	for file in DirAccess.get_files_at(from):
-		DirAccess.copy_absolute(from.path_join(file), to.path_join(file))
-
-
-static func _erase_save(directory: String) -> void:
-	if not DirAccess.dir_exists_absolute(directory):
-		return
-	for file in DirAccess.get_files_at(directory):
-		DirAccess.remove_absolute(directory.path_join(file))

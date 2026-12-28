@@ -22,8 +22,20 @@ static var stick_deadzone := 0.15
 ## Na speedrun valem o movimento e a camera escolhidos na largada, ate ela acabar:
 ## [movimento moderno, camera moderna], ou vazio
 static var locked: Array[bool] = []
+## O ultimo dos 4 saves escolhido em cada ROM
+static var slots: Dictionary = {}
 ## Os testes nao mexem nas preferencias de quem joga.
 static var persistent := true
+
+
+static func get_slot() -> int:
+	var slot: Variant = slots.get(Roms.selected, 0)
+	return clampi(slot, 0, SaveSlots.COUNT - 1) if slot is int else 0
+
+
+static func set_slot(slot: int) -> void:
+	slots[Roms.selected] = slot
+	save_file()
 
 
 static func uses_modern_movement() -> bool:
@@ -48,6 +60,8 @@ static func load_file() -> void:
 	modern_movement = bool(file.get_value(SECTION, "modern_movement", modern_movement))
 	camera_speed = clampf(float(file.get_value(SECTION, "camera_speed", camera_speed)), 0.1, 5.0)
 	invert_camera = bool(file.get_value(SECTION, "invert_camera", invert_camera))
+	var saved_slots: Variant = file.get_value(SECTION, "slots", {})
+	slots = saved_slots if saved_slots is Dictionary else {}
 	Bindings.load_from(file)
 	stick_deadzone = clampf(float(file.get_value(SECTION, "stick_deadzone", stick_deadzone)), 0.0, 0.6)
 
@@ -57,7 +71,7 @@ static func save_file() -> void:
 		return
 	var file := ConfigFile.new()
 	for entry: Array in [["nickname", nickname], ["address", address], ["port", port], ["color", color], ["hero", hero],
-			["vibration", vibration], ["stick_deadzone", stick_deadzone],
+			["vibration", vibration], ["slots", slots], ["stick_deadzone", stick_deadzone],
 			["modern_camera", modern_camera], ["modern_movement", modern_movement], ["camera_speed", camera_speed], ["invert_camera", invert_camera]]:
 		file.set_value(SECTION, entry[0], entry[1])
 	Bindings.save_to(file)

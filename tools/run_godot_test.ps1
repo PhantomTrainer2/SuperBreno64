@@ -8,7 +8,7 @@
     controls: teclado, controle XInput e DualSense por eventos simulados (analogicos, gatilhos,
               rotulos, vibracao, foco e hot-plug); termina na margem do fosso
     menu:    tela inicial e lobby percorridos so com o controle, e um amigo chegando ao jogo
-    solo:    cor do Mario, jogo novo, sair da fase, salvar e sair, continuar e modo speedrun
+    solo:    cor do Mario, jogo novo, sair da fase, salvar e sair, os 4 saves e modo speedrun
     showcase: confere os modelos do Odyssey e fotografa Mario parado, em movimento e com um Goomba
               (-Only garden pula Bob-omb Battlefield)
     moves:   executa os golpes do Mario e confere a animacao de cada um (-Only world: arvore e agua)

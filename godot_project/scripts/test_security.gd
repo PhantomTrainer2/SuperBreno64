@@ -22,7 +22,7 @@ func run(test: Node) -> void:
 	_versus = _main.versus
 	_main.save_dir = "user://sm64_save_test_security"
 	_main.guest_save_dir = _main.save_dir + "_%d"
-	Main._erase_save(_main.save_dir)
+	SaveSlots.erase(_main.save_dir)
 	_session.test_code = CODE
 	multiplayer.peer_connected.connect(func(id: int) -> void: _connected.append(id))
 	_check_validators()
@@ -35,7 +35,7 @@ func run(test: Node) -> void:
 	await _attack_match()
 	await _flood()
 	_session.leave()
-	Main._erase_save(_main.save_dir)
+	SaveSlots.erase(_main.save_dir)
 
 
 # Sem rede: o que cada lado aceita
@@ -55,7 +55,7 @@ func _check_validators() -> void:
 	_test.check(Versus.is_valid_state(good), "um estado de partida normal passa")
 	var bad := {mode = [99, -1, "x"], course = [0, 18, 1.5], minutes = [0, 1 << 40], phase = [77, null], ids = [[1, 2, 3, 4, 5], ["x"], {}],
 		scores = [{1: -1}, {1: 999}, {"a": 1}, []], race_id = ["../../..", "..\\..\\x", "0123abcg", "0123ABCD0", 7, "0123abc\n"], time_left = [NAN, INF, -1.0, "x"],
-		save = [3, -1, true, null], seeker = ["1", -4], winner = [-1, []], caught = [[0], 3], dead = [[0], [1, 2, 3, 4, 5], 3]}
+		save = [5, -1, true, null], seeker = ["1", -4], winner = [-1, []], caught = [[0], 3], dead = [[0], [1, 2, 3, 4, 5], 3]}
 	var passed := []
 	for key: String in bad:
 		for value: Variant in bad[key]:

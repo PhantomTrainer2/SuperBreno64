@@ -27,7 +27,8 @@ func _prepare(test: Node) -> void:
 	# A porta tambem separa dois testes ao mesmo tempo
 	_main.save_dir = "user://sm64_save_test_mp" + str(test.get_option("port", ""))
 	_main.guest_save_dir = _main.save_dir + "_%d"
-	Main._erase_save(_main.save_dir)
+	for slot in SaveSlots.COUNT:
+		SaveSlots.erase(SaveSlots.get_dir(Roms.get_save_dir(_main.save_dir), slot))
 	_main.controls.set_focused(false)
 	_session.test_code = CODE
 	_session.star_seconds = 0.2 # Os testes pulam estrelas

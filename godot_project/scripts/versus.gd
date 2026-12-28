@@ -16,8 +16,8 @@ signal whistled(id: int)
 enum Mode { COOP, RACE, HIDE, LEVEL_RACE, PROP_HUNT }
 enum Phase { LOBBY, PICK, LOADING, COUNTDOWN, HIDING, RUNNING, RESULTS }
 
-## Com que save o co-op comeca: o do host, um do zero, ou o ultimo que comecou do zero
-enum Save { HOST, NEW, LAST_NEW }
+## O co-op usa um dos saves do host, ou um jogo do zero que nao fica guardado
+const UNSAVED := SaveSlots.COUNT
 
 const MODE_NAMES: Array[String] = ["Co-op", "Corrida", "Esconde-Esconde", "Corrida na Fase", "Prop Hunt"]
 const MINUTES: Array[int] = [2, 3, 5]
@@ -88,7 +88,8 @@ enum Arrival { NONE, WARP, TRAVEL, SETTLE, DONE }
 var mode := Mode.COOP
 var course := 1
 var minutes := 3
-var save := Save.HOST
+## Indice do save do host, ou UNSAVED
+var save := 0
 var phase := Phase.LOBBY
 ## Quem participa
 var ids: Array[int] = []
@@ -312,13 +313,13 @@ func get_save_dir(base: String) -> String:
 
 # Preparo, no host
 
-func configure(new_mode: Mode, new_course: int, new_minutes: int, new_save: Save) -> void:
+func configure(new_mode: Mode, new_course: int, new_minutes: int, new_save: int) -> void:
 	if not can_configure():
 		return
 	mode = new_mode
 	course = clampi(new_course, 1, count_courses(mode))
 	minutes = new_minutes
-	save = new_save
+	save = clampi(new_save, 0, UNSAVED)
 	_broadcast()
 
 
@@ -450,7 +451,7 @@ func _reset() -> void:
 	caught.clear()
 	dead.clear()
 	scores.clear()
-	save = Save.HOST
+	save = 0
 	seeker = 0
 	winner = 0
 	_arrival = Arrival.NONE
@@ -496,7 +497,7 @@ func _sync(state: Dictionary) -> void:
 ## race_id vira nome de pasta: so letras e numeros, para nunca sair da dos saves.
 static func is_valid_state(state: Dictionary) -> bool:
 	for limits: Array in [["mode", 0, Mode.size() - 1], ["course", 1, COURSE_LEVELS.size() + HIDEOUT_LEVELS.size()], ["minutes", 1, 60],
-			["phase", 0, Phase.size() - 1], ["save", 0, Save.size() - 1], ["seeker", 0, 0x7FFFFFFF], ["winner", 0, 0x7FFFFFFF]]:
+			["phase", 0, Phase.size() - 1], ["save", 0, UNSAVED], ["seeker", 0, 0x7FFFFFFF], ["winner", 0, 0x7FFFFFFF]]:
 		var number: Variant = state.get(limits[0])
 		if not number is int or number < limits[1] or number > limits[2]:
 			return false
@@ -634,7 +635,10 @@ func _help_friends(runtime: SM64Runtime) -> void:
 	var together := mode == Mode.COOP and _session.is_active()
 	if not together and _rules.is_empty():
 		return
-	_set_rules(runtime, {level_num = 0, act = 0, star = SM64Runtime.STAR_ANY, flags = SM64Runtime.RULE_CAP_BOUNCE if together else 0})
+	var flags := SM64Runtime.RULE_CAP_BOUNCE if together else 0
+	if together and save == UNSAVED:
+		flags |= SM64Runtime.RULE_SKIP_SAVE
+	_set_rules(runtime, {level_num = 0, act = 0, star = SM64Runtime.STAR_ANY, flags = flags})
 	_send_rivals(runtime, together)
 	if _caps > 0:
 		_caps = 0

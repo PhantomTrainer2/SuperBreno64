@@ -8,8 +8,8 @@ signal game_entered
 ## Refazer game_data, no assistente
 signal rebuild_chosen
 
-enum Page { TITLE, SOLO, SPEEDRUN, HOST, JOIN, LOBBY, PICK, UPDATE, ROMS }
-enum Solo { CONTINUE, NEW_GAME, SPEEDRUN }
+enum Page { TITLE, SOLO, SPEEDRUN, HOST, JOIN, LOBBY, PICK, UPDATE, ROMS, SAVES }
+enum Solo { PLAY, SPEEDRUN }
 
 const MARGIN := 110
 const LIST_WIDTH := 640
@@ -17,9 +17,8 @@ const LIST_WIDTH := 640
 var page := Page.TITLE
 var picker: CostumePicker
 var primary: Button # A acao principal da pagina
-## Main diz se ha um save para continuar, e se ha um co-op comecado do zero
-var has_save := func() -> bool: return false
-var has_room_save := func() -> bool: return false
+## Main diz a pasta dos saves da ROM escolhida, de onde saem as 4 (SaveSlots)
+var get_save_base := func() -> String: return Main.SAVE_DIR
 
 var _session: Session
 var _versus: Versus
@@ -42,7 +41,9 @@ var _host_color := PlayerColors.RED
 var _hero_row: OptionRow
 var _hero_about: Label
 var _device := -1
-var _new_game: Button
+var _save_row: OptionRow
+## O save que se esta clonando, ou -1
+var _cloning := -1
 var _updater := Updater.new()
 var _update_button: Button
 var _update_bar: ProgressBar
@@ -146,7 +147,10 @@ func _unhandled_input(event: InputEvent) -> void:
 func back() -> void:
 	if _text_pad.visible:
 		_text_pad.close()
-	elif page == Page.SPEEDRUN:
+	elif page == Page.SAVES and _cloning >= 0:
+		MenuSounds.play(MenuSounds.Effect.BACK)
+		_show_saves()
+	elif page in [Page.SPEEDRUN, Page.SAVES]:
 		MenuSounds.play(MenuSounds.Effect.BACK)
 		_show_page(Page.SOLO)
 	elif page != Page.TITLE and _updater.state != Updater.State.DOWNLOADING:
@@ -184,6 +188,7 @@ func _show_page(new_page: Page) -> void:
 		Page.PICK: _build_pick()
 		Page.UPDATE: _build_update()
 		Page.ROMS: _build_roms()
+		Page.SAVES: _build_saves()
 	_update_footer()
 
 
@@ -269,7 +274,7 @@ func _build_update() -> void:
 ## A original e as hackroms de quem joga.
 func _build_roms() -> void:
 	var column := _add_wide_column("Selecionar ROM")
-	var about := UiStyle.label("Hackroms rodam o próprio código, com o Mario e os inimigos refeitos. Cada ROM tem o seu save, "
+	var about := UiStyle.label("Hackroms rodam o próprio código, com o Mario e os inimigos refeitos. Cada ROM tem os seus 4 saves, "
 			+ "e todos na sala precisam da mesma.", 26, UiStyle.DIM)
 	about.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	about.custom_minimum_size.x = 1000
@@ -340,25 +345,103 @@ func _build_solo() -> void:
 	_add_picker(column, _pick_solo_hero, _pick_solo_color)
 	_show_hero(Settings.hero)
 	picker.show_state(Settings.color, {}, false)
-	column.add_child(UiStyle.spacer(6))
+	_save_row = OptionRow.new("Save")
+	_save_row.custom_minimum_size.x = 620
+	_save_row.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_save_row.picked.connect(func(slot: int) -> void:
+		Settings.set_slot(slot)
+		_update_save_row())
+	column.add_child(_save_row)
 	var actions := UiStyle.row(20)
 	column.add_child(actions)
-	var saved: bool = has_save.call()
-	if saved:
-		primary = _add_button(actions, "Continuar", solo_chosen.emit.bind(Solo.CONTINUE))
-	_new_game = _add_button(actions, "Novo Jogo", _press_new_game.bind(saved))
-	if not saved:
-		primary = _new_game
+	primary = _add_button(actions, "", solo_chosen.emit.bind(Solo.PLAY))
+	_update_save_row()
+	_add_button(actions, "Clonar / Apagar", _show_saves)
 	_add_button(actions, "Modo Speedrun", _show_page.bind(Page.SPEEDRUN))
 	_add_button(actions, "Voltar", back)
-	var about := UiStyle.label("Speedrun: jogo do zero, com cronômetro. As estrelas não perguntam se é para salvar, e o seu save não muda.",
+	var about := UiStyle.label("Speedrun: jogo do zero, com cronômetro. As estrelas não perguntam se é para salvar, e os seus saves não mudam.",
 			24, Color(1, 1, 1, 0.85))
 	about.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	column.add_child(about)
 	for item in picker.cards:
-		item.focus_neighbor_bottom = item.get_path_to(primary)
+		item.focus_neighbor_bottom = item.get_path_to(_save_row)
+	_save_row.focus_neighbor_top = _save_row.get_path_to(picker.cards[Settings.color])
+	_save_row.focus_neighbor_bottom = _save_row.get_path_to(primary)
 	for action: Button in actions.get_children():
-		action.focus_neighbor_top = action.get_path_to(picker.cards[Settings.color])
+		action.focus_neighbor_top = action.get_path_to(_save_row)
+	_link_row(actions)
+	primary.grab_focus()
+
+
+func _update_save_row() -> void:
+	var slot := Settings.get_slot()
+	_save_row.show_values(_get_save_names(), slot, true)
+	primary.text = "Continuar" if SaveSlots.has_progress(SaveSlots.get_dir(get_save_base.call(), slot)) else "Novo Jogo"
+
+
+func _get_save_names() -> Array[String]:
+	var base: String = get_save_base.call()
+	var names: Array[String] = []
+	for slot in SaveSlots.COUNT:
+		names.append(SaveSlots.describe(base, slot))
+	return names
+
+
+func _show_saves(cloning := -1, message := "") -> void:
+	_cloning = cloning
+	_show_page(Page.SAVES)
+	_message.text = message
+
+
+## Clonar e apagar. Ao clonar, os outros saves viram os destinos.
+func _build_saves() -> void:
+	var column := _add_wide_column("Clonar o Save %d" % (_cloning + 1) if _cloning >= 0 else "Saves")
+	column.add_child(UiStyle.label(Roms.get_title() if _cloning < 0 else "Escolha para onde vai a cópia.", 28, UiStyle.DIM))
+	var base: String = get_save_base.call()
+	var list := GridContainer.new()
+	list.columns = 3
+	list.add_theme_constant_override("h_separation", 20)
+	list.add_theme_constant_override("v_separation", 14)
+	column.add_child(list)
+	primary = null
+	for slot in SaveSlots.COUNT:
+		var used := SaveSlots.has_progress(SaveSlots.get_dir(base, slot))
+		var line := UiStyle.panel(Color(0.02, 0.02, 0.04, 0.38), 16, 30, 10)
+		line.custom_minimum_size = Vector2(420, 72)
+		var text := UiStyle.label(SaveSlots.describe(base, slot), 32, UiStyle.WHITE if used else UiStyle.DIM, false)
+		text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		line.add_child(text)
+		list.add_child(line)
+		var buttons: Array[Button] = []
+		if _cloning < 0:
+			buttons.append(_add_button(list, "Clonar", _show_saves.bind(slot)))
+			var remove := _add_button(list, "Apagar", Callable())
+			remove.pressed.connect(_confirm.bind(remove, "O Save %d vai ser apagado. Aperte de novo para confirmar." % (slot + 1), func() -> void:
+				SaveSlots.discard(SaveSlots.get_dir(base, slot))
+				_show_saves(-1, "Save %d apagado." % (slot + 1))))
+			buttons.append(remove)
+		else:
+			var here := _add_button(list, "Clonar Aqui" if slot != _cloning else "Original", Callable())
+			var from := _cloning
+			var clone := func() -> void:
+				SaveSlots.clone(base, from, slot)
+				_show_saves(-1, "O Save %d agora é uma cópia do Save %d." % [slot + 1, from + 1])
+			if used:
+				here.pressed.connect(_confirm.bind(here, "A cópia toma o lugar do Save %d. Aperte de novo para confirmar." % (slot + 1), clone))
+			else:
+				here.pressed.connect(clone)
+			buttons.append(here)
+			list.add_child(Control.new())
+		for button in buttons:
+			button.disabled = slot == _cloning if _cloning >= 0 else not used
+			button.focus_mode = Control.FOCUS_NONE if button.disabled else Control.FOCUS_ALL
+			if primary == null and not button.disabled:
+				primary = button
+	var actions := UiStyle.row(20)
+	column.add_child(actions)
+	var leave := _add_button(actions, "Cancelar" if _cloning >= 0 else "Voltar", back)
+	if primary == null:
+		primary = leave
 	primary.grab_focus()
 
 
@@ -404,16 +487,18 @@ func _build_speedrun() -> void:
 	rows[0].grab_focus()
 
 
-## Com um save guardado, um jogo novo pede um segundo toque.
-func _press_new_game(saved: bool) -> void:
-	if saved and _new_game.text != "Confirmar":
-		_new_game.text = "Confirmar"
-		_message.text = "O jogo novo toma o lugar do save atual. Aperte de novo para confirmar."
-		_new_game.focus_exited.connect(func() -> void:
-			_new_game.text = "Novo Jogo"
-			_message.text = "", CONNECT_ONE_SHOT)
+## O que faz perder um save pede um segundo toque; sair do botao cancela.
+func _confirm(button: Button, question: String, action: Callable) -> void:
+	if button.text == "Confirmar":
+		action.call()
 		return
-	solo_chosen.emit(Solo.NEW_GAME)
+	var before := button.text
+	button.text = "Confirmar"
+	_message.text = question
+	button.focus_exited.connect(func() -> void:
+		if button.is_inside_tree() and not button.is_queued_for_deletion():
+			button.text = before
+			_message.text = "", CONNECT_ONE_SHOT)
 
 
 func _build_host() -> void:
@@ -507,6 +592,7 @@ func create_room() -> void:
 	if error != OK:
 		_message.text = "Não foi possível abrir a porta %d. Ela já está em uso?" % port
 		return
+	_versus.configure(_versus.mode, _versus.course, _versus.minutes, Settings.get_slot())
 	_show_page(Page.LOBBY)
 
 
@@ -613,9 +699,13 @@ func _update_rules() -> void:
 	var selected := 0
 	match mode:
 		Versus.Mode.COOP:
-			values.assign(["Save do host", "Jogo novo"])
-			if _versus.save == Versus.Save.LAST_NEW or (_session.role == Session.Role.HOST and has_room_save.call()):
-				values.append("Último jogo novo")
+			# Os amigos nao sabem quantas estrelas tem cada save do host
+			if _session.role == Session.Role.HOST:
+				values.assign(_get_save_names())
+			else:
+				for slot in SaveSlots.COUNT:
+					values.append("Save %d do host" % (slot + 1))
+			values.append("Novo, sem salvar")
 			selected = _versus.save
 		Versus.Mode.HIDE, Versus.Mode.PROP_HUNT:
 			for minutes in Versus.MINUTES:
@@ -629,7 +719,8 @@ func _update_rules() -> void:
 		_detail_row.set_title({Versus.Mode.COOP: "Save", Versus.Mode.HIDE: "Tempo", Versus.Mode.PROP_HUNT: "Tempo", Versus.Mode.LEVEL_RACE: "Fase"}[mode])
 		_detail_row.show_values(values, selected, editable)
 	_about.text = {
-		Versus.Mode.COOP: "Todos no mesmo jogo: as estrelas de cada um valem para o grupo.",
+		Versus.Mode.COOP: "Todos do zero, no mesmo jogo. Nada fica salvo no fim." if _versus.save == Versus.UNSAVED \
+				else "Todos no mesmo jogo: as estrelas de cada um valem para o grupo e ficam no save do host.",
 		Versus.Mode.RACE: "Todos do zero, cada um com as suas estrelas, e os golpes machucam. Vence quem zerar o jogo primeiro.",
 		Versus.Mode.HIDE: "O caçador sorteado escolhe a fase. Encostou, pegou!",
 		Versus.Mode.PROP_HUNT: "Copie os objetos da fase com [%s] e se misture. O caçador precisa atacar, e errar o alvo custa energia." \
@@ -661,7 +752,7 @@ func _pick_mode(index: int) -> void:
 
 func _pick_detail(index: int) -> void:
 	match _versus.mode:
-		Versus.Mode.COOP: _versus.configure(_versus.mode, _versus.course, _versus.minutes, index as Versus.Save)
+		Versus.Mode.COOP: _versus.configure(_versus.mode, _versus.course, _versus.minutes, index)
 		Versus.Mode.HIDE, Versus.Mode.PROP_HUNT: _versus.configure(_versus.mode, _versus.course, Versus.MINUTES[index], _versus.save)
 		Versus.Mode.LEVEL_RACE: _versus.configure(_versus.mode, index + 1, _versus.minutes, _versus.save)
 
@@ -754,7 +845,8 @@ func _add_wide_column(title: String) -> VBoxContainer:
 func _add_button(parent: Control, text: String, action: Callable) -> Button:
 	var button := UiStyle.button(text, 36)
 	button.custom_minimum_size = Vector2(340, 72)
-	button.pressed.connect(action)
+	if action.is_valid():
+		button.pressed.connect(action)
 	parent.add_child(button)
 	return button
 

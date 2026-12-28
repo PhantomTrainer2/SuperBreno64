@@ -19,6 +19,11 @@ pula alto e cai devagar, a Peach flutua e o Yoshi bate as pernas no ar. Na movim
 boné do Luigi e a Tiara da Peach fazem o papel do Cappy, e a língua do Yoshi engole os inimigos,
 que viram moedas.
 
+## Saves
+
+Cada ROM tem 4 saves, que podem ser clonados e apagados no menu. No co-op, o host escolhe um dos
+seus ou começa um jogo novo que não fica guardado. O Modo Speedrun não mexe em nenhum.
+
 ## Hackroms
 
 **Selecionar ROM**, no menu, carrega uma hackrom sua (ou um patch `.bps`/`.ips` sobre a sua ROM

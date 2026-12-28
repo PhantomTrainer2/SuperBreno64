@@ -58,7 +58,7 @@ func _enter_tree() -> void:
 		Roms.hacks[id] = {name = Roms.clean_name(rom.get_file().get_basename()), path = rom, courses = []}
 		Roms.selected = id
 		if get_option("scenario", "") == "hack":
-			Main._erase_save(Roms.get_save_dir(main.save_dir))
+			SaveSlots.erase(Roms.get_save_dir(main.save_dir))
 
 
 func _ready() -> void:

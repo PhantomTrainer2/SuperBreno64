@@ -71,12 +71,16 @@ func run(test: Node) -> void:
 	_main.session.request_color(PlayerColors.YELLOW)
 	_test.check(_main.session.get_me().color == PlayerColors.GREEN, "nem o host toma a cor de outro")
 	await _shoot("lobby")
-	menu._detail_row.picked.emit(1)
-	_test.check(_main.versus.save == Versus.Save.NEW and menu._detail_row._label.text == "Jogo novo", "o host escolhe comecar o co-op do zero")
+	_test.check(_main.versus.save == 0 and menu._detail_row._label.text.begins_with("Save 1") and menu._detail_row._values.size() == 5,
+			"o host escolhe um dos 4 saves: %s" % menu._detail_row._label.text)
+	menu._detail_row.picked.emit(Versus.UNSAVED)
+	_test.check(_main.versus.save == Versus.UNSAVED and menu._detail_row._label.text == "Novo, sem salvar", "ou comeca o co-op do zero")
+	await _shoot("lobby_unsaved")
 	menu.primary.pressed.emit()
 	await _test.wait(1.5)
-	_test.check(_main.runtime.has_mario() and _main.runtime.get_ui_state().stars == 0 and _main.get_meta(&"save_dir") == _main.save_dir + "_room",
-			"e joga em um save a parte")
+	_test.check(_main.runtime.has_mario() and _main.runtime.get_ui_state().stars == 0 and _main.get_meta(&"save_dir") == _main.save_dir + "_unsaved",
+			"e joga fora dos saves")
+	_test.check(_main.versus._rules.flags & SM64Runtime.RULE_SKIP_SAVE != 0, "sem perguntar se e para salvar")
 	_main.quit_to_menu()
 	await _test.wait(0.3)
 	_test.check(menu.page == StartMenu.Page.TITLE and not _main.session.is_active(), "B sai da sala")

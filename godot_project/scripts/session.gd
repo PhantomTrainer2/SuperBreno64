@@ -23,7 +23,7 @@ signal ended(reason: String)
 enum Role { NONE, HOST, CLIENT }
 
 ## Muda sempre que as mensagens abaixo mudarem.
-const PROTOCOL := 9
+const PROTOCOL := 10
 const MAX_PLAYERS := 4
 const DEFAULT_PORT := 27015
 const HOST_ID := 1
