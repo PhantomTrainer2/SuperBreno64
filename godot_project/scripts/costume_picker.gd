@@ -9,6 +9,7 @@ const CARD_SIZE := Vector2(212, 318)
 var cards: Array[Button] = []
 
 var _status: Array[Label] = []
+var _titles: Array[Label] = []
 var _previews: Array[MarioPreview] = []
 
 
@@ -32,6 +33,7 @@ func _init() -> void:
 		column.add_child(preview)
 		_previews.append(preview)
 		var title := UiStyle.label(PlayerColors.NAMES[color], 28)
+		_titles.append(title)
 		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		column.add_child(title)
 		var status := UiStyle.label("", 20, Color(1, 1, 1, 0.85))
@@ -40,6 +42,13 @@ func _init() -> void:
 		column.add_child(status)
 		_status.append(status)
 	show_state(PlayerColors.NONE, {})
+
+
+## hero: indice em Heroes
+func show_hero(hero: int) -> void:
+	for color in _previews.size():
+		_previews[color].set_hero(hero)
+		_titles[color].text = Heroes.get_color_name(hero, color)
 
 
 ## selected: a cor deste jogador; taken: cor -> apelido de quem ja a tem; shared: ha

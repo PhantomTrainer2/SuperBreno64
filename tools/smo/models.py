@@ -8,6 +8,7 @@
     crop      so o que esta na caixa: minimo, maximo e a nova origem, em metros
     crease    refaz as normais, com quina a partir deste angulo
     size      lado maximo das texturas
+    skinned   mantem os ossos mesmo sem animacoes
     cycles    animacoes criadas aqui; ver add_cycles() em convert.py
 """
 
@@ -44,6 +45,11 @@ MODELS = {
     # Os olhos do Cappy, que o jogo poe no bone do Mario
     "cappy_eyes": {"archive": "CapManHeroEyes", "hide": "EyeClose|EyeHalf", "size": 256,
                    "materials": {"EyePupilLeftMT": {"alpha": True}, "EyePupilRightMT": {"alpha": True}}},
+    # Os da Tiara, que faz as vezes do Cappy da Peach
+    "tiara_eyes": {"archive": "CapManHeroineEyes", "hide": "EyeClose|EyeHalf", "size": 256,
+                   "materials": {"EyePupilLeftMT": {"alpha": True}, "EyePupilRightMT": {"alpha": True}}},
+    # Estica ao longo do z
+    "yoshi_tongue": {"archive": "YoshiTongue", "size": 256, "skinned": True},
     "koopa_shell": {"archive": "NokonokoShell", "size": 256},
     "chomp_chain": {"archive": "WanwanChain", "size": 256},
     "chomp_post": {"archive": "WanwanPile", "size": 256},

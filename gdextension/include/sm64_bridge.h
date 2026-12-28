@@ -23,7 +23,7 @@
 # define SM64_BRIDGE_API
 #endif
 
-#define SM64_BRIDGE_API_VERSION 12
+#define SM64_BRIDGE_API_VERSION 13
 
 #ifdef __cplusplus
 extern "C" {
@@ -134,6 +134,7 @@ typedef struct SM64MarioSnapshot {
     float up[3];            /* para onde aponta a cabeca do modelo: (0, 1, 0), ou a normal
                              * da ladeira quando o jogo o deita nela */
     int32_t visible;        /* 0 = o jogo o tirou de cena (dentro do canhao, por exemplo) */
+    int32_t ability;        /* SM64_ABILITY_* em uso neste tick */
 } SM64MarioSnapshot;
 
 /* ERR_NOT_AVAILABLE (e *out zerado) quando nao ha Mario na cena. */
@@ -148,6 +149,23 @@ enum {
 
 /* Vale ate ser trocado. O padrao e o classico. */
 SM64_BRIDGE_API int32_t sm64_bridge_set_movement(int32_t mode);
+
+/* ---- Personagens ------------------------------------------------------- */
+
+/* Todos fazem tudo o que o Mario faz, nos dois movimentos. No moderno, Luigi e Peach jogam o
+ * proprio chapeu; o Yoshi, em vez disso, estica a lingua e engole os inimigos, que viram
+ * moedas. SM64CapSnapshot mostra entao a ponta dela, FLYING ou RETURNING. */
+enum {
+    SM64_CHARACTER_MARIO = 0,
+    SM64_CHARACTER_LUIGI = 1, /* pula mais alto e cai devagar */
+    SM64_CHARACTER_PEACH = 2, /* flutua enquanto o A estiver apertado */
+    SM64_CHARACTER_YOSHI = 3  /* bate as pernas e sobe um pouco mais */
+};
+
+enum { SM64_ABILITY_NONE = 0, SM64_ABILITY_FLOAT = 1, SM64_ABILITY_FLUTTER = 2 };
+
+/* Vale ate ser trocado. O padrao e o Mario. */
+SM64_BRIDGE_API int32_t sm64_bridge_set_character(int32_t character);
 
 /* Acoes que o SM64 nao tem, em SM64MarioSnapshot.action */
 #define SM64_ACT_CAP_THROW         0x0000044C

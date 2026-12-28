@@ -85,6 +85,11 @@ func _connect_all() -> bool:
 		return false
 	_test.check(menu.page == StartMenu.Page.LOBBY and menu.primary.disabled == (_slot > 0),
 			"lobby aberto; so entra no jogo quem ja tem cor")
+	# --hero=N poe todos no mesmo personagem; no co-op, sem ele, cada um e um
+	var hero := int(_test.get_option("hero", str(_slot) if _test.get_option("scenario", "") == "mp" else "0"))
+	menu._hero_row.picked.emit(hero)
+	_test.check(await _until(func() -> bool: return _session.get_me().hero == hero and menu.picker._previews[0].mario.hero == hero, 3.0),
+			"personagem: %s" % Heroes.NAMES[hero])
 	return await _barrier("conectados")
 
 

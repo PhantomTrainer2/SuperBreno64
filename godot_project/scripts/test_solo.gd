@@ -40,6 +40,16 @@ func _check_new_game() -> void:
 	await _tap(JOY_BUTTON_DPAD_RIGHT)
 	await _tap(JOY_BUTTON_A)
 	_test.check(Settings.color == PlayerColors.GREEN, "a cor do Mario e escolhida ali")
+	await _tap(JOY_BUTTON_DPAD_UP)
+	for hero in [Heroes.LUIGI, Heroes.PEACH, Heroes.YOSHI]:
+		await _tap(JOY_BUTTON_DPAD_RIGHT)
+		await _test.wait(0.5)
+		_test.check(Settings.hero == hero and menu.picker._previews[0].mario.hero == hero, "e o personagem: %s" % Heroes.NAMES[hero])
+		await _shoot("menu_%s" % Heroes.MODELS[hero])
+	await _tap(JOY_BUTTON_DPAD_RIGHT)
+	await _tap(JOY_BUTTON_DPAD_DOWN)
+	menu.picker.cards[PlayerColors.GREEN].grab_focus()
+	await _tap(JOY_BUTTON_A)
 	await _shoot("menu")
 	await _tap(JOY_BUTTON_DPAD_DOWN)
 	_test.check(_focused() == "Novo Jogo", "e o foco volta aos botoes")
@@ -145,7 +155,7 @@ func _check_speedrun() -> void:
 	Settings.modern_camera = true
 	_test.check(not Settings.uses_modern_camera(), "travados ate o fim")
 	Settings.modern_camera = false
-	_test.check(_main.hud._run_style.text == "Movimento moderno · Câmera clássica", "escrito na tela: %s" % _main.hud._run_style.text)
+	_test.check(_main.hud._run_style.text == "Mario · Movimento moderno · Câmera clássica", "escrito na tela: %s" % _main.hud._run_style.text)
 	_test.check(_main.hud._run_box.visible and _main._run_ticks > 60 and _runtime.get_ui_state().stars == 0, "cronometro correndo: %s" % _main.hud._run_time.text)
 	_test.check(not _main.can_debug(), "sem Debug no speedrun")
 	await _shoot("speedrun")

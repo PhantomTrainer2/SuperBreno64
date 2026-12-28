@@ -251,15 +251,17 @@ ADAPTED = {
     "sm64_bridge.c": adapt_bridge,
     "cappy.c": None,
     "captures.c": None,
+    "characters.c": None,
     "far_objects.c": adapt_far_objects,
     "modern_camera.c": None,
     "modern_moves.c": None,
     "puppets.c": adapt_puppets,
     "rules.c": adapt_rules,
+    "tongue.c": None,
 }
 
 
-KEPT_INCLUDES = {"headless_hooks.h", "headless_internal.h", "modern_moves.h", "sm64_bridge.h", "behavior_table.inc.c",
+KEPT_INCLUDES = {"headless_hooks.h", "headless_internal.h", "modern_moves.h", "characters.h", "sm64_bridge.h", "behavior_table.inc.c",
                  "vertices.inc"}
 
 
@@ -281,7 +283,7 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     write_constants(sm64ex, output)
 
-    for name in ("headless_hooks.h", "headless_internal.h", "modern_moves.h"):
+    for name in ("headless_hooks.h", "headless_internal.h", "modern_moves.h", "characters.h"):
         (output / name).write_text(adapt_common((HEADLESS / name).read_text(encoding="utf-8")), encoding="utf-8", newline="\n")
     for name, adapt in ADAPTED.items():
         text = adapt_common((HEADLESS / name).read_text(encoding="utf-8"))

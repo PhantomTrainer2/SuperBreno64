@@ -3,7 +3,8 @@ extends BoneAttachment3D
 ## Asas do Wing Cap. O Odyssey nao tem esse bone, entao as penas sao modeladas
 ## aqui e batem no ritmo do SM64 (geo_mario_rotate_wing_cap_wings).
 
-const BONE := "Head_Cap"
+## O do Mario, e o dos outros
+const BONES: Array[String] = ["Head_Cap", "Head"]
 ## Penas de cada asa: [angulo em graus acima da horizontal, comprimento em metros]
 const FEATHERS: Array[Array] = [[62.0, 0.42], [42.0, 0.45], [22.0, 0.4], [2.0, 0.31], [-18.0, 0.21]]
 const FEATHER_WIDTH := 0.11
@@ -16,12 +17,11 @@ var _sides: Array[Node3D] = []
 var _time := 0.0
 
 
-## Prende as asas dos dois lados do bone, na pose de descanso.
-func attach(skeleton: Skeleton3D, cap: MeshInstance3D) -> void:
+## Prende as asas dos dois lados do bone, que na pose de descanso ocupa box.
+func attach(skeleton: Skeleton3D, box: AABB) -> void:
 	skeleton.add_child(self)
-	bone_name = BONE
-	var box := cap.get_aabb()
-	var to_bone := skeleton.get_bone_global_rest(skeleton.find_bone(BONE)).affine_inverse()
+	bone_name = BONES[0] if skeleton.find_bone(BONES[0]) >= 0 else BONES[1]
+	var to_bone := skeleton.get_bone_global_rest(skeleton.find_bone(bone_name)).affine_inverse()
 	for side: float in [1.0, -1.0]:
 		var hinge := Node3D.new()
 		var place := Vector3(side * box.size.x * 0.42, box.position.y + box.size.y * 0.5, box.get_center().z - box.size.z * 0.12)

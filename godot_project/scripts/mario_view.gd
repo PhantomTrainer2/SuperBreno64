@@ -1,7 +1,7 @@
 class_name MarioView
 extends Node3D
-## Mario do Odyssey, animado conforme o estado que o core informa. Nada aqui
-## influencia a simulacao.
+## O personagem do jogador, no visual do Odyssey, animado conforme o estado que o core
+## informa. Nada aqui influencia a simulacao.
 
 ## O Mario do Odyssey tem 1,53 m; o do SM64, 1,60 m (100 unidades = 1 m).
 const MODEL_SCALE := 1.05
@@ -34,15 +34,24 @@ const BLINK_FROM := 3
 const CARRY_BONES: Array[String] = ["Shoulder", "Arm", "Hand", "Spine2"]
 
 const BLINK_SECONDS := 0.1
+## A boca do Yoshi na pose de descanso
+const MOUTH := Vector3(0, 1.08, 0.16)
 
 var model: Node3D
+## Indice em Heroes; pode mudar a qualquer momento.
+var hero := Heroes.MARIO:
+	set(value):
+		if value != hero and Heroes.exists(value):
+			hero = value
+			if is_node_ready():
+				_build_model()
 ## Indice em PlayerColors; pode mudar a qualquer momento.
 var costume := PlayerColors.RED:
 	set(value):
 		if value != costume:
 			costume = value
 			_update_outfit()
-## O traje de Mario 64 do Odyssey, no lugar da cor.
+## O traje de Mario 64 do Odyssey, no lugar da cor. So o Mario tem.
 var retro := false:
 	set(value):
 		if value != retro:
@@ -50,8 +59,10 @@ var retro := false:
 			_update_outfit()
 
 var _shadow := BlobShadow.new()
-var _wings := CapWings.new()
+var _wings: CapWings
 var _cappy := CappyView.new()
+var _tongue := TongueView.new()
+var _skeleton: Skeleton3D
 ## Onde o Cappy esta neste tick, ou {} na cabeca, e o que aparece no lugar do Mario
 var _cap := {}
 var _look := {}
@@ -60,6 +71,7 @@ var _tree: AnimationTree
 var _transition: AnimationNodeTransition
 var _meshes: Dictionary[StringName, MeshInstance3D] = {}
 var _strides := PackedFloat32Array()
+var _modern := false
 ## As pecas de mario.glb que o traje troca: nome -> [malha, skin]
 var _original_parts: Dictionary[StringName, Array] = {}
 ## As que o traje de agora nao tem
@@ -85,26 +97,45 @@ var _flags := -1
 var _solid := 1.0
 var _blink_timer := 2.0
 ## Fica na memoria: reler o arquivo a cada Mario travaria quando um amigo chega
-static var _scene: PackedScene
+static var _scenes: Dictionary[int, PackedScene] = {}
 
 
 func _ready() -> void:
 	_shadow.top_level = true
 	add_child(_shadow)
 	add_child(_cappy)
-	if not ResourceLoader.exists(GameFiles.model("mario")):
+	add_child(_tongue)
+	if Heroes.exists(hero):
+		_build_model()
+	else:
 		push_warning("o modelo do Mario nao existe; rode tools/convert_smo_assets.ps1")
-		return
-	if _scene == null:
-		_scene = load(GameFiles.model("mario"))
-	model = _scene.instantiate()
-	model.scale = Vector3.ONE * MODEL_SCALE
+
+
+## Monta o personagem de agora no lugar do anterior.
+func _build_model() -> void:
+	if model != null:
+		model.free()
+	_meshes.clear()
+	_original_parts.clear()
+	_absent.clear()
+	_outfit.clear()
+	_strides.clear()
+	_entry = {}
+	_clip = &""
+	_finished = false
+	if hero not in _scenes:
+		_scenes[hero] = load(Heroes.get_model(hero))
+	model = _scenes[hero].instantiate()
+	model.scale = Vector3.ONE * Heroes.SCALES[hero]
 	add_child(model)
 	for mesh: MeshInstance3D in model.find_children("*", "MeshInstance3D"):
 		_meshes[mesh.name] = mesh
 		CharacterMaterials.prepare(mesh)
 	_player = model.find_children("*", "AnimationPlayer")[0]
-	_wings.attach(model.find_children("*", "Skeleton3D")[0], _meshes[&"Cap"])
+	_skeleton = model.find_children("*", "Skeleton3D")[0]
+	_wings = CapWings.new()
+	_wings.attach(_skeleton, Heroes.WINGS[hero])
+	_cappy.dress(hero)
 	AnimationBase.apply(_player, &"Wait")
 	for clip in MarioAnimations.STARTS:
 		AnimationBase.trim(_player, clip, MarioAnimations.STARTS[clip])
@@ -143,20 +174,25 @@ func tick(mario: Dictionary) -> void:
 	_cap = mario.get("cap", {})
 	_look = mario.get("look", {})
 	_shadow.visible = _look.is_empty()
-	if _flags != mario.flags or is_capped != _cap.is_empty():
+	var modern: bool = mario.get("modern", false)
+	if _flags != mario.flags or is_capped != _cap.is_empty() or modern != _modern:
 		_flags = mario.flags
+		_modern = modern
 		_update_outfit()
 		_update_cap()
 	retro = mario.get("retro", retro)
 
 	var entry := MarioAnimations.find(mario.action, mario.anim_id, mario.get("modern", false), mario.get("throw", 0))
+	var own := MarioAnimations.find_own(hero, mario)
+	if own:
+		entry = own
 	var rolling: bool = entry.get("rolling", false)
 	if rolling and _clip == &"Rolling":
 		entry = _entry # Pousou rolando: continua, sem se encolher de novo
 	if returned and entry.clip == &"Wait":
-		_start_special(MarioAnimations.CATCH)
+		_start_special(MarioAnimations.SWALLOW if hero == Heroes.YOSHI else MarioAnimations.CATCH)
 	if entry.clip == &"Fall" and _entry_time < _entry.get("linger", 0.0) \
-			or _entry == MarioAnimations.CATCH and entry.clip == &"Wait":
+			or _entry in [MarioAnimations.CATCH, MarioAnimations.SWALLOW] and entry.clip == &"Wait":
 		return
 	# O SM64 pode recomecar a mesma animacao, como em dois golpes seguidos
 	var again: bool = mario.anim_id == _anim_id and mario.anim_frame < _anim_frame - 1 and not _loops(entry.clip) and not rolling
@@ -184,7 +220,10 @@ func animate(delta: float, cap := {}) -> void:
 		return
 	_fade(delta)
 	_entry_time += delta
-	_cappy.update(cap if not cap.is_empty() else _cap, _meshes[&"Cap"], delta)
+	if cap.is_empty():
+		cap = _cap
+	if hero != Heroes.YOSHI:
+		_cappy.update(cap, _meshes[&"Cap"], delta)
 	# Pisca enquanto esta invencivel, como no jogo
 	model.visible = _look.is_empty() and (_invincible < BLINK_FROM or Engine.get_process_frames() / 4 % 2 == 0)
 
@@ -200,6 +239,9 @@ func animate(delta: float, cap := {}) -> void:
 	var weight := 1.0 - exp(-delta * 3.0 / _entry.get("fade", MarioAnimations.DEFAULT_FADE))
 	_offset = _offset.lerp(offset, weight)
 	model.position = _offset
+	if hero == Heroes.YOSHI:
+		var mouth := _get_mouth()
+		_tongue.update(mouth, cap.position if cap else mouth)
 
 	_carry = move_toward(_carry, 1.0 if _entry.get("carry", false) else 0.0, delta * 8.0)
 	_tree["parameters/carry/blend_amount"] = _carry
@@ -211,6 +253,13 @@ func animate(delta: float, cap := {}) -> void:
 	if _blink_timer < -BLINK_SECONDS:
 		_blink_timer = randf_range(2.0, 5.0)
 	_update_eyes(_blink_timer < 0.0 or _entry_time > _entry.get("eyes", INF))
+
+
+## A boca do Yoshi, onde a lingua comeca
+func _get_mouth() -> Vector3:
+	var bone := _skeleton.find_bone(&"Mouth")
+	var place := _skeleton.get_bone_global_rest(bone).affine_inverse() * MOUTH
+	return _skeleton.global_transform * _skeleton.get_bone_global_pose(bone) * place
 
 
 func _fade(delta: float) -> void:
@@ -250,10 +299,10 @@ func _build_tree() -> void:
 		node.stretch_time_scale = true
 		node.loop_mode = Animation.LOOP_LINEAR
 		gaits.add_blend_point(node, gait[1], -1, gait[0])
-		_strides.append(gait[2] * animation.length)
+		_strides.append(gait[2] * animation.length * Heroes.STRIDES[hero])
 
 	_transition = AnimationNodeTransition.new()
-	var clips := MarioAnimations.get_clips()
+	var clips := MarioAnimations.get_clips(hero)
 	_transition.input_count = clips.size() + 1
 	_transition.allow_transition_to_self = true
 	# Sem curva, um quadro mais longo que o fim da transicao extrapola a pose; a curva a limita
@@ -280,13 +329,14 @@ func _build_tree() -> void:
 	root.connect_node(&"carry", 1, &"carry_pose")
 	_transition.set_input_name(0, String(MarioAnimations.MOVE))
 	root.connect_node(&"state", 0, &"carry")
-	for table: Dictionary in [MarioAnimations.BY_ACTION, MarioAnimations.MODERN, MarioAnimations.BY_ANIM]:
-		for entry: Variant in table.values():
+	for table: Array in [MarioAnimations.BY_ACTION.values(), MarioAnimations.MODERN.values(), MarioAnimations.BY_ANIM.values(),
+			[MarioAnimations.FLUTTER]]:
+		for entry: Variant in table:
 			if entry is Dictionary and entry.get("loop", false) and _player.has_animation(entry.clip):
 				_player.get_animation(entry.clip).loop_mode = Animation.LOOP_LINEAR
 	for i in clips.size():
 		if not _player.has_animation(clips[i]):
-			push_error("animacao %s nao existe em mario.glb" % clips[i])
+			push_error("animacao %s nao existe em %s.glb" % [clips[i], Heroes.MODELS[hero]])
 			clips[i] = &"Wait"
 		var node_name := StringName("clip_%d" % i)
 		root.add_node(node_name, _animation_node(clips[i]))
@@ -343,16 +393,18 @@ func _update_move(speed: float) -> void:
 # Aparencia
 
 ## Os bones de metal e invisivel vencem a cor e o traje de Mario 64, que voltam quando
-## o efeito acaba. O Mario invisivel e o original, sem o bone, como no Odyssey.
+## o efeito acaba. O Mario invisivel e o original, sem o bone, como no Odyssey. Os outros
+## nao tem outros trajes: so o material muda.
 func _update_outfit() -> void:
 	if model == null:
 		return
 	var metal := _flags & FLAG_METAL_CAP != 0
 	var vanish := _flags & FLAG_VANISH_CAP != 0
-	var path := PlayerColors.METAL_MODEL if metal else "" if vanish else PlayerColors.RETRO_MODEL if retro \
-			else PlayerColors.MODELS[costume]
-	if path in [PlayerColors.METAL_MODEL, PlayerColors.RETRO_MODEL] and not ResourceLoader.exists(path):
-		path = PlayerColors.MODELS[costume]
+	var path := Heroes.get_outfit(hero, costume)
+	if hero == Heroes.MARIO:
+		var special := PlayerColors.METAL_MODEL if metal else "" if vanish else PlayerColors.RETRO_MODEL if retro else path
+		if special == "" or ResourceLoader.exists(special):
+			path = special
 	var wanted := [path, metal, vanish]
 	if wanted == _outfit:
 		return
@@ -394,11 +446,13 @@ func _wear(path: String) -> void:
 		return
 	if not ResourceLoader.exists(path) or OS.get_cmdline_user_args().has("--no-costumes"):
 		for part: StringName in [&"Body", &"Cap"]:
+			if part not in _meshes:
+				continue
 			_original_parts[part] = [_meshes[part].mesh, _meshes[part].skin]
 			_meshes[part].mesh = CharacterMaterials.get_recolored(_meshes[part], PlayerColors.COLORS[costume])
 		return
 	var scene := (load(path) as PackedScene).instantiate()
-	if scene.find_child("Face") != null:
+	if path in [PlayerColors.METAL_MODEL, PlayerColors.RETRO_MODEL]:
 		# Um corpo inteiro: o que ele nao tem, como o bigode, nao aparece
 		_absent.assign(_meshes.keys().filter(func(part: StringName) -> bool: return scene.find_child(part) == null))
 	for mesh: MeshInstance3D in scene.find_children("*", "MeshInstance3D"):
@@ -436,8 +490,12 @@ func _update_eyes(closed: bool) -> void:
 func _update_cap() -> void:
 	var on_head := _flags & FLAG_CAP_ON_HEAD != 0 and _cap.is_empty()
 	var bare := not on_head or _flags & FLAG_VANISH_CAP != 0
-	_show(&"Cap", not bare)
-	_show(&"Hair", not bare)
+	# A Peach so troca a coroa pela Tiara onde ela serve de Cappy
+	var crowned := hero == Heroes.PEACH and not _modern
+	_show(&"Cap", not bare and not crowned)
+	_show(&"Crown", not bare and crowned)
+	_show(&"CrownGem", not bare and crowned)
+	_show(&"Hair", not bare or &"HairNoCap" not in _meshes)
 	_show(&"HairNoCap", bare)
 	for part: StringName in [&"Eyeball", &"Mustache"]:
 		_show(part, true)
@@ -445,4 +503,5 @@ func _update_cap() -> void:
 
 
 func _show(part: StringName, shown: bool) -> void:
-	_meshes[part].visible = shown and part not in _absent
+	if part in _meshes:
+		_meshes[part].visible = shown and part not in _absent

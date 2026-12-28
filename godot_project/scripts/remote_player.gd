@@ -12,7 +12,6 @@ const MAX_STEP := 1.5
 const MAX_TURN := 1.8
 ## O mesmo para a camera, que gira longe do Mario
 const MAX_CAMERA_STEP := 3.0
-const NAME_HEIGHT := 2.05
 ## Fora de cena: entrando em um quadro, ou pego no esconde-esconde
 const HIDDEN_ACTIONS: Array[int] = [Versus.ACT_DISAPPEARED, 0x00001371] # e dentro do canhao
 
@@ -24,7 +23,8 @@ var _snapshots: Array[Dictionary] = []
 var _clock := 0.0
 
 
-func setup(nickname: String, color: int) -> void:
+func setup(nickname: String, color: int, hero := Heroes.MARIO) -> void:
+	mario.hero = hero
 	mario.costume = color
 	add_child(mario)
 	_name.text = nickname
@@ -36,7 +36,6 @@ func setup(nickname: String, color: int) -> void:
 	_name.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	_name.render_priority = 2
 	_name.outline_render_priority = 1
-	_name.position.y = NAME_HEIGHT
 	add_child(_name)
 
 	var size := _name.font.get_string_size(nickname, HORIZONTAL_ALIGNMENT_LEFT, -1, _name.font_size) * _name.pixel_size
@@ -49,7 +48,6 @@ func setup(nickname: String, color: int) -> void:
 	quad.material = material
 	_plate.mesh = quad
 	_plate.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_plate.position.y = NAME_HEIGHT
 	add_child(_plate)
 	hide()
 
@@ -139,7 +137,7 @@ func animate(delta: float, info: Dictionary) -> void:
 	transform = Transform3D(Basis(turn), place)
 	if visible:
 		# As plaquinhas ficam de pe mesmo com o Mario deitado ou de cabeca para baixo
-		_name.global_position = place + Vector3.UP * NAME_HEIGHT
+		_name.global_position = place + Vector3.UP * Heroes.NAME_HEIGHTS[mario.hero]
 		_plate.global_position = _name.global_position
 		mario.animate(delta, cap)
 

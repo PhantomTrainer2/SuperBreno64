@@ -32,6 +32,8 @@ param(
     [int]$Port = 27115,
     [int]$TimeoutSeconds = 200,
     [string]$Only = '', # Com courses: os numeros das fases, separados por virgula (16 e 17 = castelo e jardim)
+    [ValidateRange(-1, 3)]
+    [int]$Hero = -1, # Todos com o mesmo personagem: 0 = Mario, 1 = Luigi, 2 = Peach, 3 = Yoshi
     [string]$Rom = '', # Hackrom: todos a carregam
     [string]$Package = '' # Pasta com SuperBreno64.exe e game_data: testa o jogo exportado
 )
@@ -49,6 +51,7 @@ $shot = (Join-Path $PSScriptRoot $(if ($Mode -eq 'coop') { 'last_frame_mp.png' }
 $scenario = if ($Mode -eq 'coop') { '--scenario=mp' } else { "--scenario=versus --mode=$Mode" }
 $with = if ($Rom) { ' "--rom={0}"' -f $Rom } else { '' }
 if ($Only) { $with += " --only=$Only" }
+if ($Hero -ge 0) { $with += " --hero=$Hero" }
 $processes = foreach ($slot in 0..($Players - 1)) {
     $log = Join-Path ([IO.Path]::GetTempPath()) "sm64_mp_${Mode}_${Port}_$slot.log"
     if (Test-Path $log) { Remove-Item $log }

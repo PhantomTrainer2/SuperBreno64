@@ -12,6 +12,13 @@ próprias cópias dos dois jogos: a ROM americana de Super Mario 64 e o RomFS de
 2. Abra `SuperBreno64.exe` e siga o assistente. O passo a passo está em [LEIA-ME.txt](tools/package/LEIA-ME.txt).
 3. As próximas versões chegam pelo botão **Atualizar**, no menu.
 
+## Personagens
+
+Mario, Luigi, Peach e Yoshi, cada um em 4 cores. Todos têm os movimentos do Mario, e mais: o Luigi
+pula alto e cai devagar, a Peach flutua e o Yoshi bate as pernas no ar. Na movimentação moderna, o
+boné do Luigi e a Tiara da Peach fazem o papel do Cappy, e a língua do Yoshi engole os inimigos,
+que viram moedas.
+
 ## Hackroms
 
 **Selecionar ROM**, no menu, carrega uma hackrom sua (ou um patch `.bps`/`.ips` sobre a sua ROM

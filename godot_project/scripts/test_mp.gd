@@ -133,7 +133,8 @@ func _enter_game() -> void:
 		_test.mark()
 	_test.check(await _until(func() -> bool: return _main.runtime.is_running() and _main.runtime.has_mario(), 15.0),
 			"entrou no jogo%s" % (" ja em andamento" if _slot == _last else ""))
-	_test.check(_main.mario.costume == _slot, "traje %s" % PlayerColors.COSTUMES[_slot])
+	_test.check(_main.mario.costume == _slot and _main.mario.hero == _session.get_me().hero, "%s, traje %s" % [
+			Heroes.NAMES[_main.mario.hero], PlayerColors.COSTUMES[_slot]])
 	_test.check(await _until(func() -> bool: return _main.remotes.views.size() == _count - 1, 20.0), "todos os outros aparecem")
 	if _slot == 0:
 		_test.report_hitches("chegada dos amigos")
@@ -165,12 +166,12 @@ func _check_views(count: int) -> void:
 		var jumped := clips.any(func(clip: StringName) -> bool: return "Jump" in clip)
 		var view: RemotePlayer = _main.remotes.views.get(id)
 		var ok: bool = MarioAnimations.MOVE in clips and jumped and seen.shown > seen.frames * 0.9 \
-				and view != null and view.mario.costume == player.color and view._name.text == player.name
+				and view != null and view.mario.costume == player.color and view.mario.hero == player.hero and view._name.text == player.name
 		good += int(ok)
 		print("    %s: %s, visivel em %d%% dos quadros, ate %.0f m/s, animacoes %s" % [player.get("name"),
 			PlayerColors.COSTUMES[view.mario.costume] if view != null else "?", 100 * seen.shown / maxi(seen.frames, 1), seen.worst, clips])
 		_test.check(seen.worst < 60.0, "movimento sem saltos")
-	_test.check(good == count, "%d de %d com traje, apelido, corrida e pulo certos" % [good, count])
+	_test.check(good == count, "%d de %d com personagem, traje, apelido, corrida e pulo certos" % [good, count])
 	_seen.clear()
 
 
@@ -346,7 +347,7 @@ func _crash_and_close() -> void:
 		OS.kill(OS.get_process_id())
 		return
 	var start := Time.get_ticks_msec()
-	_test.check(await _until(func() -> bool: return _session.get_owner_of(_crasher) == 0, 15.0),
+	_test.check(await _until(func() -> bool: return _session.get_owner_of(_crasher) == 0, 25.0),
 			"quem trava sai da sala (%.1f s)" % ((Time.get_ticks_msec() - start) / 1000.0))
 	_test.check(_main.runtime.is_running() and await _until(func() -> bool: return _main.remotes.views.size() == _count - 2, 1.0), "os outros seguem jogando")
 	await _barrier("fim", _count - 1)

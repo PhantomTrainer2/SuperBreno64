@@ -8,6 +8,8 @@ static var nickname := ""
 static var address := ""
 static var port := Session.DEFAULT_PORT
 static var color := PlayerColors.RED
+## Indice em Heroes
+static var hero := Heroes.MARIO
 static var vibration := true
 ## A camera que gira livre em volta do Mario, no lugar da do SM64
 static var modern_camera := false
@@ -40,6 +42,7 @@ static func load_file() -> void:
 	address = str(file.get_value(SECTION, "address", address))
 	port = clampi(int(file.get_value(SECTION, "port", port)), 1, 65535)
 	color = clampi(int(file.get_value(SECTION, "color", color)), 0, PlayerColors.COUNT - 1)
+	hero = clampi(int(file.get_value(SECTION, "hero", hero)), 0, Heroes.COUNT - 1)
 	vibration = bool(file.get_value(SECTION, "vibration", vibration))
 	modern_camera = bool(file.get_value(SECTION, "modern_camera", modern_camera))
 	modern_movement = bool(file.get_value(SECTION, "modern_movement", modern_movement))
@@ -53,7 +56,7 @@ static func save_file() -> void:
 	if not persistent:
 		return
 	var file := ConfigFile.new()
-	for entry: Array in [["nickname", nickname], ["address", address], ["port", port], ["color", color],
+	for entry: Array in [["nickname", nickname], ["address", address], ["port", port], ["color", color], ["hero", hero],
 			["vibration", vibration], ["stick_deadzone", stick_deadzone],
 			["modern_camera", modern_camera], ["modern_movement", modern_movement], ["camera_speed", camera_speed], ["invert_camera", invert_camera]]:
 		file.set_value(SECTION, entry[0], entry[1])

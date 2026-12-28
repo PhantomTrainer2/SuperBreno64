@@ -18,7 +18,7 @@ func run(test: Node) -> void:
 	_runtime = _main.runtime
 	_camera.fov = 30.0
 	add_child(_camera)
-	_main._load_costumes(PlayerColors.MODELS)
+	_main._load_costumes(Heroes.get_files(_main.mario.hero, PlayerColors.YELLOW))
 	_main.mario.costume = PlayerColors.YELLOW
 	await _test.wait(1.0)
 	var progress := PackedByteArray()
@@ -74,7 +74,9 @@ func _take_cap(flag: int) -> void:
 	var metal := flag == MarioView.FLAG_METAL_CAP
 	var what := "metal" if metal else "invisivel"
 	_main.mario.retro = not metal
-	var normal: String = PlayerColors.MODELS[PlayerColors.YELLOW] if metal else PlayerColors.RETRO_MODEL
+	var is_mario := _main.mario.hero == Heroes.MARIO
+	var own := Heroes.get_outfit(_main.mario.hero, PlayerColors.YELLOW)
+	var normal := own if metal or not is_mario else PlayerColors.RETRO_MODEL
 	var level: int = int(_test.get_option("metal" if metal else "vanish", "17" if metal else "4"))
 	_main.input_override = _test.pilot.get_input
 	_runtime.warp(level, 1, 10)
@@ -108,7 +110,7 @@ func _take_cap(flag: int) -> void:
 		return
 	await _test.wait(0.5)
 	_test.check(_test.get_worst_frame() < 50.0, "sem travar (pior quadro %.1f ms)" % _test.get_worst_frame())
-	_test.check(_main.mario._outfit[0] == (PlayerColors.METAL_MODEL if metal else "") and _main.mario._outfit[2] != metal, "vestiu")
+	_test.check(_main.mario._outfit[0] == (own if not is_mario else PlayerColors.METAL_MODEL if metal else "") and _main.mario._outfit[2] != metal, "vestiu")
 	await _test.wait(2.5)
 	await _photograph(what)
 	var seconds := 0.0

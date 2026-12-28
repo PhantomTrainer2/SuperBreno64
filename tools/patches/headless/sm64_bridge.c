@@ -444,6 +444,7 @@ int32_t sm64_bridge_get_mario_state(SM64MarioSnapshot *out) {
     memcpy(out->gfx_pos, gfx->pos, sizeof(out->gfx_pos));
     memcpy(out->gfx_angle, gfx->angle, sizeof(out->gfx_angle));
 
+    out->ability = characters_get_ability();
     memcpy(out->up, sMarioUp, sizeof(out->up));
     out->visible = (gfx->node.flags & GRAPH_RENDER_ACTIVE) != 0 && !captures_hide_mario()
                    && !puppets_hide_mario();

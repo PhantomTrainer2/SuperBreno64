@@ -53,7 +53,7 @@ func _check_validators() -> void:
 	var good := {mode = 1, course = 1, minutes = 5, save = 0, phase = 0, ids = [1], seeker = 0, caught = [], dead = [], scores = {1: 3},
 		winner = 0, race_id = "0123abcd", time_left = 3.0}
 	_test.check(Versus.is_valid_state(good), "um estado de partida normal passa")
-	var bad := {mode = [99, -1, "x"], course = [0, 16, 1.5], minutes = [0, 1 << 40], phase = [77, null], ids = [[1, 2, 3, 4, 5], ["x"], {}],
+	var bad := {mode = [99, -1, "x"], course = [0, 18, 1.5], minutes = [0, 1 << 40], phase = [77, null], ids = [[1, 2, 3, 4, 5], ["x"], {}],
 		scores = [{1: -1}, {1: 999}, {"a": 1}, []], race_id = ["../../..", "..\\..\\x", "0123abcg", "0123ABCD0", 7, "0123abc\n"], time_left = [NAN, INF, -1.0, "x"],
 		save = [3, -1, true, null], seeker = ["1", -4], winner = [-1, []], caught = [[0], 3], dead = [[0], [1, 2, 3, 4, 5], 3]}
 	var passed := []
@@ -69,10 +69,11 @@ func _check_validators() -> void:
 			passed.append([key, "ausente"])
 	_test.check(passed.is_empty(), "e nenhum dos adulterados %s" % [passed])
 
-	var player := {name = "Luisa", color = 1, playing = false}
+	var player := {name = "Luisa", color = 1, hero = 2, playing = false}
 	_test.check(Session.check_players({1: player}).size() == 1, "uma lista de jogadores normal passa")
-	for list: Dictionary in [{1: {}}, {1: 5}, {"a": player}, {-1: player}, {1: {name = 3, color = 1, playing = false}},
-			{1: {name = "a", color = 50, playing = false}}, {1: player, 2: player, 3: player, 4: player, 5: player}]:
+	for list: Dictionary in [{1: {}}, {1: 5}, {"a": player}, {-1: player}, {1: {name = 3, color = 1, hero = 0, playing = false}},
+			{1: {name = "a", color = 50, hero = 0, playing = false}}, {1: {name = "a", color = 1, hero = 4, playing = false}},
+			{1: {name = "a", color = 1, hero = "1", playing = false}}, {1: {name = "a", color = 1, playing = false}}, {1: player, 2: player, 3: player, 4: player, 5: player}]:
 		_test.check(Session.check_players(list).is_empty(), "lista adulterada recusada")
 	var dirty := "  Ma\u202Erio\u200B\n\t" + "x".repeat(5000)
 	_test.check(Session.clean_name(dirty).length() <= Session.NAME_LENGTH and Session.clean_name(dirty).begins_with("Mariox"), "apelido limpo e curto")
@@ -88,7 +89,8 @@ func _check_validators() -> void:
 		if state.get("valid", false):
 			kept += 1
 			if not state.model_position.is_finite() or state.model_position.abs().max_axis_index() < 0 or absf(state.model_position.y) > 327.0 \
-					or not state.velocity.is_finite() or state.area_index > 7 or state.act > 6:
+					or not state.velocity.is_finite() or state.area_index > 7 or state.act > 6 \
+					or state.ability > 2:
 				_test.check(false, "estado adulterado passou: %s" % state)
 				return
 	_test.check(true, "20000 estados de lixo: nada fora da faixa (%d plausiveis)" % kept)
@@ -214,9 +216,9 @@ func _attack_from_inside() -> void:
 	for color: int in [PlayerColors.RED, 99, -7, 1 << 40]:
 		session._request_color.rpc_id(S, color)
 	session._request_entry.rpc_id(S)
-	session._hello.rpc_id(S, "Outro")
+	session._hello.rpc_id(S, "Outro", 99)
 	await _test.wait(0.6)
-	_test.check(_session.progress == before and id not in _session.states and _session.players[id] == {name = "Mallory", color = PlayerColors.NONE, playing = false},
+	_test.check(_session.progress == before and id not in _session.states and _session.players[id] == {name = "Mallory", color = PlayerColors.NONE, hero = Heroes.MARIO, playing = false},
 			"sem cor valida nao entra em jogo, nem mexe em nada")
 
 	session.request_color(PlayerColors.GREEN)

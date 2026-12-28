@@ -29,7 +29,7 @@ const SM64_PREFIX := "Sm64_"
 ## arremessos do Cappy soltam o bone 0,1 s depois de comecar.
 const STARTS: Dictionary[StringName, float] = {
 	&"KoopaCapPunchL": 0.05, &"KoopaCapPunchR": 0.05, &"SpinCapStartDoubleUp": 0.06, &"SpinCapStartDoubleDown": 0.06,
-	&"SpinCapAirStartDoubleUp": 0.1, &"SpinCapAirStartDoubleDown": 0.1,
+	&"EatStart": 0.08, &"SpinCapAirStartDoubleUp": 0.1, &"SpinCapAirStartDoubleDown": 0.1,
 }
 ## O fim da queda, que vai e volta enquanto ele nao toca o chao
 const FALLING := &"FallLoop"
@@ -87,6 +87,12 @@ const AIR_THROWS := [
 	{clip = &"SpinCapAirStartDoubleDown", fade = 0.04, linger = 0.36},
 	{clip = &"SpinCapAirStartLeft", speed = 1.2, fade = 0.04, linger = 0.6},
 ]
+## As dos outros personagens; as da lingua, so o Yoshi tem
+const FLOAT := {clip = FALLING, speed = 0.7, loop = true, fade = 0.2}
+const FLUTTER := {clip = &"JumpFlap", speed = 2.0, loop = true, fade = 0.06}
+const TONGUE := {clip = &"EatStart", fade = 0.03, then = &"Eat"}
+const SWALLOW := {clip = &"EatEnd", fade = 0.06, then = &"Wait"}
+const ACT_CAP_REEL := 0x0000144F
 ## Ao receber o Cappy de volta, parado
 const CATCH := {clip = &"CatchCap", fade = 0.06, then = &"Wait"}
 
@@ -228,6 +234,14 @@ static func find(action: int, anim_id: int, modern := false, throw := 0) -> Dict
 	return entry
 
 
+## O que um personagem faz que o Mario nao faz, ou {}. mario: o estado, com o campo cap
+static func find_own(hero: int, mario: Dictionary) -> Dictionary:
+	if hero == Heroes.YOSHI and mario.action != ACT_CAP_REEL \
+			and (mario.get("cap", {}) or mario.action in [ACT_CAP_THROW, ACT_CAP_THROW_AIR]):
+		return TONGUE
+	return [{}, FLOAT, FLUTTER][clampi(mario.get("ability", 0), 0, 2)]
+
+
 ## Para estados fora da tabela: nunca a pose de descanso do esqueleto.
 static func get_fallback(action: int) -> Variant:
 	if action & _GROUP_MASK == _GROUP_SUBMERGED:
@@ -254,11 +268,15 @@ static func get_next(entry: Dictionary, clip: StringName, action: int, speed: fl
 
 
 ## Todas as animacoes citadas, sem repetir.
-static func get_clips() -> Array[StringName]:
+static func get_clips(hero := Heroes.MARIO) -> Array[StringName]:
 	var clips: Array[StringName] = [&"Wait", &"Fall", &"SwimWait", FALLING]
 	for list: Array in [BY_ACTION.values(), MODERN.values(), THROWS, AIR_THROWS, [CATCH], BY_ANIM.values()]:
 		for entry: Variant in list:
 			for clip: StringName in [entry] if entry is StringName else [entry.clip, entry.get("then", HOLD)]:
 				if clip != MOVE and clip != HOLD and not clips.has(clip):
 					clips.append(clip)
+	if hero != Heroes.MARIO:
+		clips.append(FLUTTER.clip)
+	if hero == Heroes.YOSHI:
+		clips.append_array([TONGUE.clip, TONGUE.then, SWALLOW.clip])
 	return clips

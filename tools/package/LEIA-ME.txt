@@ -104,6 +104,16 @@ Movimentação moderna (Odyssey)
   Capturar             acerte com o Cappy um Goomba, Bob-omb, Whomp ou Thwomp.
                        Agachar sai do inimigo; atacar faz o golpe dele
 
+Personagens
+  Ao começar um jogo ou no lobby, escolha entre Mario, Luigi, Peach e Yoshi, cada um em 4 cores.
+  Todos fazem tudo o que o Mario faz, e mais:
+    Luigi   pula mais alto e cai devagar. O boné verde dele é o Cappy
+    Peach   segure o pulo para flutuar por um instante. A Tiara é o Cappy dela
+    Yoshi   segure o pulo para bater as pernas. No lugar do Cappy, ele solta a língua: os
+            inimigos engolidos viram moedas. Ele não captura
+  O Cappy, a Tiara e a língua são da movimentação moderna. A língua e o Cappy agarram os chefes
+  que o Mario agarraria (King Bob-omb e Bowser, pelo rabo); nos outros, batem como na parede.
+
 O Modo Speedrun pergunta a movimentação e a câmera antes de começar, e elas não mudam mais até
 o fim.
 
@@ -121,7 +131,8 @@ Preparar a Radmin VPN (uma vez só)
 
 Quem HOSPEDA
   1. Deixe a Radmin VPN aberta e abra o jogo.
-  2. "Multiplayer — Criar Sala", escreva o apelido, escolha a cor e "Criar Sala".
+  2. "Multiplayer — Criar Sala", escreva o apelido, escolha o personagem, a cor
+     e "Criar Sala".
      Se o Firewall do Windows perguntar, permita em redes privadas E públicas: a Radmin
      costuma contar como pública.
   3. O lobby mostra o SEU IP (da Radmin, começa com 26.) e o CÓDIGO DA SALA. Mande os dois
@@ -133,7 +144,8 @@ Quem ENTRA
   1. Deixe a Radmin VPN aberta e abra o jogo.
   2. "Multiplayer — Entrar na Sala".
   3. Escreva o apelido, o IP do host e o código da sala, e "Conectar".
-  4. Escolha uma cor que ninguém pegou e espere o host.
+  4. Escolha o personagem e uma cor que ninguém pegou, e espere o host. O personagem pode se
+     repetir; a cor, não.
 
 Prop Hunt: quem se esconde chega perto de um objeto da fase e aperta o botão de transformar para
 ficar igual a ele; de novo, troca ou desfaz. O caçador precisa ATACAR: encostar não vale, e cada
@@ -143,7 +155,7 @@ Mapas extras: no esconde-esconde e no Prop Hunt, o caçador também pode escolhe
 Castelo (os quadros são só quadros, e todas as portas de dentro abrem) e o Jardim do Castelo (com
 a porta trancada). Ninguém sai deles até a partida acabar.
 
-No co-op, o Cappy de um faz o outro pular. Nos outros modos ele atravessa os jogadores.
+No co-op, o Cappy de um faz o outro pular (a língua do Yoshi, não). Nos outros modos ele atravessa os jogadores.
 
 Na mesma casa não é preciso VPN: use o IP da rede local que aparece no lobby.
 

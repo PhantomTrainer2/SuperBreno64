@@ -69,6 +69,7 @@
     X(take_cap_hits)           \
     X(receive_cap)             \
     X(set_movement)            \
+    X(set_character)           \
     X(get_cap_state)           \
     X(get_capture)             \
     X(find_look)               \
@@ -1509,6 +1510,10 @@ static uint32_t throw_at_boss(uint32_t id, float distance, bool behind, float ah
 static void test_bosses(void) {
     SM64ObjectSnapshot boss;
     printf("\nChefes\n");
+    if (getenv("SM64_TEST_YOSHI") != NULL) {
+        printf("  com a lingua do Yoshi\n");
+        api.set_character(SM64_CHARACTER_YOSHI);
+    }
     api.set_movement(SM64_MOVEMENT_MODERN);
 
     const SM64Rules arena = { 30, 1, SM64_STAR_ANY, 0 };
@@ -1529,7 +1534,7 @@ static void test_bosses(void) {
         api.set_rules(&other_arena);
         api.warp(33, SM64_ENTRY_AREA, SM64_ENTRY_NODE);
         wait_playing(400);
-        check(call_through_any("bhvBowser", 600.0f, 60.0f, true) == 0x00000390, "na volta tambem");
+        check(getenv("SM64_TEST_YOSHI") != NULL || call_through_any("bhvBowser", 600.0f, 60.0f, true) == 0x00000390, "na volta tambem");
     }
 
     const SM64Rules summit = { 9, 1, SM64_STAR_ANY, 0 };
@@ -1551,7 +1556,7 @@ static void test_bosses(void) {
         check(action == 0x00000383, "por tras, Mario agarra o rei");
         press(SM64_BUTTON_B, 0);
         hold(150, 0);
-        check(call_through_any("bhvKingBobomb", 350.0f, 60.0f, true) == 0x00000383, "na volta tambem");
+        check(getenv("SM64_TEST_YOSHI") != NULL || call_through_any("bhvKingBobomb", 350.0f, 60.0f, true) == 0x00000383, "na volta tambem");
         object_by_id(boss.id, &boss);
         printf("  acao do rei: %d\n", boss.action);
     }
@@ -1649,6 +1654,162 @@ static void test_no_coins(void) {
     rest(3);
     api.get_level_info(&info);
     check(info.visible_room == room, "e volta para a do Mario");
+}
+
+/* Altura do pulo, e ticks no ar, segurando o A do comeco ao fim. */
+static float jump_height(int character, int *ticks) {
+    api.set_character(character);
+    rest(60);
+    const float ground = mario_now.pos[1];
+    float highest = ground;
+    memset(&pad, 0, sizeof(pad));
+    pad.buttons = SM64_BUTTON_A;
+    api.set_input(&pad);
+    *ticks = 0;
+    do {
+        hold(1, 0);
+        highest = fmaxf(highest, mario_now.pos[1]);
+        ++*ticks;
+    } while (((mario_now.action & ACT_FLAG_AIR) || *ticks < 4) && *ticks < 300);
+    pad.buttons = 0;
+    rest(20);
+    return highest - ground;
+}
+
+static void test_abilities(int movement) {
+    static const char *const names[] = { "Mario", "Luigi", "Peach", "Yoshi" };
+    float height[4];
+    int ticks[4];
+    printf("\nHabilidades no movimento %s\n", movement ? "moderno" : "classico");
+    api.set_movement(movement);
+    go_to(getenv("SM64_TEST_LEVEL") != NULL ? atoi(getenv("SM64_TEST_LEVEL")) : 16);
+    for (int i = 0; i < 4; i++) {
+        height[i] = jump_height(i, &ticks[i]);
+        printf("  %s: %.0f de altura, %d ticks no ar\n", names[i], height[i], ticks[i]);
+    }
+    check(height[1] > 1.2f * height[0] && height[1] < 1.6f * height[0], "o Luigi pula mais alto");
+    check(ticks[1] > ticks[0] + 4, "e fica mais no ar");
+    check(fabsf(height[2] - height[0]) < 8.0f && ticks[2] > ticks[0] + 40, "a Peach flutua sem subir");
+    check(height[3] > height[0] + 20.0f && height[3] < height[0] + 150.0f, "o Yoshi sobe mais com as pernas");
+    int again;
+    api.set_character(0);
+    check(fabsf(jump_height(0, &again) - height[0]) < 0.01f && again == ticks[0], "e o Mario segue igual");
+    check(api.set_character(4) == SM64_BRIDGE_ERR_INVALID_ARG && api.set_character(-1) == SM64_BRIDGE_ERR_INVALID_ARG, "recusa quem nao existe");
+}
+
+static int count_objects(const char *part) {
+    static SM64ObjectSnapshot objects[MAX_OBJECTS];
+    const int count = api.get_objects(objects, MAX_OBJECTS);
+    int found = 0;
+    for (int i = 0; i < count && i < MAX_OBJECTS; i++) {
+        const char *name = api.get_behavior_name(objects[i].behavior_hash);
+        found += name != NULL && strstr(name, part) != NULL;
+    }
+    return found;
+}
+
+/* O Yoshi chega perto, estica a lingua, e o inimigo tem de virar moedas. */
+static void eat(int level, const char *name, float distance, float height, int coins) {
+    SM64ObjectSnapshot enemy;
+    char text[96];
+    go_to(level);
+    api.set_character(SM64_CHARACTER_YOSHI);
+    snprintf(text, sizeof(text), "%s: encontrado", name);
+    if (!find_object(name, &enemy, 0)) {
+        printf("  %s nao apareceu na fase %d\n", name, level);
+        return;
+    }
+    /* O jogo so cria alguns quando ele chega perto */
+    const float beside[3] = { enemy.pos[0] + distance, enemy.pos[1] + height, enemy.pos[2] };
+    api.place_mario(beside);
+    rest(12);
+    float nearest = 1e9f;
+    SM64ObjectSnapshot other;
+    for (int i = 0; find_object(name, &other, i); i++) {
+        const float away = distance3(other.pos, mario_now.pos);
+        if (away < nearest) {
+            nearest = away;
+            enemy = other;
+        }
+    }
+    const uint32_t id = enemy.id;
+    for (int side = 0; side < 12; side++) {
+        const float angle = side * 0.524f;
+        if (!object_by_id(id, &enemy)) {
+            break;
+        }
+        const float pos[3] = { enemy.pos[0] + distance * sinf(angle), enemy.pos[1] + height, enemy.pos[2] + distance * cosf(angle) };
+        rest(1);
+        api.place_mario(pos);
+        rest(5);
+        for (int i = 0; i < 12 && object_by_id(id, &enemy) && !enemy.visible; i++) {
+            rest(5); /* Ainda vai sair de onde se esconde */
+        }
+        if (!object_by_id(id, &enemy)) {
+            continue;
+        }
+        face_object(&enemy);
+        const int before = count_objects("Coin");
+        const int had = mario_now.coins;
+        press(SM64_BUTTON_B, 0);
+        pad.stick_x = pad.stick_y = 0;
+        bool stuck = false;
+        const bool loud = getenv("SM64_TEST_LOUD") != NULL && strcmp(getenv("SM64_TEST_LOUD"), name) == 0;
+        for (int i = 0; i < 45; i++) {
+            hold(1, 0);
+            SM64ObjectSnapshot now;
+            stuck = stuck || (object_by_id(id, &now) && !now.visible) || !object_by_id(id, &now);
+            if (loud) {
+                printf("   %d: acao 0x%08X, ponta %d em %.0f %.0f %.0f; inimigo %.0f %.0f %.0f acao %d visivel %d\n", i, mario_now.action, cap_now.state,
+                       cap_now.pos[0], cap_now.pos[1], cap_now.pos[2], now.pos[0], now.pos[1], now.pos[2], now.action, now.visible);
+            }
+            const int more = count_objects("Coin") - before + mario_now.coins - had;
+            if (stuck && i > 25 && (more > 0 || coins == 0)) {
+                snprintf(text, sizeof(text), "%s engolido do lado %d: %d moedas novas", name, side, more);
+                check(more >= coins, text);
+                rest(30);
+                check(mario_now.action != 0 && cap_now.state == SM64_CAP_WORN, "e a lingua volta");
+                return;
+            }
+        }
+    }
+    if (object_by_id(id, &enemy)) {
+        printf("  %s: acao %d, parametros 0x%08X, visivel %d, a %.0f do Yoshi\n", name, enemy.action, enemy.beh_params, enemy.visible, distance3(enemy.pos, mario_now.pos));
+    }
+    snprintf(text, sizeof(text), "%s engolido (acao 0x%08X)", name, mario_now.action);
+    check(false, text);
+}
+
+static void test_tongue(void) {
+    printf("\nLingua do Yoshi\n");
+    api.set_movement(SM64_MOVEMENT_MODERN);
+    eat(9, "bhvGoomba", 300.0f, 30.0f, 1);
+    eat(9, "bhvBobomb", 300.0f, 30.0f, 1);
+    eat(13, "bhvKoopa", 300.0f, 30.0f, 1);
+    eat(24, "bhvSmallWhomp", 300.0f, 30.0f, 5);
+    eat(24, "bhvPiranhaPlant", 300.0f, 30.0f, 1);
+    eat(22, "bhvSmallBully", 300.0f, 30.0f, 1);
+    eat(7, "bhvMrI", 300.0f, 30.0f, 1);
+    eat(5, "bhvMrBlizzard", 300.0f, 30.0f, 1);
+    eat(10, "bhvSpindrift", 300.0f, 30.0f, 1);
+    eat(10, "bhvFlyGuy", 300.0f, 0.0f, 1);
+    eat(8, "bhvPokeyBodyPart", 300.0f, 30.0f, 0);
+    eat(7, "bhvScuttlebug", 300.0f, 30.0f, 1);
+    eat(7, "bhvSwoop", 250.0f, 0.0f, 1);
+    eat(7, "bhvSnufit", 250.0f, -60.0f, 1);
+    eat(11, "bhvChuckya", 300.0f, 30.0f, 1);
+    eat(7, "bhvMontyMole", 300.0f, 30.0f, 1);
+    eat(13, "bhvFirePiranhaPlant", 300.0f, 30.0f, 1);
+    eat(13, "bhvEnemyLakitu", 300.0f, 0.0f, 1);
+    eat(11, "bhvSkeeter", 300.0f, 30.0f, 1);
+    eat(4, "bhvBoo", 300.0f, 30.0f, 0);
+    eat(10, "bhvMoneybag", 300.0f, 30.0f, 1);
+}
+
+static void test_characters(void) {
+    test_abilities(SM64_MOVEMENT_CLASSIC);
+    test_abilities(SM64_MOVEMENT_MODERN);
+    test_tongue();
 }
 
 static void test_disguises(void) {
@@ -2140,13 +2301,15 @@ static int test_beaten(void) {
     return 0;
 }
 
-static int test_modern(bool captures, bool bosses, bool control, int looks) {
+static int test_modern(bool captures, bool bosses, bool control, bool characters, int looks) {
     if (!wait_playing(80)) {
         return 1;
     }
     memcpy(spot, mario_now.pos, sizeof(spot));
     if (looks) {
         test_looks(looks);
+    } else if (characters) {
+        test_characters();
     } else if (control) {
         test_control();
     } else if (bosses) {
@@ -2224,6 +2387,7 @@ int main(int argc, char **argv) {
     const int looks = argc > 2 && strcmp(argv[1], "--looks") == 0 ? atoi(argv[2]) : 0;
     const bool captures = argc > 1 && strcmp(argv[1], "--captures") == 0;
     const bool bosses = argc > 1 && strcmp(argv[1], "--bosses") == 0;
+    const bool characters = argc > 1 && strcmp(argv[1], "--characters") == 0;
     const bool closed = argc > 1 && strcmp(argv[1], "--closed") == 0;
     const bool beaten = argc > 1 && strcmp(argv[1], "--beaten") == 0;
     const bool original = argc > 1 && strcmp(argv[1], "--original") == 0;
@@ -2257,7 +2421,7 @@ int main(int argc, char **argv) {
           "segundo init e recusado, com mensagem");
 
     if ((original ? test_original_boot() : beaten ? test_beaten() : warps ? test_warps() : join ? test_join() : closed ? test_closed(argc > 2 ? atoi(argv[2]) : 0) : rules ? test_rules()
-         : moves || captures || bosses || control || looks ? test_modern(captures, bosses, control, looks) : test_direct_boot()) != 0) {
+         : moves || captures || bosses || control || characters || looks ? test_modern(captures, bosses, control, characters, looks) : test_direct_boot()) != 0) {
         failures++;
     }
 

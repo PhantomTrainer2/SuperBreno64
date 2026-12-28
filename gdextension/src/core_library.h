@@ -38,6 +38,7 @@
 	X(take_cap_hits)           \
 	X(receive_cap)             \
 	X(set_movement)            \
+	X(set_character)           \
 	X(get_cap_state)           \
 	X(get_capture)             \
 	X(find_look)               \

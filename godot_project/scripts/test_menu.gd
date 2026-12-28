@@ -42,7 +42,16 @@ func run(test: Node) -> void:
 	await _tap(JOY_BUTTON_B)
 	_test.check(not menu._text_pad.visible and menu._name_field.text == "BrenoA" and _focus() == menu._name_field, "letra digitada e teclado fechado")
 	await _tap(JOY_BUTTON_DPAD_DOWN)
+	_test.check(_focus() == menu._hero_row, "o foco desce para o personagem")
+	await _tap(JOY_BUTTON_DPAD_RIGHT)
+	await _test.wait(0.4)
+	_test.check(Settings.hero == Heroes.LUIGI and menu._host_color == PlayerColors.GREEN and menu.picker._previews[0].mario.hero == Heroes.LUIGI,
+			"e a direita troca o Mario pelo Luigi, na cor dele")
+	await _tap(JOY_BUTTON_DPAD_LEFT)
+	_test.check(Settings.hero == Heroes.MARIO and menu._host_color == PlayerColors.RED, "e a esquerda volta")
+	await _tap(JOY_BUTTON_DPAD_DOWN)
 	_test.check(_focus() in menu.picker.cards, "o foco desce para as cores")
+	menu.picker.cards[PlayerColors.RED].grab_focus()
 	await _tap(JOY_BUTTON_DPAD_RIGHT)
 	await _tap(JOY_BUTTON_A)
 	await _shoot("host")
@@ -53,8 +62,8 @@ func run(test: Node) -> void:
 	await _test.wait(0.3)
 	_test.check(menu.page == StartMenu.Page.LOBBY and _main.session.role == Session.Role.HOST, "sala criada")
 	# Dois convidados de mentira, para ver as cores bloqueadas
-	_main.session.players[77] = {name = "Wario Fã", color = PlayerColors.YELLOW, playing = false}
-	_main.session.players[78] = {name = "Amigo", color = PlayerColors.NONE, playing = false}
+	_main.session.players[77] = {name = "Wario Fã", color = PlayerColors.YELLOW, hero = Heroes.PEACH, playing = false}
+	_main.session.players[78] = {name = "Amigo", color = PlayerColors.NONE, hero = Heroes.YOSHI, playing = false}
 	_main.session.players_changed.emit()
 	await _test.wait(0.3)
 	_test.check(menu.picker.cards[PlayerColors.YELLOW].disabled and not menu.picker.cards[PlayerColors.RED].disabled,

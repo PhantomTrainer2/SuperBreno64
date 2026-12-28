@@ -58,6 +58,8 @@ s32 cappy_act_reel(struct MarioState *m);
 
 // captures.c
 
+/** For the behavior of an enemy that is somebody else's for a while. */
+const BehaviorScript *captures_get_held_script(void);
 void captures_reset(void);
 /** Starts controlling an enemy, if it is one of those that can be. */
 bool captures_take(struct MarioState *m, struct Object *obj);

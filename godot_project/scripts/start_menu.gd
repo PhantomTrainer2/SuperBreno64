@@ -39,6 +39,8 @@ var _address_field: LineEdit
 var _port_field: LineEdit
 var _roster: VBoxContainer
 var _host_color := PlayerColors.RED
+var _hero_row: OptionRow
+var _hero_about: Label
 var _device := -1
 var _new_game: Button
 var _updater := Updater.new()
@@ -186,7 +188,7 @@ func _show_page(new_page: Page) -> void:
 
 
 func _build_title() -> void:
-	_hero = MarioPreview.new(Settings.color, 0.76, 4.2, -18.0)
+	_hero = MarioPreview.new(Settings.color, 0.76, 4.2, -18.0, Settings.hero)
 	_hero.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
 	_hero.offset_left = -1010
 	_hero.offset_right = -90
@@ -335,7 +337,8 @@ func add_rom(path: String) -> void:
 
 func _build_solo() -> void:
 	var column := _add_wide_column("Jogar Solo")
-	_add_picker(column, _pick_solo_color)
+	_add_picker(column, _pick_solo_hero, _pick_solo_color)
+	_show_hero(Settings.hero)
 	picker.show_state(Settings.color, {}, false)
 	column.add_child(UiStyle.spacer(6))
 	var actions := UiStyle.row(20)
@@ -357,6 +360,18 @@ func _build_solo() -> void:
 	for action: Button in actions.get_children():
 		action.focus_neighbor_top = action.get_path_to(picker.cards[Settings.color])
 	primary.grab_focus()
+
+
+func _pick_solo_hero(hero: int) -> void:
+	var color := _get_color_for(hero, Settings.color)
+	Settings.hero = hero
+	_show_hero(hero)
+	_pick_solo_color(color)
+
+
+## Quem estava na cor original de um personagem passa para a do outro.
+func _get_color_for(hero: int, color: int) -> int:
+	return Heroes.DEFAULT_COLORS[hero] if color == Heroes.DEFAULT_COLORS[Settings.hero] else color
 
 
 func _pick_solo_color(color: int) -> void:
@@ -409,14 +424,15 @@ func _build_host() -> void:
 	_name_field = _add_field(fields, "Apelido", Settings.nickname, 420, Session.NAME_LENGTH, TextPad.LETTERS)
 	_port_field = _add_field(fields, "Porta", str(Settings.port), 190, 5, TextPad.DIGITS)
 	_add_addresses(column)
-	_add_picker(column, _pick_host_color)
+	_add_picker(column, _pick_host_hero, _pick_host_color)
+	_show_hero(Settings.hero)
 	_host_color = Settings.color
 	picker.show_state(_host_color, {})
 	var actions := UiStyle.row(20)
 	column.add_child(actions)
 	primary = _add_button(actions, "Criar Sala", create_room)
 	_add_button(actions, "Voltar", back)
-	_link_focus(_name_field, picker.cards[_host_color], primary)
+	_link_focus(_name_field, primary)
 	_link_row(actions)
 	_name_field.grab_focus()
 
@@ -463,7 +479,11 @@ func _build_lobby() -> void:
 	_about.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_about.custom_minimum_size.x = 480
 	rules.add_child(_about)
-	_add_picker(column, func(color: int) -> void:
+	_add_picker(column, func(hero: int) -> void:
+		Settings.hero = hero
+		Settings.save_file()
+		_session.request_hero(hero),
+	func(color: int) -> void:
 		_message.text = ""
 		_session.request_color(color))
 	var actions := UiStyle.row(20)
@@ -483,7 +503,7 @@ func create_room() -> void:
 		return
 	Settings.color = _host_color
 	Settings.save_file()
-	var error := _session.host(Settings.nickname, port, _host_color)
+	var error := _session.host(Settings.nickname, port, _host_color, Settings.hero)
 	if error != OK:
 		_message.text = "Não foi possível abrir a porta %d. Ela já está em uso?" % port
 		return
@@ -534,6 +554,13 @@ func _read_fields() -> int:
 	return port
 
 
+func _pick_host_hero(hero: int) -> void:
+	var color := _get_color_for(hero, _host_color)
+	Settings.hero = hero
+	_show_hero(hero)
+	_pick_host_color(color)
+
+
 func _pick_host_color(color: int) -> void:
 	_host_color = color
 	picker.show_state(color, {})
@@ -563,6 +590,7 @@ func _update_lobby() -> void:
 			taken[player.color] = player.name
 		_roster.add_child(_roster_line(id, player))
 	var focused := get_viewport().gui_get_focus_owner()
+	_show_hero(me.hero)
 	picker.show_state(me.color, taken)
 	_update_rules()
 	primary.disabled = not _can_press_primary()
@@ -680,13 +708,13 @@ func _roster_line(id: int, player: Dictionary) -> Control:
 	name_label.custom_minimum_size.x = 250
 	line.add_child(name_label)
 	var status := "Jogando" if player.playing else "Pronto" if player.color != PlayerColors.NONE else "Escolhendo a cor…"
-	line.add_child(UiStyle.label(status, 24, UiStyle.DIM))
+	line.add_child(UiStyle.label("%s · %s" % [Heroes.NAMES[player.hero], status], 24, UiStyle.DIM))
 	return line
 
 
 func _on_color_refused(color: int) -> void:
 	if visible:
-		_message.text = "%s acabou de ser escolhido por outro jogador." % PlayerColors.NAMES[color]
+		_message.text = "%s acabou de ser escolhido por outro jogador." % Heroes.get_color_name(Settings.hero, color)
 
 
 func _on_session_ended(reason: String) -> void:
@@ -731,11 +759,40 @@ func _add_button(parent: Control, text: String, action: Callable) -> Button:
 	return button
 
 
-func _add_picker(column: Control, action: Callable) -> void:
-	column.add_child(UiStyle.label("Escolha sua cor", 28))
+## Quem e em que cor. As duas acoes recebem o indice escolhido.
+func _add_picker(column: Control, pick_hero: Callable, pick_color: Callable) -> void:
+	var line := UiStyle.row(20)
+	line.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	column.add_child(line)
+	_hero_row = OptionRow.new("Personagem")
+	_hero_row.set_title_width(150)
+	_hero_row.picked.connect(func(index: int) -> void: pick_hero.call(_get_heroes()[index]))
+	line.add_child(_hero_row)
+	_hero_about = UiStyle.label("", 20, Color(1, 1, 1, 0.85), false)
+	_hero_about.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_hero_about.custom_minimum_size = Vector2(400, 56)
+	_hero_about.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	line.add_child(_hero_about)
 	picker = CostumePicker.new()
-	picker.picked.connect(action)
+	picker.picked.connect(pick_color)
 	column.add_child(picker)
+	for card in picker.cards:
+		card.focus_neighbor_top = card.get_path_to(_hero_row)
+
+
+func _get_heroes() -> Array:
+	return range(Heroes.COUNT).filter(Heroes.exists)
+
+
+func _show_hero(hero: int) -> void:
+	var names: Array[String] = []
+	for index: int in _get_heroes():
+		names.append(Heroes.NAMES[index])
+	if names.is_empty():
+		return
+	_hero_row.show_values(names, maxi(_get_heroes().find(hero), 0), true)
+	_hero_about.text = Heroes.ABOUT[hero]
+	picker.show_hero(hero)
 
 
 func _add_field(parent: Control, title: String, value: String, width: float, max_length: int, characters: String) -> LineEdit:
@@ -805,13 +862,13 @@ func _link_row(actions: Container) -> void:
 		action.focus_neighbor_right = action.get_path_to(actions.get_child(mini(i + 1, actions.get_child_count() - 1)))
 
 
-## As setas passam dos campos para as cores e delas para as acoes.
-func _link_focus(field: Control, card: Control, action: Control) -> void:
-	field.focus_neighbor_bottom = field.get_path_to(card)
+## As setas passam dos campos para o personagem, dele para as cores e delas para as acoes.
+func _link_focus(field: Control, action: Control) -> void:
+	field.focus_neighbor_bottom = field.get_path_to(_hero_row)
+	_hero_row.focus_neighbor_top = _hero_row.get_path_to(field)
 	for item in picker.cards:
-		item.focus_neighbor_top = item.get_path_to(field)
 		item.focus_neighbor_bottom = item.get_path_to(action)
-	action.focus_neighbor_top = action.get_path_to(card)
+	action.focus_neighbor_top = action.get_path_to(picker.cards[_host_color])
 
 
 func _update_footer() -> void:

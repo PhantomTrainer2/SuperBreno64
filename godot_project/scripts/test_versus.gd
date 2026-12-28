@@ -249,6 +249,7 @@ func _collect_own_star() -> void:
 func _return_to_race() -> void:
 	var last := _count - 1
 	if _slot == last:
+		await _test.wait(0.5) # O ultimo aviso ainda precisa sair
 		_main.quit_to_menu()
 		await _test.wait(1.0)
 		var menu := _main.menu

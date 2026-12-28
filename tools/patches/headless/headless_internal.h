@@ -95,6 +95,11 @@ void rules_check_target(const struct Object *obj);
 /** SM64_EXTRA_* held in this tick. */
 void modern_moves_set_extra(u16 extra);
 
+// characters.c
+
+/** SM64_ABILITY_* in use. */
+s32 characters_get_ability(void);
+
 // cappy.c
 
 void cappy_update(void);

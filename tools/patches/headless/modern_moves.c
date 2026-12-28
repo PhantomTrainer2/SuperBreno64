@@ -3,7 +3,7 @@
 //
 // Speeds are in SM64 units per tick of 1/30 s, and accelerations per tick^2.
 
-#include "modern_moves.h"
+#include "characters.h"
 
 #include "audio/external.h"
 #include "behavior_data.h"
@@ -128,6 +128,7 @@ void modern_moves_reset(void) {
     sAirThrowUsed = sBounceUsed = false;
     sWallTimer = sWallKickTimer = sRollTimer = sStickTurn = 0;
     sKickedWall.known = false;
+    characters_reset();
 }
 
 bool modern_moves_holds_throw(void) {
@@ -166,6 +167,9 @@ void modern_moves_clear_gravity(void) {
 
 s32 headless_apply_gravity(struct MarioState *m) {
     const f32 poundSpeed = -90.0f;
+    if (characters_apply_gravity(m, sHasGravity ? sStepGravity : 0.0f, sHasGravity ? sStepMaxFall : 0.0f)) {
+        return TRUE;
+    }
     if (sHasGravity) {
         m->vel[1] = MAX(m->vel[1] - sStepGravity, -sStepMaxFall);
         return TRUE;
@@ -192,7 +196,7 @@ static void start_air(struct MarioState *m, f32 velY, f32 gravity, s32 holdTicks
 }
 
 /** Whether the action started here, and the game's own speeds for it do not apply. */
-s32 headless_start_action(struct MarioState *m, u32 action, u32 actionArg, f32 oldForwardVel) {
+static s32 start_modern_action(struct MarioState *m, u32 action, u32 actionArg, f32 oldForwardVel) {
     const bool wasModernAir = (m->action & ACT_FLAG_AIR) && m->action != ACT_WALL_SLIDE;
 
     if (action == ACT_CAP_BOUNCE) {
@@ -280,6 +284,12 @@ s32 headless_start_action(struct MarioState *m, u32 action, u32 actionArg, f32 o
     m->peakHeight = m->pos[1];
     m->flags |= MARIO_UNKNOWN_08;
     return TRUE;
+}
+
+s32 headless_start_action(struct MarioState *m, u32 action, u32 actionArg, f32 oldForwardVel) {
+    const s32 started = start_modern_action(m, action, actionArg, oldForwardVel);
+    characters_start_action(m, action);
+    return started;
 }
 
 /** After having moved, the next action waits for the next tick, as in the game's own
@@ -1010,6 +1020,7 @@ static void use_cap(struct MarioState *m, s32 kind, bool spinning) {
 void headless_before_actions(struct MarioState *m) {
     const u16 pressed = sExtraPressed;
     sExtraPressed = 0;
+    characters_before_actions(m);
 
     if ((pressed & SM64_EXTRA_PUNCH) && is_free(m) && is_on_ground(m)) {
         m->input &= ~INPUT_B_PRESSED;
@@ -1058,7 +1069,7 @@ void headless_before_actions(struct MarioState *m) {
                      : pressed & SM64_EXTRA_THROW_DOWN ? SM64_THROW_DOWN
                                                        : -1;
     if (kind >= 0 && (m->action & ACT_GROUP_MASK) == ACT_GROUP_SUBMERGED && !(m->action & (ACT_FLAG_INVULNERABLE | ACT_FLAG_INTANGIBLE))
-        && m->heldObj == NULL && (m->flags & MARIO_CAP_ON_HEAD) && !(m->input & INPUT_INTERACT_OBJ_GRABBABLE)) {
+        && m->heldObj == NULL && characters_can_throw(m) && !(m->input & INPUT_INTERACT_OBJ_GRABBABLE)) {
         // The game's own stroke goes on, and still picks things up
         if (cappy_is_home()) {
             cappy_throw(m, SM64_THROW_FORWARD);
@@ -1072,7 +1083,7 @@ void headless_before_actions(struct MarioState *m) {
         m->input &= ~INPUT_B_PRESSED;
         return;
     }
-    if (kind >= 0 && (m->flags & MARIO_CAP_ON_HEAD)) {
+    if (kind >= 0 && characters_can_throw(m)) {
         m->input &= ~INPUT_B_PRESSED;
         use_cap(m, kind, spinning);
     } else if (turned && can_start_spin(m)) {

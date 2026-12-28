@@ -47,6 +47,6 @@ func _on_state_received(id: int, state: Dictionary) -> void:
 		var view := RemotePlayer.new()
 		views[id] = view
 		add_child(view)
-		view.setup(player.name, player.color)
+		view.setup(player.name, player.color, player.hero)
 	views[id].show_name(not names_hidden)
 	views[id].add_state(state)

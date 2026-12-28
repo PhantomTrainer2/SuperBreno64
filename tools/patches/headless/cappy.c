@@ -3,7 +3,7 @@
 
 #include <string.h>
 
-#include "modern_moves.h"
+#include "characters.h"
 
 #include "audio/external.h"
 #include "behavior_data.h"
@@ -48,6 +48,12 @@ u32 interact_coin(struct MarioState *m, u32 interactType, struct Object *o); // 
 #define RIVAL_RADIUS 60.0f
 #define RIVAL_HEIGHT 160.0f
 
+#define MOUTH_HEIGHT 95.0f
+#define TONGUE_LENGTH 480.0f
+#define TONGUE_SPEED 100.0f
+#define TONGUE_RETURN_SPEED 100.0f
+#define TONGUE_OUT_TICKS 6
+
 enum Contact { CONTACT_NONE, CONTACT_PASS, CONTACT_STOP, CONTACT_TAKEN };
 
 static struct {
@@ -83,6 +89,7 @@ void cappy_reset(void) {
     memset(&sCap, 0, sizeof(sCap));
     sGrabTarget = sGrabPoint = NULL;
     sPulling = false;
+    tongue_drop();
 }
 
 static void enter(s32 state) {
@@ -170,6 +177,10 @@ static enum Contact touch_object(struct Object *obj) {
         rules_check_target(obj); // Or he would tell who is in disguise for free
     }
     if (captures_is_target(obj) && can_pull(m) && captures_take(m, obj)) {
+        return CONTACT_TAKEN;
+    }
+    if (characters_has_tongue() && tongue_is_food(obj)) {
+        tongue_take(obj);
         return CONTACT_TAKEN;
     }
     if (obj->oInteractType & INTERACT_COIN) {
@@ -333,6 +344,104 @@ static void get_head(const struct MarioState *m, Vec3f out) {
     out[1] += HEAD_HEIGHT;
 }
 
+/** The tongue starts in Yoshi's mouth and goes along with him. */
+static void get_mouth(const struct MarioState *m, Vec3f out) {
+    const f32 ahead = 40.0f;
+    vec3f_set(out, m->pos[0] + ahead * sins(m->faceAngle[1]), m->pos[1] + MOUTH_HEIGHT,
+              m->pos[2] + ahead * coss(m->faceAngle[1]));
+}
+
+static bool attracts_tongue(const struct Object *obj) {
+    if (!(obj->activeFlags & ACTIVE_FLAG_ACTIVE) || obj == gMarioObject || obj == gMarioState->heldObj) {
+        return false;
+    }
+    return tongue_is_food(obj)
+           || (obj->oIntangibleTimer == 0 && obj->hitboxRadius > 0.0f
+               && ((obj->oInteractType & INTERACT_COIN) || is_behavior(obj, bhvBowserTailAnchor)
+                   || is_grabbable(gMarioState, obj) || (cappy_is_attackable(obj) && !cappy_is_boss(obj))));
+}
+
+/** Points it at the nearest thing ahead worth licking. */
+static void aim_tongue(void) {
+    const f32 minAim = 0.8f, maxHeight = 260.0f, coinHandicap = 150.0f;
+    f32 best = TONGUE_LENGTH;
+    for (s32 i = 0; i < OBJECT_POOL_CAPACITY; i++) {
+        const struct Object *obj = &gObjectPool[i];
+        if (!attracts_tongue(obj)) {
+            continue;
+        }
+        const f32 bottom = obj->oPosY - obj->hitboxDownOffset;
+        const f32 y = MAX(bottom + 10.0f, MIN(sCap.pos[1], bottom + 0.6f * obj->hitboxHeight));
+        const f32 dx = obj->oPosX - sCap.pos[0], dy = y - sCap.pos[1], dz = obj->oPosZ - sCap.pos[2];
+        const f32 distance = sqrtf(dx * dx + dy * dy + dz * dz);
+        const f32 cost = MAX(distance - obj->hitboxRadius, 0.0f) + (obj->oInteractType & INTERACT_COIN ? coinHandicap : 0.0f);
+        if (distance > 1.0f && cost < best && ABS(dy) < maxHeight
+            && coss(atan2s(dz, dx) - gMarioState->faceAngle[1]) > minAim) {
+            best = cost;
+            vec3f_set(sCap.dir, dx / distance, dy / distance, dz / distance);
+        }
+    }
+}
+
+static void throw_tongue(const struct MarioState *m) {
+    get_mouth(m, sCap.pos);
+    sCap.left = 0.0f; // How long it is
+    if (sCap.kind == SM64_THROW_UP) {
+        vec3f_set(sCap.dir, 0.0f, 1.0f, 0.0f);
+    } else if (sCap.kind == SM64_THROW_DOWN && (m->action & ACT_FLAG_AIR)) {
+        vec3f_set(sCap.dir, 0.6f * sins(sCap.yaw), -0.8f, 0.6f * coss(sCap.yaw));
+    } else {
+        aim_tongue();
+    }
+}
+
+static void update_tongue(struct MarioState *m) {
+    Vec3f mouth;
+    get_mouth(m, mouth);
+    if (sCap.state == SM64_CAP_FLYING) {
+        sCap.left = MIN(sCap.left + TONGUE_SPEED, TONGUE_LENGTH);
+        Vec3f way = { mouth[0] + sCap.dir[0] * sCap.left - sCap.pos[0], mouth[1] + sCap.dir[1] * sCap.left - sCap.pos[1],
+                      mouth[2] + sCap.dir[2] * sCap.left - sCap.pos[2] };
+        const f32 length = sqrtf(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
+        enum Contact contact = touch_objects();
+        bool clear = true;
+        for (f32 left = length; left > 0.0f && clear && contact < CONTACT_STOP; left -= STEP_LENGTH) {
+            const f32 part = MIN(left, STEP_LENGTH) / length;
+            const Vec3f delta = { way[0] * part, way[1] * part, way[2] * part };
+            clear = move_by(delta);
+            if (!tongue_is_full() && m->action != ACT_CAP_REEL) {
+                contact = touch_objects();
+            }
+        }
+        if (m->action == ACT_CAP_REEL) {
+            return;
+        }
+        if (!clear || contact == CONTACT_STOP) {
+            play_cap_sound(SOUND_ACTION_BONK);
+        }
+        if (!clear || contact >= CONTACT_STOP || tongue_is_full() || ++sCap.timer > TONGUE_OUT_TICKS) {
+            enter(SM64_CAP_RETURNING);
+        }
+        tongue_carry(sCap.pos);
+        return;
+    }
+    const Vec3f away = { sCap.pos[0] - mouth[0], sCap.pos[1] - mouth[1], sCap.pos[2] - mouth[2] };
+    const f32 length = sqrtf(away[0] * away[0] + away[1] * away[1] + away[2] * away[2]);
+    if (length <= TONGUE_RETURN_SPEED || ++sCap.timer > 20) {
+        const bool ate = tongue_is_full();
+        tongue_swallow(m);
+        cappy_reset();
+        if (ate) {
+            play_sound(SOUND_MENU_ENTER_PIPE, gDefaultSoundArgs);
+        }
+        return;
+    }
+    for (s32 i = 0; i < 3; i++) {
+        sCap.pos[i] = mouth[i] + away[i] * (length - TONGUE_RETURN_SPEED) / length;
+    }
+    tongue_carry(sCap.pos);
+}
+
 bool cappy_throw(struct MarioState *m, s32 kind) {
     if (!cappy_is_home()) {
         return false;
@@ -358,12 +467,15 @@ bool cappy_throw(struct MarioState *m, s32 kind) {
             sCap.left = ROLL_DISTANCE;
         }
     }
-    play_cap_sound(SOUND_ACTION_SPIN);
+    if (characters_has_tongue()) {
+        throw_tongue(m);
+    }
+    play_cap_sound(characters_has_tongue() ? SOUND_ACTION_THROW : SOUND_ACTION_SPIN);
     return true;
 }
 
 void cappy_seek(struct MarioState *m) {
-    if (sCap.sought || (sCap.state != SM64_CAP_FLYING && sCap.state != SM64_CAP_WAITING)) {
+    if (characters_has_tongue() || sCap.sought || (sCap.state != SM64_CAP_FLYING && sCap.state != SM64_CAP_WAITING)) {
         return;
     }
     const struct Object *nearest = NULL;
@@ -402,7 +514,7 @@ bool cappy_meet(struct MarioState *m) {
     Vec3f point;
 
     if ((sCap.state != SM64_CAP_FLYING && sCap.state != SM64_CAP_WAITING && sCap.state != SM64_CAP_RETURNING)
-        || sCap.harmless) {
+        || sCap.harmless || characters_has_tongue()) {
         return false;
     }
     const bool arriving = sCap.state == SM64_CAP_FLYING && (sCap.kind != SM64_THROW_SPIN || sCap.sought);
@@ -541,6 +653,7 @@ void cappy_update(void) {
     const u32 generation = level_mesh_generation();
     if (generation != sGeneration || gMarioObject == NULL) {
         sGeneration = generation;
+        tongue_reset(); // What it had is gone with the level
         cappy_reset();
         captures_reset();
         modern_moves_reset();
@@ -551,7 +664,8 @@ void cappy_update(void) {
     }
     struct MarioState *m = gMarioState;
     captures_update();
-    const bool busy = (m->action & ACT_GROUP_MASK) == ACT_GROUP_CUTSCENE || !(m->flags & MARIO_CAP_ON_HEAD);
+    tongue_digest();
+    const bool busy = (m->action & ACT_GROUP_MASK) == ACT_GROUP_CUTSCENE || !characters_can_throw(m);
     if (cappy_is_home() || sCap.state == SM64_CAP_ON_ENEMY) {
         return;
     }
@@ -563,6 +677,10 @@ void cappy_update(void) {
         return; // Waits for Mario where he is
     }
     sCap.airTicks++;
+    if (characters_has_tongue()) {
+        update_tongue(m); // Friends are not on the menu
+        return;
+    }
     switch (sCap.state) {
         case SM64_CAP_FLYING:
             update_flight();

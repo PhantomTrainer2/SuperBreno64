@@ -1,6 +1,6 @@
 extends Node
 ## Validacao automatica, usada por tools/run_godot_test.ps1:
-##   godot --path godot_project -- --test [--scenario=garden|tour|restart|controls|showcase|moves|levels|doors|actions|hud|menu|solo|mp|versus|binds|caps|camera|update|poses|modern] [--shot=arquivo.png]
+##   godot --path godot_project -- --test [--scenario=garden|tour|restart|controls|showcase|moves|levels|doors|actions|hud|menu|solo|mp|versus|binds|caps|camera|update|poses|modern|heroes] [--shot=arquivo.png]
 ## Imprime as metricas, salva uma captura e sai com 0 se tudo passar.
 
 const WARMUP_SECONDS := 2.0
@@ -48,6 +48,8 @@ func _enter_tree() -> void:
 	main.follow_focus = false
 	Settings.persistent = false
 	Roms.persistent = false
+	# --hero=N joga com outro personagem
+	Settings.hero = clampi(int(get_option("hero", "0")), 0, Heroes.COUNT - 1)
 	# --rom roda uma hackrom, ou a propria original no motor das hackroms
 	var rom := get_option("rom", "")
 	if rom != "":
@@ -71,7 +73,7 @@ func _ready() -> void:
 	await get_tree().process_frame
 	match scenario:
 		"garden": await _run_garden()
-		"tour", "showcase", "moves", "levels", "doors", "actions", "hud", "menu", "solo", "mp", "versus", "binds", "caps", "camera", "debug", "modern", "security", "poses", "update", "roms", "hack":
+		"tour", "showcase", "moves", "levels", "doors", "actions", "hud", "menu", "solo", "mp", "versus", "binds", "caps", "camera", "debug", "modern", "heroes", "security", "poses", "update", "roms", "hack":
 			await _run_script("test_%s.gd" % scenario)
 		"restart": await _run_restart()
 		"controls": await _run_controls()

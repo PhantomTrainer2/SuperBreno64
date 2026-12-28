@@ -12,10 +12,12 @@ const MAX_COORDINATE := 327.0
 const MAX_AREA := 7
 ## Quantas aparencias o core conhece (sKinds em puppets.c)
 const LOOKS := 60
-## No byte do Cappy: o estado, como foi jogado e se o movimento e o moderno
+## No byte do Cappy: o estado, como foi jogado, se o movimento e o moderno e SM64_ABILITY_*
 const CAP_STATE := 7
 const THROW_SHIFT := 3
 const MODERN := 32
+const ABILITY_SHIFT := 6
+const ABILITIES := 3
 ## Metros entre o Mario e o Cappy
 const MAX_CAP_DISTANCE := 40.0
 const ACT_CAP_THROW := 0x0000044C
@@ -68,7 +70,8 @@ static func encode(mario: Dictionary, runtime: SM64Runtime, tick: int, retro := 
 	bytes.encode_u8(49, clampi(mario.health, 0, 255))
 	bytes.encode_float(50, mario.floor_height)
 	var cap: Dictionary = mario.cap
-	bytes.encode_u8(82, int(cap.get("state", 0)) | (mario.throw << THROW_SHIFT) | (MODERN if mario.modern else 0))
+	bytes.encode_u8(82, int(cap.get("state", 0)) | (mario.throw << THROW_SHIFT) | (MODERN if mario.modern else 0) \
+			| (clampi(mario.ability, 0, ABILITIES - 1) << ABILITY_SHIFT))
 	if cap:
 		var away := (cap.position - transform.origin as Vector3).limit_length(MAX_CAP_DISTANCE - 1.0)
 		for i in 3:
@@ -164,6 +167,9 @@ static func _decode_cap(bytes: PackedByteArray, state: Dictionary) -> bool:
 	var status := bytes.decode_u8(82)
 	state.modern = status & MODERN != 0
 	state.throw = status >> THROW_SHIFT & 3
+	state.ability = status >> ABILITY_SHIFT
+	if state.ability >= ABILITIES:
+		return false
 	if status & CAP_STATE == 0:
 		return true
 	var away := Vector3(bytes.decode_half(84), bytes.decode_half(86), bytes.decode_half(88))

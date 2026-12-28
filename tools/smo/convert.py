@@ -19,9 +19,10 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bfres_data import Archive, Shape, Skeleton, enable_addon, euler_to_matrix  # noqa: E402
-from characters import CHARACTERS  # noqa: E402
+from players import CHARACTERS
 from glb import Glb  # noqa: E402
 from models import MODELS  # noqa: E402
+from retarget import dress, retarget  # noqa: E402
 from sm64_anims import transfer  # noqa: E402
 
 sys.stdout.reconfigure(line_buffering=True)  # O assistente acompanha por aqui
@@ -226,6 +227,26 @@ def tint(pixels, color):
     return out
 
 
+def dye(pixels, rules):
+    """Troca de cor o que for de um matiz, sem mexer no resto; ver dyed() em players.py."""
+    rgb = pixels[..., :3].astype(np.float64)
+    value, low = rgb.max(2), rgb.min(2)
+    chroma = value - low
+    span = np.maximum(chroma, 1e-6)
+    r, g, b = np.moveaxis(rgb, 2, 0)
+    hue = np.where(value == r, (g - b) / span % 6, np.where(value == g, (b - r) / span + 2, (r - g) / span + 4)) * 60
+    saturation = chroma / np.maximum(value, 1e-6)
+    out = rgb.copy()
+    for source, width, target, more_color, brighter in rules:
+        away = np.abs((hue - source + 180) % 360 - 180)
+        amount = np.clip((width - away) / 8, 0, 1) * np.clip((saturation - 0.12) / 0.15, 0, 1)
+        s, v = np.clip(saturation * more_color, 0, 1), np.clip(value * brighter, 0, 1)
+        k = (np.array([5, 3, 1]) + target / 60) % 6
+        color = v[..., None] * (1 - s[..., None] * np.clip(np.minimum(k, 4 - k), 0, 1))
+        out += (color - rgb) * amount[..., None]
+    return np.dstack((out, pixels[..., 3])).astype(np.float32)
+
+
 def resize(pixels, height, width):
     ys = (np.arange(height) * pixels.shape[0] // height)[:, None]
     xs = (np.arange(width) * pixels.shape[1] // width)[None, :]
@@ -427,6 +448,30 @@ def add_animations(glb, parts, bones, character):
         glb.add_animation(name + ("-loop" if anim.loop else ""), frames / FPS, tracks)
 
 
+def add_retargeted(glb, parts, bones, character):
+    """As animacoes de outro personagem, no esqueleto deste; config["own"] troca algumas pelas dele."""
+    config = character.get("retarget")
+    if not config:
+        return
+    part = parts[0]
+    skeleton = part.skeleton
+    source = Skeleton(Archive(EXTRACTED, config["skeleton"]).model.skeleton)
+    anims = Archive(EXTRACTED, config["from"]).anims
+    base = skeleton.sample(part.anims[config["base"]], np.zeros(1))[:, 0]
+    for i, name in enumerate(skeleton.names):
+        if name in source.names:
+            base[i] = skeleton.rest_local[i]
+    for name in config["anims"]:
+        own = name in config["own"]
+        anim = part.anims[config["own"][name]] if own else anims[name]
+        last = max(anim.frame_cnt, 1)
+        frames = np.unique(np.append(np.arange(0, last, FRAME_STEP), last)).astype(float)
+        locals_ = skeleton.sample(anim, frames) if own else \
+            retarget(source, anim, frames, skeleton, base, config, config["grip"].get(name))
+        tracks = {bones[index].name: decompose(locals_[i]) for i, index in enumerate(part.bones) if bones[index].used}
+        glb.add_animation(name + ("-loop" if anim.loop else ""), frames / FPS, tracks)
+
+
 def add_cycles(glb, parts, bones, character):
     """Ciclos que o arquivo do jogo nao traz (o Koopa Troopa do Odyssey nunca anda):
     balanca ossos em torno do eixo lateral, sobre o primeiro quadro de outra animacao."""
@@ -470,6 +515,8 @@ def add_sm64_clips(glb, parts, bones, character):
     clips = transfer(config["rig"], config["clips"], [b.name for b in bones], [b.parent for b in bones],
                      np.array([b.rest_world for b in bones]), base, config["size"], life)
     for number, (times, locals_, loops) in clips.items():
+        if "retarget" in character:
+            dress(parts[0].skeleton, locals_, character["retarget"], loops)
         tracks = {bone.name: decompose(locals_[i]) for i, bone in enumerate(bones) if bone.used}
         glb.add_animation(f"Sm64_{number}" + ("-loop" if loops else ""), times, tracks)
 
@@ -561,6 +608,7 @@ def auto_character(name):
     if missing:
         print(f"{name}.glb: animacoes ausentes: {missing}")
     return {"parts": [part], "materials": materials, "size": config.get("size", 512), "cycles": config.get("cycles", {}), "sm64": config.get("sm64"),
+            "skinned": config.get("skinned", False),
             "anims": [a for a in config.get("anims", []) if a in available]}
 
 
@@ -571,6 +619,8 @@ def convert(name):
     parts, bones, textures = load_parts(character)
     if "size" in character:
         textures = {key: limit_size(pixels, character["size"]) for key, pixels in textures.items()}
+    for texture, rules in character.get("dye", {}).items():
+        textures[texture] = dye(textures[texture], rules)
     groups = collect_meshes(parts, bones)
     armature = build_armature(name.capitalize(), bones) if character["anims"] or character.get("skinned") else None
     images = {}
@@ -595,6 +645,7 @@ def convert(name):
             material["alphaMode"], material["alphaCutoff"] = "MASK", 0.5
     if armature is not None:
         add_animations(glb, parts, bones, character)
+        add_retargeted(glb, parts, bones, character)
         add_cycles(glb, parts, bones, character)
         add_sm64_clips(glb, parts, bones, character)
     glb.save(path)

@@ -1,23 +1,19 @@
 class_name CappyView
 extends Node3D
-## O Cappy longe da cabeca do Mario: o proprio bone que o Mario esta usando, com os olhos
-## que o Odyssey poe nele. O core decide onde ele esta; aqui ele so gira.
+## O Cappy longe da cabeca do Mario: o proprio bone que ele esta usando, com os olhos que o
+## Odyssey poe nele, ou a Tiara da Peach. O core decide onde ele esta; aqui ele so gira.
 
-const MODEL := "cappy_eyes"
-## Meio da base do bone, e onde ficam os olhos, na malha do Mario em repouso
-const BASE := Vector3(0, 1.13, -0.02)
-const EYES := Vector3(0, 1.375, 0.235)
-const EYES_TILT := -22.0
-const EYES_SIZE := 1.15
 ## Voltas por segundo voando, as da animacao do Odyssey (FlyingWait)
 const TURNS := 5.45
 ## SM64_CAP_ON_ENEMY
 const ON_ENEMY := 4
 
-static var _scene: PackedScene
+static var _scenes: Dictionary[String, PackedScene] = {}
 
 var _pivot := Node3D.new()
 var _cap := MeshInstance3D.new()
+var _eyes: Node3D
+var _scale := 1.0
 var _spin := 0.0
 
 
@@ -25,16 +21,28 @@ func _ready() -> void:
 	top_level = true
 	hide()
 	add_child(_pivot)
-	_cap.position = -BASE
 	_pivot.add_child(_cap)
-	if not ResourceLoader.exists(GameFiles.model(MODEL)):
+
+
+## hero: indice em Heroes
+func dress(hero: int) -> void:
+	if _eyes != null:
+		_eyes.free()
+		_eyes = null
+	hide()
+	var look := Heroes.CAPS[hero]
+	if look.is_empty():
 		return
-	if _scene == null:
-		_scene = load(GameFiles.model(MODEL))
-	var eyes := _scene.instantiate() as Node3D
-	eyes.transform = Transform3D(Basis(Vector3.RIGHT, deg_to_rad(EYES_TILT)).scaled(Vector3.ONE * EYES_SIZE), EYES)
-	_cap.add_child(eyes)
-	for mesh: MeshInstance3D in eyes.find_children("*", "MeshInstance3D"):
+	_cap.position = -look.base
+	_scale = Heroes.SCALES[hero] * look.size
+	if not ResourceLoader.exists(GameFiles.model(look.eyes)):
+		return
+	if look.eyes not in _scenes:
+		_scenes[look.eyes] = load(GameFiles.model(look.eyes))
+	_eyes = _scenes[look.eyes].instantiate()
+	_eyes.transform = Transform3D(Basis(Vector3.RIGHT, deg_to_rad(look.tilt)).scaled(Vector3.ONE * look.eyes_size), look.place)
+	_cap.add_child(_eyes)
+	for mesh: MeshInstance3D in _eyes.find_children("*", "MeshInstance3D"):
 		CharacterMaterials.prepare(mesh)
 
 
@@ -47,4 +55,4 @@ func update(cap: Dictionary, worn: MeshInstance3D, delta: float) -> void:
 	_cap.mesh = worn.mesh
 	_cap.material_override = worn.material_override
 	_spin = 0.0 if cap.state == ON_ENEMY else fposmod(_spin + delta * TURNS * TAU, TAU)
-	global_transform = Transform3D(Basis(Vector3.UP, cap.yaw + _spin).scaled(Vector3.ONE * MarioView.MODEL_SCALE), cap.position)
+	global_transform = Transform3D(Basis(Vector3.UP, cap.yaw + _spin).scaled(Vector3.ONE * _scale), cap.position)

@@ -5,7 +5,7 @@
 
 #include <string.h>
 
-#include "modern_moves.h"
+#include "characters.h"
 
 #include "audio/external.h"
 #include "behavior_data.h"
@@ -35,6 +35,10 @@
 
 /** Waits forever: a BREAK does not move on to the next command. */
 static const BehaviorScript sHeldScript[] = { (uintptr_t) 0x0A000000 };
+
+const BehaviorScript *captures_get_held_script(void) {
+    return sHeldScript;
+}
 
 enum Kind { KIND_GOOMBA, KIND_BOBOMB, KIND_THWOMP, KIND_WHOMP };
 
@@ -91,7 +95,7 @@ static bool find_kind(const struct Object *obj, enum Kind *kind) {
 
 bool captures_is_target(const struct Object *obj) {
     enum Kind kind;
-    if (!modern_moves_enabled() || sCapture.obj != NULL || !find_kind(obj, &kind)
+    if (!modern_moves_enabled() || characters_has_tongue() || sCapture.obj != NULL || !find_kind(obj, &kind)
         || (obj->activeFlags & ACTIVE_FLAG_FAR_AWAY) || (obj->header.gfx.node.flags & GRAPH_RENDER_INVISIBLE)
         || obj->oHeldState != HELD_FREE) {
         return false;

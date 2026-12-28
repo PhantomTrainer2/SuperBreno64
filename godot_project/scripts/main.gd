@@ -133,7 +133,8 @@ func _warm_up_shaders() -> void:
 
 func play_solo(start := StartMenu.Solo.CONTINUE) -> void:
 	session.leave()
-	_load_costumes([PlayerColors.MODELS[Settings.color]])
+	_load_costumes(Heroes.get_files(Settings.hero, Settings.color))
+	mario.hero = Settings.hero
 	mario.costume = Settings.color
 	match start:
 		StartMenu.Solo.CONTINUE:
@@ -152,7 +153,11 @@ func play_solo(start := StartMenu.Solo.CONTINUE) -> void:
 
 func _play_together() -> void:
 	var color: int = session.get_me().color
-	_load_costumes(PlayerColors.MODELS)
+	# Os amigos podem chegar depois, como qualquer um
+	for other in Heroes.COUNT:
+		for other_color in PlayerColors.COUNT:
+			_load_costumes(Heroes.get_files(other, other_color))
+	mario.hero = session.get_me().hero
 	mario.costume = color
 	_in_match = versus.is_playing()
 	if _in_match:
@@ -179,7 +184,9 @@ func _play_together() -> void:
 func _load_costumes(paths: Array[String]) -> void:
 	for path in paths:
 		if ResourceLoader.exists(path):
-			_costumes.append(load(path))
+			var costume := load(path)
+			if costume not in _costumes:
+				_costumes.append(costume)
 
 
 ## A placa de video monta cada material na primeira vez que o desenha, o que leva ate um
@@ -375,6 +382,7 @@ func _physics_process(_delta: float) -> void:
 		transforming = false
 	runtime.set_camera(Settings.uses_modern_camera(), look, recenter)
 	runtime.set_movement(Settings.uses_modern_movement())
+	runtime.set_character(mario.hero)
 	var filtered := versus.filter_input(runtime, stick, buttons, extra, transforming)
 	if not runtime.is_running():
 		return # O resultado foi fechado: todos voltaram ao lobby
@@ -406,8 +414,8 @@ func _physics_process(_delta: float) -> void:
 	if _speedrun:
 		_run_finished = _run_finished or state.action == Versus.ACT_GRAND_STAR
 		_run_ticks += int(not _run_finished)
-		hud.show_run_time(_run_ticks, _run_finished, "Movimento %s · Câmera %s" % [
-				"moderno" if Settings.uses_modern_movement() else "clássico", "moderna" if Settings.uses_modern_camera() else "clássica"])
+		hud.show_run_time(_run_ticks, _run_finished, "%s · Movimento %s · Câmera %s" % [
+				Heroes.NAMES[mario.hero], "moderno" if Settings.uses_modern_movement() else "clássico", "moderna" if Settings.uses_modern_camera() else "clássica"])
 	hud.pause.can_debug = can_debug()
 	hud.pause.players = _get_others() if hud.pause.is_modal() else {}
 	hud.pause.can_end = session.role == Session.Role.HOST and _in_match

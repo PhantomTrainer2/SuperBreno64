@@ -23,7 +23,7 @@ signal ended(reason: String)
 enum Role { NONE, HOST, CLIENT }
 
 ## Muda sempre que as mensagens abaixo mudarem.
-const PROTOCOL := 8
+const PROTOCOL := 9
 const MAX_PLAYERS := 4
 const DEFAULT_PORT := 27015
 const HOST_ID := 1
@@ -51,7 +51,7 @@ const PROGRESS_SIZE := PROGRESS_STARS + COURSES + PROGRESS_SCORES
 const MAX_PROGRESS_SIZE := PROGRESS_STARS + 128 + PROGRESS_SCORES
 
 var role := Role.NONE
-## id -> {name: String, color: int, playing: bool}, na ordem de chegada
+## id -> {name: String, color: int, hero: int, playing: bool}, na ordem de chegada
 var players: Dictionary = {}
 ## Ultimo estado de cada um: id -> PlayerState.decode()
 var states: Dictionary = {}
@@ -127,7 +127,7 @@ func get_owner_of(color: int) -> int:
 
 # Entrar e sair
 
-func host(nickname: String, port: int, color: int) -> Error:
+func host(nickname: String, port: int, color: int, hero := Heroes.MARIO) -> Error:
 	leave()
 	rom = [Roms.get_id(), Roms.get_title()]
 	var peer := ENetMultiplayerPeer.new()
@@ -148,7 +148,7 @@ func host(nickname: String, port: int, color: int) -> Error:
 	_secure_api()
 	multiplayer.multiplayer_peer = peer
 	role = Role.HOST
-	players[HOST_ID] = {name = clean_name(nickname), color = color, playing = false}
+	players[HOST_ID] = {name = clean_name(nickname), color = color, hero = hero, playing = false}
 	players_changed.emit()
 	return OK
 
@@ -201,7 +201,7 @@ func _end(reason: String) -> void:
 
 func _on_connected() -> void:
 	_configure_peer(HOST_ID)
-	_hello.rpc_id(HOST_ID, str(get_meta(&"nickname")))
+	_hello.rpc_id(HOST_ID, str(get_meta(&"nickname")), Settings.hero)
 
 
 func _on_peer_disconnected(id: int) -> void:
@@ -377,7 +377,7 @@ func _configure_peer(id: int) -> void:
 
 
 @rpc("any_peer", "reliable")
-func _hello(nickname: String) -> void:
+func _hello(nickname: String, hero: int) -> void:
 	var id := multiplayer.get_remote_sender_id()
 	if role != Role.HOST or id in players or not _spend(id, false):
 		return
@@ -386,7 +386,8 @@ func _hello(nickname: String) -> void:
 		_drop_later(id)
 	else:
 		_configure_peer(id)
-		players[id] = {name = _unique_name(clean_name(nickname)), color = PlayerColors.NONE, playing = false}
+		players[id] = {name = _unique_name(clean_name(nickname)), color = PlayerColors.NONE,
+				hero = hero if Heroes.is_valid(hero) else Heroes.MARIO, playing = false}
 		if not progress.is_empty():
 			_sync_progress.rpc_id(id, progress, 0)
 		_broadcast_players()
@@ -433,10 +434,12 @@ static func check_players(list: Dictionary) -> Dictionary:
 			return {}
 		var nickname: Variant = player.get("name")
 		var color: Variant = player.get("color")
+		var hero: Variant = player.get("hero")
 		var playing: Variant = player.get("playing")
-		if not nickname is String or not color is int or not playing is bool or (color != PlayerColors.NONE and not PlayerColors.is_valid(color)):
+		if not nickname is String or not color is int or not hero is int or not playing is bool or not Heroes.is_valid(hero) \
+				or (color != PlayerColors.NONE and not PlayerColors.is_valid(color)):
 			return {}
-		checked[id] = {name = clean_name(nickname), color = color, playing = playing}
+		checked[id] = {name = clean_name(nickname), color = color, hero = hero, playing = playing}
 	return checked
 
 
@@ -496,6 +499,27 @@ func _assign_color(id: int, color: int) -> void:
 @rpc("authority", "reliable")
 func _refuse_color(color: int) -> void:
 	color_refused.emit(color)
+
+
+## O personagem pode se repetir na sala: a cor e que separa um do outro.
+func request_hero(hero: int) -> void:
+	if role == Role.HOST:
+		_assign_hero(HOST_ID, hero)
+	elif role == Role.CLIENT:
+		_request_hero.rpc_id(HOST_ID, hero)
+
+
+@rpc("any_peer", "reliable")
+func _request_hero(hero: int) -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if accept(id):
+		_assign_hero(id, hero)
+
+
+func _assign_hero(id: int, hero: int) -> void:
+	if id in players and not players[id].playing and Heroes.is_valid(hero) and players[id].hero != hero:
+		players[id].hero = hero
+		_broadcast_players()
 
 
 ## So entra quem tem cor; a resposta vem em entry_accepted.

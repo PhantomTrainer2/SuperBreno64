@@ -560,6 +560,7 @@ Dictionary SM64Runtime::mario_to_dictionary(const MarioTick &p_tick) {
 	d["stars"] = s.stars;
 	d["lives"] = s.lives;
 	d["invincibility_timer"] = s.invinc_timer;
+	d["ability"] = s.ability;
 	d["has_floor"] = s.has_floor != 0;
 	d["model_position"] = to_vector(s.gfx_pos);
 	d["floor_height"] = s.floor_height * SCALE;
@@ -1183,6 +1184,10 @@ bool SM64Runtime::set_movement(bool p_modern) {
 	return core.is_loaded() && core.set_movement(p_modern ? SM64_MOVEMENT_MODERN : SM64_MOVEMENT_CLASSIC) == SM64_BRIDGE_OK;
 }
 
+bool SM64Runtime::set_character(int p_character) {
+	return core.is_loaded() && core.set_character(p_character) == SM64_BRIDGE_OK;
+}
+
 Dictionary SM64Runtime::get_thrown_cap(float p_fraction) const {
 	Dictionary d;
 	if (cap[1].state.state != SM64_CAP_WORN) {
@@ -1383,6 +1388,7 @@ void SM64Runtime::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("take_cap_hits"), &SM64Runtime::take_cap_hits);
 	ClassDB::bind_method(D_METHOD("receive_cap"), &SM64Runtime::receive_cap);
 	ClassDB::bind_method(D_METHOD("set_movement", "modern"), &SM64Runtime::set_movement);
+	ClassDB::bind_method(D_METHOD("set_character", "character"), &SM64Runtime::set_character);
 	ClassDB::bind_method(D_METHOD("get_thrown_cap", "fraction"), &SM64Runtime::get_thrown_cap);
 	ClassDB::bind_method(D_METHOD("find_look", "max_distance"), &SM64Runtime::find_look);
 	ClassDB::bind_method(D_METHOD("get_capture"), &SM64Runtime::get_capture);

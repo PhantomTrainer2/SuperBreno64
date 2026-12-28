@@ -1,6 +1,6 @@
 class_name MarioPreview
 extends SubViewportContainer
-## Um Mario fora do jogo, para os menus, com luz e camera proprias.
+## Um personagem fora do jogo, para os menus, com luz e camera proprias.
 
 var mario := MarioView.new()
 
@@ -8,7 +8,7 @@ var _viewport := SubViewport.new()
 
 
 ## focus: altura para onde a camera olha; distance: em metros.
-func _init(color: int, focus: float, distance: float, turn_degrees := 0.0) -> void:
+func _init(color: int, focus: float, distance: float, turn_degrees := 0.0, hero := Heroes.MARIO) -> void:
 	stretch = true
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_viewport.own_world_3d = true
@@ -40,6 +40,7 @@ func _init(color: int, focus: float, distance: float, turn_degrees := 0.0) -> vo
 	_viewport.add_child(camera)
 	camera.look_at_from_position(camera.position, Vector3(0, focus, 0))
 
+	mario.hero = hero
 	mario.costume = color
 	mario.rotation_degrees.y = turn_degrees
 	_viewport.add_child(mario)
@@ -47,6 +48,12 @@ func _init(color: int, focus: float, distance: float, turn_degrees := 0.0) -> vo
 
 func _ready() -> void:
 	mario.show_clip(&"Wait")
+
+
+func set_hero(hero: int) -> void:
+	if hero != mario.hero:
+		mario.hero = hero
+		mario.show_clip(&"Wait")
 
 
 func _process(delta: float) -> void:
