@@ -76,11 +76,13 @@ as modernas (Odyssey).
 
                        Xbox            DualSense          Teclado
   Andar                Analógico esq.  Analógico esq.     W A S D
+  (também, só na movimentação do Mario 64: direcional)
   Pular / confirmar    A               Cruz               Espaço
   Atacar / pegar       X ou B          Quadrado ou Bola   Shift ou mouse esquerdo
   Agachar              LT ou RT        L2 ou R2           Ctrl
   Transformar / socar  RB              R1                 Q
-  Câmera livre         LB              L1                 V (só escondido; fora disso, LB agacha)
+  Câmera livre         View (Select)   Create (Select)    V (só escondido)
+  Botão L do N64       LB              L1                 X (especial de muitas hackroms)
   Câmera               Analógico dir.  Analógico dir.     Setas (mouse na moderna)
   Centralizar câmera   RS              R3                 E
   Primeira pessoa      Y               Triângulo          F

@@ -104,10 +104,40 @@ func _check_camera() -> void:
 	await _test.wait(0.5)
 	var turned := before.angle_to(_runtime.get_camera_transform(1.0).basis.z)
 	_test.check(turned > 0.5, "analogico direito gira a camera sem parar (%.0f graus)" % rad_to_deg(turned))
-	before = _runtime.get_camera_transform(1.0).basis.z
-	await _tap(JOY_BUTTON_DPAD_LEFT)
+	await _check_dpad()
+
+
+## No movimento classico o direcional anda; no moderno, nao: ele joga o Cappy e move a camera.
+func _check_dpad() -> void:
+	const SIDES: Array[JoyButton] = [JOY_BUTTON_DPAD_UP, JOY_BUTTON_DPAD_DOWN, JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_DPAD_RIGHT]
+	const WAYS: Array[Vector2] = [Vector2(0, 1), Vector2(0, -1), Vector2(-1, 0), Vector2(1, 0)]
+	var probe := Controls.new()
+	probe.add_pad(_pad, "Xbox Wireless Controller", "")
+	for i in SIDES.size():
+		_button(SIDES[i], true)
+		await _test.wait(0.1)
+		probe._latch("pad:%d" % SIDES[i])
+		_test.check(probe.get_stick() == WAYS[i] and probe.take_buttons() == 0, "direcional %d anda, e nao mexe na camera" % SIDES[i])
+		Settings.modern_movement = true
+		probe._latch("pad:%d" % SIDES[i])
+		var stick := probe.get_stick()
+		var buttons := probe.take_buttons()
+		_test.check(stick == Vector2.ZERO and (buttons != 0 or probe.extra != 0), "no moderno, ele faz o de antes")
+		Settings.modern_movement = false
+		_button(SIDES[i], false)
+		await _test.wait(0.1)
+	Bindings.rebind(Bindings.Action.SPECIAL, "pad:11")
+	_button(JOY_BUTTON_DPAD_UP, true)
+	await _test.wait(0.1)
+	_test.check(probe.get_stick() == Vector2.ZERO and probe.take_buttons() == SM64Runtime.BUTTON_L, "com outro bind, o lado do direcional faz o que o jogador escolheu")
+	_button(JOY_BUTTON_DPAD_UP, false)
+	Bindings.reset()
+	await _return_to_flat()
+	_button(JOY_BUTTON_DPAD_UP, true)
+	await _test.wait(1.0)
+	_test.check(_speed() > 3.0, "e o Mario corre com ele (%.1f)" % _speed())
+	_button(JOY_BUTTON_DPAD_UP, false)
 	await _test.wait(0.6)
-	_test.check(before.angle_to(_runtime.get_camera_transform(1.0).basis.z) > 0.2, "direcional gira a camera")
 
 
 func _check_triggers() -> void:
@@ -125,8 +155,22 @@ func _check_triggers() -> void:
 		await _test.wait(0.6)
 		_test.check(not early and pressed and held and not _is_doing("CROUCH"), "gatilho %s: Z a partir de 0.25, solta sem tremer" % side)
 	_button(JOY_BUTTON_LEFT_SHOULDER, true)
-	_test.check(await _test._wait_for_action("CROUCH"), "LB tambem e Z")
+	await _test.wait(0.3)
+	var probe := Controls.new()
+	probe.add_pad(_pad, "Xbox Wireless Controller", "")
+	var buttons := probe.take_buttons()
+	_test.check(buttons == SM64Runtime.BUTTON_L and not _is_doing("CROUCH"), "LB e o L do N64, e o Mario nao agacha (%x)" % buttons)
 	_button(JOY_BUTTON_LEFT_SHOULDER, false)
+	await _test.wait(0.2)
+	var select := InputEventJoypadButton.new()
+	select.device = 0
+	select.button_index = JOY_BUTTON_BACK
+	select.pressed = true
+	for allowed: bool in [false, true]:
+		probe.can_free_camera = allowed
+		probe.handle_event(select)
+		buttons = probe.take_buttons()
+		_test.check(probe.freeing == allowed and buttons == 0, "Select %s a camera, e nao faz mais nada" % ["solta" if allowed else "fora do esconderijo nao solta"])
 	await _test.wait(0.6)
 
 

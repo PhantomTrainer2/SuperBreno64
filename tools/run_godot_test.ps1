@@ -47,6 +47,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# O controle de quem esta usando o PC chegaria tambem ao teste
+$env:SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT = '0xffff/0xffff'
 
 $project = Join-Path (Split-Path -Parent $PSScriptRoot) 'godot_project'
 if ($Package) { $Godot = Join-Path $Package 'SuperBreno64.exe' }

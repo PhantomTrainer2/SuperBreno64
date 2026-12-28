@@ -221,14 +221,19 @@ static bool make_coin(struct Spawn *spawn, const struct Object *owner, s32 i) {
     return true;
 }
 
+/** Which of the ones a spawner made were already beaten, a bit for each. */
+static u32 get_beaten(const struct Object *owner) {
+    return owner->oBehParams >> 8;
+}
+
 /** bhv_goomba_triplet_spawner_update() */
 static bool make_goomba(struct Spawn *spawn, const struct Object *owner, s32 i) {
     static const f32 scales[] = { 1.5f, 3.5f, 0.5f, 1.5f };
     const s32 count = ((owner->oBehParams2ndByte & 0xFC) >> 2) + 3;
     const s32 angle = i * (0x10000 / count);
 
-    if (i >= count || (owner->oBehParams & (1 << (8 + i)))) {
-        return false; // Already beaten
+    if (i >= count || (get_beaten(owner) & (1 << i))) {
+        return false;
     }
     place_spawn(spawn, owner, MODEL_GOOMBA, bhvGoomba, scales[owner->oBehParams2ndByte & 3], 500.0f * coss(angle), 0,
                 500.0f * sins(angle));
@@ -373,6 +378,10 @@ const struct Object *far_objects_get_spawn(s32 index) {
 s32 far_objects_find_spawn(const struct Object *obj) {
     const uintptr_t offset = (uintptr_t) obj - (uintptr_t) sSpawns;
     return (uintptr_t) obj >= (uintptr_t) sSpawns && offset < sizeof(sSpawns) ? (s32) (offset / sizeof(sSpawns[0])) : -1;
+}
+
+bool far_objects_has_view(void) {
+    return sHasView;
 }
 
 s32 far_objects_get_view_room(void) {

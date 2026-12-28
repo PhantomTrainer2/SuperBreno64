@@ -113,13 +113,15 @@ func _check_binds() -> void:
 	Bindings.reset()
 	Bindings.load_from(file)
 	_test.check([Bindings.keyboard, Bindings.pad] == changed and Bindings.pad != Bindings.DEFAULT_PAD, "os binds sobrevivem ao arquivo")
-	# Um arquivo de antes da camera livre, em que o jogador deu LB e V a outras acoes
+	# Um arquivo de antes da camera livre, em que o jogador deu LB, Select e V a outras acoes
 	var old := ConfigFile.new()
 	old.set_value("pad", "crouch", ["pad:9"])
+	old.set_value("pad", "pause", ["pad:4"])
 	old.set_value("keyboard", "attack", ["key:86"])
 	Bindings.load_from(old)
 	_test.check(Bindings.pad[Bindings.Action.FREE_CAMERA].is_empty() and Bindings.keyboard[Bindings.Action.FREE_CAMERA].is_empty()
-			and Bindings.find_action("pad:9") == Bindings.Action.CROUCH, "a camera livre nao toma um botao que o jogador escolheu")
+			and Bindings.pad[Bindings.Action.SPECIAL].is_empty() and Bindings.find_action("pad:9") == Bindings.Action.CROUCH
+			and Bindings.find_action("pad:4") == Bindings.Action.PAUSE, "a camera livre e o L nao tomam um botao que o jogador escolheu")
 	Bindings.load_from(file)
 
 	await _tap(KEY_ESCAPE)

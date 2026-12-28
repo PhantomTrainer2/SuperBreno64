@@ -23,7 +23,7 @@
 # define SM64_BRIDGE_API
 #endif
 
-#define SM64_BRIDGE_API_VERSION 11
+#define SM64_BRIDGE_API_VERSION 12
 
 #ifdef __cplusplus
 extern "C" {
@@ -554,8 +554,13 @@ typedef struct SM64MeshVertex {
 typedef struct SM64VisualTriangle {
     SM64MeshVertex v[3];
     int32_t material;   /* indice em SM64LevelMesh.materials */
-    int32_t room;       /* 0 = sempre visivel; N = so na sala N */
+    int32_t room;       /* 0 = sempre visivel; N = so na sala N; a partir de SM64_FIRST_PART,
+                         * so quando SM64LevelInfo.visible_parts tem o bit dessa parte */
 } SM64VisualTriangle;
+
+/* Pedacos do cenario que algumas hackroms mostram e escondem conforme o lugar do Mario */
+#define SM64_FIRST_PART 1000
+#define SM64_MAX_PARTS 64
 
 typedef struct SM64LevelMesh {
     int32_t level_num;      /* LEVEL_* */
@@ -583,6 +588,7 @@ typedef struct SM64LevelInfo {
     int32_t visible_room;   /* sala que o jogo desenha agora; 0 = area sem salas */
     int32_t background_type;
     int32_t background;
+    uint64_t visible_parts; /* bit N = a parte SM64_FIRST_PART + N aparece agora */
 } SM64LevelInfo;
 
 /* Barata: chame todo frame e so busque a malha quando generation mudar. */

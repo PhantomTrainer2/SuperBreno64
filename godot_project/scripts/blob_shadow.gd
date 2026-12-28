@@ -8,6 +8,8 @@ const FULL_ALPHA := 0.85
 ## Altura em que a sombra chega ao menor tamanho e a menor opacidade.
 const FADE_HEIGHT := 9.0
 
+## Quanto do personagem se ve, nos teleportes
+var solid := 1.0
 var _material := ShaderMaterial.new()
 var _has_floor := false
 var _floor := Plane(Vector3.UP, 0.0)
@@ -42,4 +44,4 @@ func follow(position_on_screen: Vector3) -> void:
 	global_transform = Transform3D(
 			Basis(Quaternion(Vector3.UP, normal)).scaled(Vector3.ONE * lerpf(1.0, 0.55, fade)),
 			Vector3(position_on_screen.x, ground, position_on_screen.z))
-	_material.set_shader_parameter("opacity", lerpf(FULL_ALPHA, FULL_ALPHA * 0.75, fade))
+	_material.set_shader_parameter("opacity", lerpf(FULL_ALPHA, FULL_ALPHA * 0.75, fade) * solid)

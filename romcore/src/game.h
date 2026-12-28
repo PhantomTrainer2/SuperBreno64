@@ -937,6 +937,8 @@ ROM_FUNCTION(void, disable_warp_checkpoint, ())
  * waits for the controllers, which answer in the same place: there it is left for later. */
 void rom_save_later(s32 file);
 bool rom_is_recompiled(void);
+/** Which of the ones that a spawner of three Goombas made were already beaten, a bit for each. */
+u32 rom_get_beaten(const struct Object *spawner);
 static inline void save_file_do_save(s32 file) {
     if (rom_is_recompiled() && gMachine.callDepth == 0) {
         rom_save_later(file);

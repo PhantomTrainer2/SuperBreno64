@@ -35,6 +35,12 @@ func attach(skeleton: Skeleton3D, cap: MeshInstance3D) -> void:
 	hide()
 
 
+## 1 inteiras, 0 invisiveis
+func set_solid(solid: float) -> void:
+	for wing: MeshInstance3D in _sides:
+		wing.transparency = 1.0 - solid
+
+
 func animate(delta: float, flying: bool) -> void:
 	if not visible:
 		return

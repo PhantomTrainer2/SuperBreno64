@@ -69,6 +69,8 @@ const struct Object *far_objects_get_spawn(s32 index);
 s32 far_objects_get_capacity(void);
 /** The room the player looks at from elsewhere than the game, or 0. */
 s32 far_objects_get_view_room(void);
+/** Whether the level is seen from somewhere other than the camera of the game. */
+bool far_objects_has_view(void);
 /** The index of one of these, or -1 if it is something else. */
 s32 far_objects_find_spawn(const struct Object *obj);
 

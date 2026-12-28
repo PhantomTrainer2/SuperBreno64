@@ -65,6 +65,7 @@ extern s16 gMovtexCounter;
 extern s16 gMovtexCounterPrev;
 
 static struct Array sPaintings; // struct Painting *
+static struct Array sParts;     // const struct GraphNode *, that the game shows and hides
 
 // Hashing
 
@@ -599,13 +600,64 @@ static void queue_moving_texture(struct GraphNodeGenerated *node, Mat4 mtx, s16 
     }
 }
 
+// Parts of the scenery that come and go, which hacks use to draw only what is near Mario. All
+// of them are exported and tagged, like the rooms.
+
+static bool is_scenery(const struct GraphNode *node) {
+    switch (node->type) {
+        case GRAPH_NODE_TYPE_TRANSLATION_ROTATION:
+        case GRAPH_NODE_TYPE_ANIMATED_PART:
+        case GRAPH_NODE_TYPE_TRANSLATION:
+        case GRAPH_NODE_TYPE_ROTATION:
+        case GRAPH_NODE_TYPE_SCALE:
+        case GRAPH_NODE_TYPE_DISPLAY_LIST:
+            return true;
+    }
+    return false;
+}
+
+static bool comes_and_goes(const struct GraphNode *node) {
+    return !(node->flags & GRAPH_RENDER_ACTIVE);
+}
+
+static void find_parts(const struct GraphNode *first) {
+    const struct GraphNode *node = first;
+    if (node == NULL) {
+        return;
+    }
+    do {
+        if (is_scenery(node) && comes_and_goes(node)) {
+            const struct GraphNode **part =
+                sParts.count < SM64_MAX_PARTS ? array_push(&sParts, sizeof(*part)) : NULL;
+            if (part != NULL) {
+                *part = node;
+            }
+        } else if (node->type != GRAPH_NODE_TYPE_OBJECT_PARENT && node->type != GRAPH_NODE_TYPE_OBJECT) {
+            find_parts(node->children);
+        }
+    } while ((node = node->next) != NULL && node != first);
+}
+
+static s16 get_part_room(const struct GraphNode *node) {
+    const struct GraphNode *const *parts = sParts.data;
+    for (s32 i = 0; i < sParts.count; i++) {
+        if (parts[i] == node) {
+            return SM64_FIRST_PART + i;
+        }
+    }
+    return 0;
+}
+
 static void walk_nodes(struct GraphNode *first, Mat4 parent, s16 room);
 
 static void walk_node(struct GraphNode *node, Mat4 parent, s16 room) {
     Mat4 mtx, local;
     Vec3f translation;
 
-    if (!(node->flags & GRAPH_RENDER_ACTIVE)) {
+    const s16 part = get_part_room(node);
+    if (part != 0) {
+        room = part;
+    } else if (!(node->flags & GRAPH_RENDER_ACTIVE)) {
         return;
     }
     mtxf_copy(mtx, parent);
@@ -839,6 +891,12 @@ void level_mesh_get_view(SM64LevelInfo *out) {
         const s32 room = far_objects_get_view_room();
         out->visible_room = room > 0 ? room : rooms->selectedCase + 1;
     }
+    const struct GraphNode *const *parts = sParts.data;
+    for (s32 i = 0; i < sParts.count; i++) {
+        if (far_objects_has_view() || (parts[i]->flags & GRAPH_RENDER_ACTIVE)) {
+            out->visible_parts |= 1ULL << i;
+        }
+    }
     const struct GraphNodeBackground *bg =
         (struct GraphNodeBackground *) headless_find_node(root, GRAPH_NODE_TYPE_BACKGROUND);
     if (bg != NULL) {
@@ -875,6 +933,10 @@ void level_mesh_update(void) {
         sGeneration++;
         sDirty = true;
         sPaintings.count = 0;
+        sParts.count = 0;
+        if (gCurrentArea != NULL && gCurrentArea->unk04 != NULL) {
+            find_parts(&gCurrentArea->unk04->node);
+        }
         object_draws_reset();
     }
 }
@@ -962,4 +1024,5 @@ void level_mesh_free(void) {
     array_free(&sDrawList);
     array_free(&sTextures);
     array_free(&sPaintings);
+    array_free(&sParts);
 }

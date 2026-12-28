@@ -588,6 +588,14 @@ float SM64Runtime::get_camera_fov(float p_fraction) const {
 
 // Level
 
+bool SM64Runtime::is_room_visible(int p_room) const {
+	const int part = p_room - SM64_FIRST_PART;
+	if (part >= 0 && part < SM64_MAX_PARTS) {
+		return level.visible_parts >> part & 1;
+	}
+	return p_room == 0 || p_room == level.visible_room;
+}
+
 Dictionary SM64Runtime::get_level_info() const {
 	Dictionary d;
 	d["level_num"] = level.level_num;
@@ -1337,6 +1345,8 @@ void SM64Runtime::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("get_level_info"), &SM64Runtime::get_level_info);
 	ClassDB::bind_method(D_METHOD("get_visible_room"), &SM64Runtime::get_visible_room);
+	ClassDB::bind_method(D_METHOD("get_visible_parts"), &SM64Runtime::get_visible_parts);
+	ClassDB::bind_method(D_METHOD("is_room_visible", "room"), &SM64Runtime::is_room_visible);
 	ClassDB::bind_method(D_METHOD("get_area_geometry"), &SM64Runtime::get_area_geometry);
 	ClassDB::bind_method(D_METHOD("get_part_geometry", "mesh_id"), &SM64Runtime::get_part_geometry);
 	ClassDB::bind_method(D_METHOD("add_model_parts"), &SM64Runtime::add_model_parts);

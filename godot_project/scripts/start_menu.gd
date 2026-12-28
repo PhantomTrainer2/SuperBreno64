@@ -294,6 +294,7 @@ func _build_roms() -> void:
 			Roms.remove(Roms.selected)
 			_show_page(Page.ROMS))
 	_add_button(actions, "Voltar", back)
+	_link_list(list, actions)
 	primary.grab_focus()
 
 
@@ -416,6 +417,7 @@ func _build_host() -> void:
 	primary = _add_button(actions, "Criar Sala", create_room)
 	_add_button(actions, "Voltar", back)
 	_link_focus(_name_field, picker.cards[_host_color], primary)
+	_link_row(actions)
 	_name_field.grab_focus()
 
 
@@ -779,6 +781,28 @@ func _add_addresses(column: Control) -> void:
 	if _session.role == Session.Role.HOST:
 		line.add_child(UiStyle.label("  Código da sala:", 26, UiStyle.DIM))
 		line.add_child(UiStyle.label(_session.code, 34, UiStyle.GOLD))
+
+
+## Uma lista larga em cima de uma fileira de botoes. Pela posicao na tela, o Godot iria para o
+## lado e cairia na lista, sem nunca chegar aos outros botoes.
+func _link_list(list: Container, actions: Container) -> void:
+	var last := list.get_child(-1) as Control
+	last.focus_neighbor_bottom = last.get_path_to(actions.get_child(0))
+	for item: Control in list.get_children():
+		item.focus_neighbor_left = ^"."
+		item.focus_neighbor_right = ^"."
+	for action: Control in actions.get_children():
+		action.focus_neighbor_top = action.get_path_to(last)
+		action.focus_neighbor_bottom = ^"."
+	_link_row(actions)
+
+
+## Para os lados, so entre os botoes da propria fileira.
+func _link_row(actions: Container) -> void:
+	for i in actions.get_child_count():
+		var action := actions.get_child(i) as Control
+		action.focus_neighbor_left = action.get_path_to(actions.get_child(maxi(i - 1, 0)))
+		action.focus_neighbor_right = action.get_path_to(actions.get_child(mini(i + 1, actions.get_child_count() - 1)))
 
 
 ## As setas passam dos campos para as cores e delas para as acoes.

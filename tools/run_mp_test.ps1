@@ -37,6 +37,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$env:SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT = '0xffff/0xffff' # so os controles simulados
 
 $project = Join-Path (Split-Path -Parent $PSScriptRoot) 'godot_project'
 if ($Package) { $Godot = Join-Path $Package 'SuperBreno64.exe' }

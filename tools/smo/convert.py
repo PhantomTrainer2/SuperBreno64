@@ -514,15 +514,18 @@ def auto_material(archive, material, textures, override, shapes):
         if opaque and mask:
             config["alpha_from"] = mask
 
-    # Espelhamento, quando a malha sai do quadrado da textura
+    # O que a textura faz quando a malha sai do quadrado dela: 0 repete, 1 espelha, 2 para na borda
     sampler = next(iter(material.samplers.values()), None)
     sampler = getattr(sampler, "tex_sampler", sampler)
     uv = np.concatenate([s.uv for s in shapes])
     axes = ""
     for axis, attribute, column in (("x", "clamp_x", 0), ("y", "clamp_y", 1)):
-        mode = str(getattr(sampler, attribute, ""))
-        if "MIRROR" in mode.upper() and (uv[:, column].min() < -0.01 or uv[:, column].max() > 1.01):
-            axes += axis
+        if uv[:, column].min() < -0.01 or uv[:, column].max() > 1.01:
+            mode = int(getattr(sampler, attribute, 0))
+            if mode == 1:
+                axes += axis
+            elif mode == 2:
+                config["clamp"] = True
     if axes:
         used = {v for k, v in config.items() if k in ("albedo", "roughness", "metal", "normal", "emission", "alpha_from") and v in textures}
         config["mirror"] = {texture: axes for texture in used}

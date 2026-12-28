@@ -125,6 +125,12 @@ def adapt_level_mesh(text):
     # Hacks made from source describe the paintings in other ways, but draw them all the same
     text = replace(text, "fnNode.func == (GraphNodeFunc) geo_painting_draw) {",
                    "fnNode.func == (GraphNodeFunc) geo_painting_draw && !rom_is_recompiled()) {", name)
+    # What is right after a function that draws nothing may be there for it to hide
+    text = replace(text, "    return !(node->flags & GRAPH_RENDER_ACTIVE);\n",
+                   "    const struct GraphNode *before = node->prev;\n"
+                   "    return !(node->flags & GRAPH_RENDER_ACTIVE)\n"
+                   "           || (before != NULL && before->next == node && before->type == GRAPH_NODE_TYPE_GENERATED_LIST\n"
+                   "               && !level_mesh_is_geometry((const struct GraphNodeGenerated *) before));\n", name)
     text = replace(text, "bool level_mesh_is_geometry(const struct GraphNodeGenerated *node) {\n",
                    "bool level_mesh_is_geometry(const struct GraphNodeGenerated *node) {\n"
                    "    if (rom_is_recompiled() && node->fnNode.func == (GraphNodeFunc) geo_painting_draw) {\n        return true;\n    }\n", name)
@@ -197,6 +203,8 @@ def adapt_rules(text):
 
 
 def adapt_far_objects(text):
+    # Some hacks keep it somewhere else
+    text = replace(text, "return owner->oBehParams >> 8;", "return rom_get_beaten(owner);", "far_objects.c")
     # Where the object is in the console, which is the same in every run
     return replace(text, "(u32) ((uintptr_t) obj / sizeof(struct Object))", "to_guest(obj) / (u32) sizeof(struct Object)", "far_objects.c")
 

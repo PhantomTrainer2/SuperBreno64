@@ -2092,6 +2092,54 @@ static int test_closed(int place) {
     return 0;
 }
 
+/* Quantos Goombas de um trio aparecem, estejam perto ou ainda por nascer */
+static int count_trio(const float at[3], SM64ObjectSnapshot *last) {
+    SM64ObjectSnapshot goomba;
+    int count = 0;
+    for (int i = 0; find_object("bhvGoomba", &goomba, i); i++) {
+        const float away[3] = { goomba.pos[0], at[1], goomba.pos[2] };
+        if (distance3(away, at) < 1800.0f) {
+            *last = goomba;
+            count++;
+        }
+    }
+    return count;
+}
+
+/* Os inimigos que ja foram vencidos nao aparecem de longe; os outros, sim */
+static int test_beaten(void) {
+    SM64ObjectSnapshot trio, goomba;
+    float home[3], place[3];
+    if (!wait_playing(80)) {
+        return 1;
+    }
+    go_to(9);
+    memcpy(home, mario_now.pos, sizeof(home));
+    if (!check(find_object("bhvGoombaTripletSpawner", &trio, 0), "a fase tem um trio de Goombas")) {
+        return 1;
+    }
+    check(distance3(home, trio.pos) > 4000.0f && count_trio(trio.pos, &goomba) == 3, "os tres aparecem de longe");
+    for (int beaten = 1; beaten <= 3; beaten++) {
+        memcpy(place, trio.pos, sizeof(place));
+        place[1] += 300.0f;
+        api.place_mario(place);
+        rest(20);
+        for (int i = 0; i < 6 && count_trio(trio.pos, &goomba) > 3 - beaten; i++) {
+            memcpy(place, goomba.pos, sizeof(place));
+            place[1] += 220.0f;
+            api.place_mario(place);
+            rest(25);
+        }
+        const int near_ones = count_trio(trio.pos, &goomba);
+        api.place_mario(home);
+        rest(40);
+        const int far_ones = count_trio(trio.pos, &goomba);
+        printf("  vencidos %d: de perto %d, de longe %d\n", beaten, near_ones, far_ones);
+        check(near_ones <= 3 - beaten && far_ones == near_ones, "de longe so aparecem os que faltam vencer");
+    }
+    return 0;
+}
+
 static int test_modern(bool captures, bool bosses, bool control, int looks) {
     if (!wait_playing(80)) {
         return 1;
@@ -2177,6 +2225,7 @@ int main(int argc, char **argv) {
     const bool captures = argc > 1 && strcmp(argv[1], "--captures") == 0;
     const bool bosses = argc > 1 && strcmp(argv[1], "--bosses") == 0;
     const bool closed = argc > 1 && strcmp(argv[1], "--closed") == 0;
+    const bool beaten = argc > 1 && strcmp(argv[1], "--beaten") == 0;
     const bool original = argc > 1 && strcmp(argv[1], "--original") == 0;
     char save_dir[MAX_PATH];
     const char *rom = getenv("SM64_TEST_ROM"), *save = getenv("SM64_TEST_SAVE");
@@ -2207,7 +2256,7 @@ int main(int argc, char **argv) {
     check(api.init(&config) == SM64_BRIDGE_ERR_ALREADY_USED && api.get_last_error()[0] != '\0',
           "segundo init e recusado, com mensagem");
 
-    if ((original ? test_original_boot() : warps ? test_warps() : join ? test_join() : closed ? test_closed(argc > 2 ? atoi(argv[2]) : 0) : rules ? test_rules()
+    if ((original ? test_original_boot() : beaten ? test_beaten() : warps ? test_warps() : join ? test_join() : closed ? test_closed(argc > 2 ? atoi(argv[2]) : 0) : rules ? test_rules()
          : moves || captures || bosses || control || looks ? test_modern(captures, bosses, control, looks) : test_direct_boot()) != 0) {
         failures++;
     }

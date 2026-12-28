@@ -47,6 +47,8 @@ func run(test: Node) -> void:
 	await _test.wait(0.4)
 	await _test.capture(_test.get_shot_path().replace(".png", "_roms.png"))
 
+	await _check_focus()
+
 	menu._pick_rom("")
 	_test.check(not Roms.is_hack(), "volta a original")
 	Main._erase_save(_main.save_dir)
@@ -71,6 +73,53 @@ func run(test: Node) -> void:
 	for file in DirAccess.get_files_at(FOLDER):
 		DirAccess.remove_absolute(FOLDER.path_join(file))
 	DirAccess.remove_absolute(FOLDER)
+
+
+## So com o controle: todos os botoes da pagina se alcancam, com poucas ROMs ou com a lista rolando.
+func _check_focus() -> void:
+	var menu := _main.menu
+	var before := Roms.hacks.duplicate()
+	var chosen := Roms.selected
+	for count: int in [0, 1, 2, 3, 9]:
+		Roms.hacks.clear()
+		for i in count:
+			Roms.hacks["%040d" % i] = {name = "Hack %d" % (i + 1), path = before[chosen].path, courses = []}
+		for picked: int in range(-1, count, maxi(1, count - 1)):
+			Roms.selected = "" if picked < 0 else "%040d" % picked
+			menu._show_page(StartMenu.Page.ROMS)
+			await _check_reach("%d ROMs, a %d escolhida" % [count, picked + 1])
+	Roms.hacks.assign(before)
+	Roms.selected = chosen
+	for page: StartMenu.Page in [StartMenu.Page.TITLE, StartMenu.Page.SOLO, StartMenu.Page.SPEEDRUN, StartMenu.Page.HOST, StartMenu.Page.JOIN]:
+		menu._show_page(page)
+		await _check_reach("pagina %s" % StartMenu.Page.keys()[page])
+
+
+func _check_reach(where: String) -> void:
+	await _test.wait(0.1)
+	var reached: Array[Control] = [get_viewport().gui_get_focus_owner()]
+	var next := 0
+	while next < reached.size():
+		for button: JoyButton in [JOY_BUTTON_DPAD_DOWN, JOY_BUTTON_DPAD_UP, JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_DPAD_RIGHT]:
+			reached[next].grab_focus()
+			await _tap(button)
+			var here := get_viewport().gui_get_focus_owner()
+			if here not in reached:
+				reached.append(here)
+		next += 1
+	var missing: Array = _main.menu.find_children("*", "Control", true, false).filter(func(control: Control) -> bool:
+		return control.is_visible_in_tree() and control.focus_mode == Control.FOCUS_ALL and control not in reached)
+	_test.check(missing.is_empty(), "%s: o controle alcanca os %d%s" % [where, reached.size(), "" if missing.is_empty() else ", menos %s" % [
+			missing.map(func(control: Control) -> String: return str(control.get("text")) if control is Button else str(control))]])
+
+
+func _tap(button: JoyButton) -> void:
+	for pressed: bool in [true, false]:
+		var event := InputEventJoypadButton.new()
+		event.button_index = button
+		event.pressed = pressed
+		Input.parse_input_event(event)
+		await get_tree().process_frame
 
 
 ## Um patch .bps que so troca os bytes de um lugar da ROM original.

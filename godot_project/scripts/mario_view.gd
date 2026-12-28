@@ -19,6 +19,12 @@ const GAITS: Array[Array] = [[&"Walk", 1.15, 1.15], [&"Run", 5.0, 9.9], [&"DashF
 ## Quanto acelerar as passadas largas da corrida, para parecerem com as do Odyssey
 const RUN_HASTE := 1.25
 const ACTION_FLYING := 0x10880899
+## Nos teleportes dentro da fase ele some aos poucos e reaparece assim no destino
+const ACTION_FADE_OUT := 0x00001336
+const ACTION_FADE_IN := 0x00001337
+## Por segundo: o jogo soma 8 de 255 a cada tick
+const FADE_SPEED := 8.0 * 30.0 / 255.0
+const VANISH_SOLID := 0.3
 const MIN_MOVE_SPEED := 0.4
 ## Com menos ticks que isto o jogo nao pisca (mario.c); as regras das partidas
 ## protegem o Mario assim, sem o pisca.
@@ -75,6 +81,8 @@ var _action := 0
 var _carry := 0.0
 var _invincible := 0
 var _flags := -1
+## Quanto do Mario se ve: 1 fora dos teleportes
+var _solid := 1.0
 var _blink_timer := 2.0
 ## Fica na memoria: reler o arquivo a cada Mario travaria quando um amigo chega
 static var _scene: PackedScene
@@ -125,6 +133,8 @@ func tick(mario: Dictionary) -> void:
 	_shadow.tick(mario)
 	if model == null:
 		return
+	if mario.action == ACTION_FADE_IN and _action != ACTION_FADE_IN:
+		_solid = 0.0
 	_action = mario.action
 	_speed = absf(mario.forward_velocity)
 	_invincible = mario.invincibility_timer
@@ -172,6 +182,7 @@ func animate(delta: float, cap := {}) -> void:
 	_shadow.follow(global_position)
 	if model == null:
 		return
+	_fade(delta)
 	_entry_time += delta
 	_cappy.update(cap if not cap.is_empty() else _cap, _meshes[&"Cap"], delta)
 	# Pisca enquanto esta invencivel, como no jogo
@@ -200,6 +211,24 @@ func animate(delta: float, cap := {}) -> void:
 	if _blink_timer < -BLINK_SECONDS:
 		_blink_timer = randf_range(2.0, 5.0)
 	_update_eyes(_blink_timer < 0.0 or _entry_time > _entry.get("eyes", INF))
+
+
+func _fade(delta: float) -> void:
+	var before := _solid
+	if _action == ACTION_FADE_OUT:
+		_solid = move_toward(_solid, 0.0, delta * FADE_SPEED)
+	elif _action == ACTION_FADE_IN:
+		_solid = move_toward(_solid, 1.0, delta * FADE_SPEED)
+	else:
+		_solid = 1.0
+	if _solid == before:
+		return
+	_shadow.solid = _solid
+	_wings.set_solid(_solid)
+	if (_solid < 1.0) != (before < 1.0):
+		_update_materials()
+	for mesh: MeshInstance3D in _meshes.values():
+		_show_solid(mesh)
 
 
 # Animacao
@@ -329,12 +358,26 @@ func _update_outfit() -> void:
 		return
 	_outfit = wanted
 	_wear(path)
+	_update_materials()
 	for mesh: MeshInstance3D in _meshes.values():
-		mesh.material_override = CharacterMaterials.get_vanish(mesh.mesh) if vanish else CharacterMaterials.get_metal() if metal else null
-		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if vanish else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		CharacterMaterials.fade_near(mesh.mesh)
 	_update_cap()
 	_update_eyes(false)
+
+
+func _update_materials() -> void:
+	var metal := _flags & FLAG_METAL_CAP != 0
+	var see_through := _flags & FLAG_VANISH_CAP != 0 or _solid < 1.0
+	for mesh: MeshInstance3D in _meshes.values():
+		mesh.material_override = CharacterMaterials.get_metal() if metal \
+				else CharacterMaterials.get_vanish(mesh.mesh) if see_through else null
+		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if see_through else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		_show_solid(mesh)
+
+
+func _show_solid(mesh: MeshInstance3D) -> void:
+	mesh.transparency = 1.0 - _solid if _flags & FLAG_METAL_CAP else 0.0
+	mesh.set_instance_shader_parameter(&"solid", _solid * (VANISH_SOLID if _flags & FLAG_VANISH_CAP else 1.0))
 
 
 ## Os trajes tem o esqueleto do Mario; so a malha e os materiais mudam.

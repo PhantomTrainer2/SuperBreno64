@@ -27,6 +27,47 @@ func run(test: Node) -> void:
 	_runtime.merge_progress(progress)
 	for flag: int in [MarioView.FLAG_METAL_CAP, MarioView.FLAG_VANISH_CAP].slice(int(_test.get_option("from", "0"))):
 		await _take_cap(flag)
+	await _check_teleport()
+
+
+## O Mario some e reaparece aos poucos no teleporte dentro da fase, com a roupa de volta no fim.
+func _check_teleport() -> void:
+	const BATTLEFIELD := 9
+	_main.mario.retro = false
+	_main.input_override = _test.pilot.get_input
+	_runtime.warp(BATTLEFIELD, 1, 10)
+	if not _test.check(await _test.pilot.wait_for_level(BATTLEFIELD, 15.0, A), "chegou a fase do teleporte"):
+		return
+	await _test.wait(2.0)
+	var warps := _runtime.get_objects().filter(func(object: Dictionary) -> bool: return object.behavior == &"bhvFadingWarp")
+	warps.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.position.y < b.position.y)
+	if not _test.check(not warps.is_empty(), "a fase tem teleportes"):
+		return
+	var from: Vector3 = warps[0].position
+	_runtime.place_mario(from + Vector3(0, 0.3, 0))
+	var seen: Dictionary[int, Array] = {MarioView.ACTION_FADE_OUT: [], MarioView.ACTION_FADE_IN: []}
+	var body: MeshInstance3D = _main.mario._meshes[&"Body"]
+	var shots := {MarioView.ACTION_FADE_OUT: "teleport_out", MarioView.ACTION_FADE_IN: "teleport_in"}
+	var deadline := Time.get_ticks_msec() + 9000
+	while Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+		var action: int = _runtime.get_mario().get("action", 0)
+		if action in seen:
+			seen[action].append(_main.mario._solid)
+			if action in shots and _main.mario._solid > 0.4 and _main.mario._solid < 0.6:
+				await _test.capture(_test.get_shot_path().replace(".png", "_%s.png" % shots[action]))
+				shots.erase(action)
+		elif seen[MarioView.ACTION_FADE_IN]:
+			break
+	var out: Array = seen[MarioView.ACTION_FADE_OUT]
+	var back: Array = seen[MarioView.ACTION_FADE_IN]
+	if not _test.check(not out.is_empty() and not back.is_empty(), "o teleporte funciona"):
+		return
+	_test.check(out[0] > 0.8 and out[-1] < 0.4, "o Mario some aos poucos (%.2f a %.2f)" % [out[0], out[-1]])
+	_test.check(back[0] < 0.2 and back[-1] > 0.8, "e reaparece (%.2f a %.2f)" % [back[0], back[-1]])
+	await _test.wait(0.3)
+	_test.check(_main.mario._solid == 1.0 and body.material_override == null and _runtime.get_mario().position.distance_to(from) > 5.0,
+			"no destino, com a roupa de sempre")
 
 
 func _take_cap(flag: int) -> void:

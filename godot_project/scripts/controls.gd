@@ -44,6 +44,8 @@ const BUTTONS: Dictionary[Bindings.Action, int] = {
 	Bindings.Action.CAMERA_DOWN: SM64Runtime.BUTTON_C_DOWN,
 	Bindings.Action.CAMERA_LEFT: SM64Runtime.BUTTON_C_LEFT,
 	Bindings.Action.CAMERA_RIGHT: SM64Runtime.BUTTON_C_RIGHT,
+	# O jogo original nao usa o L; muitas hackroms usam
+	Bindings.Action.SPECIAL: SM64Runtime.BUTTON_L,
 }
 const DIRECTIONS: Dictionary[Bindings.Action, Vector2] = {
 	Bindings.Action.FORWARD: Vector2(0, 1), Bindings.Action.BACKWARD: Vector2(0, -1),
@@ -53,7 +55,8 @@ const LOOKS: Dictionary[Bindings.Action, Vector2] = {
 	Bindings.Action.CAMERA_UP: Vector2(0, 1), Bindings.Action.CAMERA_DOWN: Vector2(0, -1),
 	Bindings.Action.CAMERA_LEFT: Vector2(-1, 0), Bindings.Action.CAMERA_RIGHT: Vector2(1, 0),
 }
-## So do movimento moderno; no classico, esses botoes continuam movendo a camera
+## So do movimento moderno. No classico o direcional anda, e estes botoes movem a camera se o
+## jogador os puser em outro lugar.
 const THROWS: Dictionary[Bindings.Action, int] = {
 	Bindings.Action.CAP_UP: SM64Runtime.EXTRA_THROW_UP, Bindings.Action.CAP_DOWN: SM64Runtime.EXTRA_THROW_DOWN,
 }
@@ -79,7 +82,7 @@ var first_person := false
 ## quem os atualiza e take_buttons().
 var extra := 0
 var transforming := false
-## O jogador pode soltar a camera agora; fora disso, no controle, esse botao agacha
+## O jogador pode soltar a camera agora
 var can_free_camera := false
 ## O botao da camera livre foi apertado agora, e para onde os botoes a levam: -1 a 1
 var freeing := false
@@ -232,7 +235,9 @@ func get_stick() -> Vector2:
 		for action in LOOKS:
 			if _is_held(action):
 				stick += LOOKS[action]
-		stick += _get_dpad()
+		stick += _get_dpad(false)
+	elif not Settings.uses_modern_movement():
+		stick += _get_dpad(true)
 	if _focused:
 		for pad in _pads:
 			stick += shape_stick(_get_axes(pad, JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y), Settings.stick_deadzone)
@@ -281,9 +286,6 @@ func take_buttons() -> int:
 	transforming = Bindings.Action.TRANSFORM in _latched and not in_menu
 	freeing = can_free_camera and Bindings.Action.FREE_CAMERA in _latched and not in_menu
 	lift = float(_is_held(Bindings.Action.JUMP)) - float(_is_held(Bindings.Action.CROUCH))
-	if not can_free_camera and device != Device.KEYBOARD and not in_menu \
-			and (Bindings.Action.FREE_CAMERA in _latched or _is_held(Bindings.Action.FREE_CAMERA)):
-		buttons |= SM64Runtime.BUTTON_Z
 	if Settings.uses_modern_movement() and not in_menu:
 		for action in THROWS:
 			if action in _latched or _is_held(action):
@@ -317,18 +319,22 @@ func _is_moving_camera(action: Bindings.Action) -> bool:
 	return other != null and not Settings.uses_modern_movement() and _is_held(other)
 
 
-## Nos menus o direcional sempre move a selecao, seja qual for o bind dele.
-func _get_dpad() -> Vector2:
+## Nos menus o direcional sempre move a selecao, seja qual for o bind dele; fora deles, so anda
+## o lado que nao faz outra coisa.
+func _get_dpad(only_walking: bool) -> Vector2:
 	var stick := Vector2.ZERO
-	if _focused:
-		for pad in _pads:
-			for button in DPAD:
-				if Input.is_joy_button_pressed(pad, button):
-					stick += DPAD[button]
+	for button in DPAD:
+		var code := "pad:%d" % button
+		if not _is_down(code):
+			_blocked.erase(code)
+		elif not only_walking or (code not in _blocked and Bindings.is_walking(code)):
+			stick += DPAD[button]
 	return stick
 
 
 func _latch(code: String) -> void:
+	if Bindings.is_walking(code):
+		return
 	var action := Bindings.find_action(code)
 	if action < 0 and code == "key:%d" % KEY_ESCAPE:
 		action = Bindings.Action.PAUSE
@@ -340,6 +346,8 @@ func _latch(code: String) -> void:
 func _is_held(action: Bindings.Action) -> bool:
 	for table: Dictionary in [Bindings.keyboard, Bindings.pad]:
 		for code: String in table.get(action, []):
+			if Bindings.is_walking(code):
+				continue
 			var down := _is_down(code)
 			if not down:
 				_blocked.erase(code)

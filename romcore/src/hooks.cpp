@@ -244,6 +244,32 @@ static void find_warp_object(void) {
     }
 }
 
+/** The original keeps them in oBehParams, but HackerSM64 has a byte only for them. The function of
+ * the spawner, which its script calls, tells which one it is: the only byte it reads. */
+u32 rom_get_beaten(const Object *spawner) {
+    enum { SCRIPT_WORDS = 16, FUNCTION_WORDS = 48, CALL_NATIVE = 0x0C, OP_LBU = 0x24, OP_JR_RA = 0x03E00008 };
+    const u32 script = to_guest(spawner->behavior);
+    u32 function = 0;
+    for (u32 i = 0; i < SCRIPT_WORDS && function == 0; i++) {
+        const u32 word = machine_peek(script + i * 4);
+        if (word >> 24 == CALL_NATIVE) { // the address comes after it, or in it
+            function = word & 0xFFFFFF ? 0x80000000u | (word & 0xFFFFFF) : machine_peek(script + i * 4 + 4);
+        }
+    }
+    for (u32 i = 0; i < FUNCTION_WORDS && function >> 24 == 0x80; i++) {
+        const u32 code = machine_peek(function + i * 4);
+        const u32 offset = code & 0xFFFF;
+        if (code == OP_JR_RA) {
+            break;
+        }
+        // 0x144 is oBehParams2ndByte, how many there are and how big
+        if (code >> 26 == OP_LBU && offset < sizeof(Object) && offset >> 2 != 0x144 >> 2) {
+            return machine_peek(to_guest(spawner) + (offset & ~3u)) >> (24 - (offset & 3) * 8) & 0xFF;
+        }
+    }
+    return spawner->oBehParams >> 8 & 0xFF;
+}
+
 static void on_init_mario_after_warp(void) {
     const ObjectWarpNode *other = NULL;
     if (gCurrentArea == NULL) {
@@ -310,9 +336,30 @@ static void on_execute_mario_action_begin(void) {
     headless_before_actions(gMarioState);
 }
 
+/** Hacks look for L, which the original game never does, inside of the actions that the modern
+ *  movement replaces. They run their own in the tick it is pressed. */
+static bool is_special_pressed(const MarioState *m) {
+    if (m->controller == NULL || !(m->controller->buttonPressed & L_TRIG)) {
+        return false;
+    }
+    switch (m->action) {
+        case ACT_JUMP:
+        case ACT_DOUBLE_JUMP:
+        case ACT_TRIPLE_JUMP:
+        case ACT_BACKFLIP:
+        case ACT_SIDE_FLIP:
+        case ACT_LONG_JUMP:
+        case ACT_WALL_KICK_AIR:
+        case ACT_FREEFALL:
+        case ACT_DIVE:
+            return true;
+    }
+    return false;
+}
+
 static void on_execute_mario_action_loop(void) {
     s32 inLoop = TRUE;
-    while (headless_execute_action(gMarioState, &inLoop)) {
+    while (!is_special_pressed(gMarioState) && headless_execute_action(gMarioState, &inLoop)) {
         if (!inLoop) {
             machine_jump(gSymbols[SYM_execute_mario_action_end]);
             return;
@@ -330,7 +377,8 @@ static void on_process_interactions(void) {
 /** At the start of each mario_execute_*_action(), which returns whether to go on with another. */
 static void on_execute_group(void) {
     s32 again = TRUE;
-    if (headless_execute_action(get_pointer<MarioState>(0), &again)) {
+    MarioState *m = get_pointer<MarioState>(0);
+    if (!is_special_pressed(m) && headless_execute_action(m, &again)) {
         machine_return(again);
     }
 }

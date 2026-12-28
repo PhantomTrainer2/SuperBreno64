@@ -5,19 +5,20 @@ class_name Bindings
 
 enum Action {
 	FORWARD, BACKWARD, LEFT, RIGHT, JUMP, ATTACK, CROUCH, CAMERA_UP, CAMERA_DOWN, CAMERA_LEFT, CAMERA_RIGHT,
-	CAMERA_CENTER, FIRST_PERSON, PAUSE, TRANSFORM, CAP_UP, CAP_DOWN, FREE_CAMERA,
+	CAMERA_CENTER, FIRST_PERSON, PAUSE, TRANSFORM, CAP_UP, CAP_DOWN, FREE_CAMERA, SPECIAL,
 }
 
 ## Como as acoes se chamam no arquivo de preferencias, na ordem do enum
 const KEYS: Array[String] = [
 	"forward", "backward", "left", "right", "jump", "attack", "crouch", "camera_up", "camera_down", "camera_left",
 	"camera_right", "camera_center", "first_person", "pause", "transform", "cap_up", "cap_down", "free_camera",
+	"special",
 ]
 const NAMES: Array[String] = [
 	"Andar para frente", "Andar para trás", "Andar para a esquerda", "Andar para a direita", "Pular / Confirmar", "Atacar",
 	"Agachar", "Câmera para cima", "Câmera para baixo", "Câmera para a esquerda", "Câmera para a direita",
 	"Centralizar a câmera", "Primeira pessoa", "Pausar", "Transformar / Socar", "Cappy para cima", "Cappy para baixo",
-	"Câmera livre (escondido)",
+	"Câmera livre (escondido)", "Botão L (hackroms)",
 ]
 ## Na camera classica, o R do N64 alterna entre a de longe e a do Mario.
 const CLASSIC_CENTER_NAME := "Trocar a câmera (R)"
@@ -27,7 +28,8 @@ const MODERN_ATTACK_NAME := "Jogar o Cappy"
 ## O que so existe no movimento moderno
 const CAP_ACTIONS: Array[Action] = [Action.CAP_UP, Action.CAP_DOWN]
 
-## No controle, o analogico esquerdo sempre anda e o direito sempre move a camera.
+## No controle, o analogico esquerdo sempre anda e o direito sempre move a camera. No movimento
+## classico, o direcional tambem anda.
 const MOVES: Array[Action] = [Action.FORWARD, Action.BACKWARD, Action.LEFT, Action.RIGHT]
 
 ## Os botoes do controle vao pela posicao, que o Godot normaliza entre as marcas.
@@ -38,15 +40,17 @@ const DEFAULT_KEYBOARD: Dictionary[Action, Array] = {
 	Action.CAMERA_LEFT: ["key:4194319"], Action.CAMERA_RIGHT: ["key:4194321"],
 	Action.CAMERA_CENTER: ["key:69"], Action.FIRST_PERSON: ["key:70"], Action.PAUSE: ["key:4194305"],
 	Action.TRANSFORM: ["key:81"], Action.CAP_UP: ["key:82"], Action.CAP_DOWN: ["key:67"],
-	Action.FREE_CAMERA: ["key:86"],
+	Action.FREE_CAMERA: ["key:86"], Action.SPECIAL: ["key:88"],
 }
 const DEFAULT_PAD: Dictionary[Action, Array] = {
 	Action.JUMP: ["pad:0"], Action.ATTACK: ["pad:2", "pad:1"], Action.CROUCH: ["axis:4", "axis:5"],
 	Action.CAMERA_UP: [], Action.CAMERA_DOWN: [], Action.CAMERA_LEFT: ["pad:13"], Action.CAMERA_RIGHT: ["pad:14"],
 	Action.CAMERA_CENTER: ["pad:8"], Action.FIRST_PERSON: ["pad:3"], Action.PAUSE: ["pad:6"],
 	Action.TRANSFORM: ["pad:10"], Action.CAP_UP: ["pad:11"], Action.CAP_DOWN: ["pad:12"],
-	Action.FREE_CAMERA: ["pad:9"],
+	Action.FREE_CAMERA: ["pad:4"], Action.SPECIAL: ["pad:9"],
 }
+
+const DPAD: Array[String] = ["pad:11", "pad:12", "pad:13", "pad:14"]
 
 const KEY_NAMES: Dictionary[int, String] = {
 	KEY_SPACE: "Espaço", KEY_SHIFT: "Shift", KEY_CTRL: "Ctrl", KEY_ALT: "Alt", KEY_META: "Windows", KEY_ESCAPE: "Esc",
@@ -99,6 +103,14 @@ static func find_action(code: String) -> int:
 	return -1
 
 
+## No movimento classico o direcional anda, a nao ser o lado que o jogador deu a outra acao.
+static func is_walking(code: String) -> bool:
+	if code not in DPAD or Settings.uses_modern_movement():
+		return false
+	var action := find_action(code)
+	return action < 0 or code in DEFAULT_PAD[action]
+
+
 ## Troca a entrada de uma acao. Se outra acao usava a nova, as duas trocam entre si,
 ## para nenhuma ficar sem botao. Devolve o que dizer ao jogador se nao der, ou "".
 static func rebind(action: Action, code: String) -> String:
@@ -127,7 +139,7 @@ static func reset() -> void:
 
 ## Os nomes de tudo que faz a acao: "LT / RT / LB / RB".
 static func describe(action: Action, for_pad: bool, playstation: bool) -> String:
-	var codes: Array = (pad if for_pad else keyboard).get(action, [])
+	var codes: Array = (pad if for_pad else keyboard).get(action, []).filter(func(code: String) -> bool: return not is_walking(code))
 	return " / ".join(codes.map(func(code: String) -> String: return get_code_name(code, playstation))) if codes else "—"
 
 

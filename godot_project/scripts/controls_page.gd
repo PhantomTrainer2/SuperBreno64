@@ -134,7 +134,8 @@ func refresh(message := "") -> void:
 	for bind in _binds:
 		var text := Bindings.describe(bind[0], bind[1], playstation)
 		if bind[1] and bind[0] in Bindings.MOVES:
-			text = "Analógico esq."
+			text = "Analógico esq." if Settings.uses_modern_movement() or not Bindings.is_walking(Bindings.DPAD[bind[0]]) \
+					else "Analógico / D-pad"
 		_binds[bind].text = "..." if bind == _capturing else text
 	if is_capturing():
 		_hint.text = "Aperte o novo botão do controle para \"%s\"  (Esc cancela)" % Bindings.NAMES[_capturing[0]] if _capturing[1] \
@@ -189,7 +190,7 @@ func _make_table(from: int, to: int) -> Control:
 	table.columns = 3
 	table.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	table.add_theme_constant_override("h_separation", 10)
-	table.add_theme_constant_override("v_separation", 6)
+	table.add_theme_constant_override("v_separation", 5)
 	for text: String in ["Ação", "Teclado e mouse", ""]:
 		var header := UiStyle.label(text, 20, UiStyle.GOLD, false)
 		if text != "Ação":
@@ -205,7 +206,7 @@ func _make_table(from: int, to: int) -> Control:
 		for for_pad: bool in [false, true]:
 			var bind := [action, for_pad]
 			var button := UiStyle.button("", 22)
-			button.custom_minimum_size = Vector2(BIND_WIDTH, 50)
+			button.custom_minimum_size = Vector2(BIND_WIDTH, 43)
 			button.clip_text = true
 			if for_pad and action in Bindings.MOVES:
 				button.disabled = true

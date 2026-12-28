@@ -135,6 +135,8 @@ public:
 
 	godot::Dictionary get_level_info() const;
 	int get_visible_room() const { return level.visible_room; }
+	int64_t get_visible_parts() const { return level.visible_parts; }
+	bool is_room_visible(int p_room) const;
 	godot::Dictionary get_area_geometry();
 	godot::Dictionary get_part_geometry(int p_mesh_id);
 	int add_model_parts();

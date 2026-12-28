@@ -16,6 +16,7 @@ var materials := MaterialFactory.new()
 
 var _rooms: Dictionary[int, MeshInstance3D] = {}
 var _visible_room := -1
+var _visible_parts := 0
 var _water: Array[MeshInstance3D] = []
 var _boxes: Array[Dictionary] = []
 
@@ -49,10 +50,12 @@ func clear() -> void:
 
 func tick(runtime: SM64Runtime) -> void:
 	var visible_room := runtime.get_visible_room()
-	if visible_room != _visible_room:
+	var visible_parts := runtime.get_visible_parts()
+	if visible_room != _visible_room or visible_parts != _visible_parts:
 		_visible_room = visible_room
+		_visible_parts = visible_parts
 		for room in _rooms:
-			_rooms[room].visible = room == 0 or room == visible_room
+			_rooms[room].visible = runtime.is_room_visible(room)
 
 	materials.update_paintings(runtime.get_paintings())
 	var boxes := runtime.get_water_boxes()
