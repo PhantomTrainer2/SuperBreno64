@@ -5,7 +5,7 @@
 #include <sys/stat.h>
 #include <windows.h>
 
-#include "rom.h"
+#include "recompiled.h"
 #include "headless_internal.h"
 
 // Errors
@@ -70,6 +70,11 @@ void rom_bad_pointer(const void *pointer) {
 // Memory
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
+u32 gFieldOffsets[FIELD_COUNT];
+const s16 *gNodeTypes;
+u32 gAreaSize = sizeof(Area);
+bool gHasCollisionFlags;
+
 u32 rom_segment_base(u32 segment) {
     return segment < 32 ? ROM_AT(u32, sSegmentTable)[segment] : 0;
 }
@@ -88,9 +93,12 @@ const u8 *rom_text(u32 address) {
     s32 i = 0;
     if (!is_literal(start)) {
         const Packed<u8> source = { to_guest(start) };
-        while (i < (s32) sizeof(texts[0]) - 1 && source[i] != 0xFF) {
-            text[i] = source[i];
-            i++;
+        for (; i < (s32) sizeof(texts[0]) - 1; i++) {
+            const u8 next[3] = { source[i], source[i + 1], source[i + 2] };
+            text[i] = rom_is_recompiled() ? recompiled_read_character(next) : next[0];
+            if (text[i] == 0xFF) {
+                break;
+            }
         }
     }
     text[i] = 0xFF;
@@ -172,6 +180,8 @@ bool rom_skips_intro(void) {
 #define MAX_STEP_FIELDS 900 // loading takes longer than usual
 #define MAX_INTRO_STEPS 900
 
+static bool sHasScripts; // recompiled_find_scripts() did all it could
+static u32 sAttempts;
 static u8 *sRom;
 static u32 sRomSize;
 
@@ -221,6 +231,28 @@ void rom_boot(void) {
     free(sRom);
     sRom = NULL;
     rom_open_windows();
+    static const u32 offsets[] = {
+#define X(id, offset) offset,
+        MOVED_FIELDS(X)
+#undef X
+    };
+    memcpy(gFieldOffsets, offsets, sizeof(offsets));
+    gNodeTypes = NULL;
+    gAreaSize = sizeof(Area);
+    sHasScripts = false;
+    sAttempts = 0;
+    gHasCollisionFlags = false;
+    recompiled_forget_scripts();
+    recompiled_forget_drawing();
+    if (rom_is_recompiled()) {
+        // Until it draws something, when all of its code is in the memory
+        for (u32 i = 0; i < MAX_BOOT_FIELDS && !machine_run_frame(1) && !gMachine.failed; i++) {
+        }
+        if (gMachine.displayLists == 0 || gMachine.failed || !recompiled_find_symbols()
+            || !recompiled_find_nodes()) {
+            headless_abort(SM64_BRIDGE_ERR_FATAL, "o jogo nao conseguiu ler o codigo desta ROM %s", gMachine.error);
+        }
+    }
     rom_install_hooks();
     run_to_game_loop(MAX_BOOT_FIELDS);
     rom_install_fast_functions();
@@ -230,9 +262,22 @@ void rom_boot(void) {
     gMachine.audioRead = gMachine.audioWritten;
 }
 
+/** What can only be found once there is a level. */
+static void look_at_level(void) {
+    if (sHasScripts || !rom_is_recompiled() || gMarioObject == NULL || gCurrentArea == NULL) {
+        return;
+    }
+    const u32 index = gCurrentArea->index, distance = to_guest((Area *) gCurrentArea) - gSymbols[SYM_gAreaData];
+    if (index != 0 && distance % index == 0 && distance / index >= 0x20 && distance / index <= 0x80) {
+        gAreaSize = distance / index;
+    }
+    sHasScripts = recompiled_find_scripts() || ++sAttempts == 30;
+}
+
 void rom_step(void) {
     rom_open_windows();
     run_to_game_loop(MAX_STEP_FIELDS);
+    look_at_level();
     if (gMachine.saveChanged) {
         gMachine.saveChanged = false;
         write_saves();
@@ -308,4 +353,9 @@ bool rom_is_animation(u32 pointer) {
         }
     }
     return true;
+}
+
+/** For the tests, which look at the memory. */
+extern "C" SM64_BRIDGE_API struct Machine *sm64_rom_get_machine(void) {
+    return &gMachine;
 }

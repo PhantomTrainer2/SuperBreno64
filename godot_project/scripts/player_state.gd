@@ -11,7 +11,7 @@ const ACT_SHIFT := 4
 const MAX_COORDINATE := 327.0
 const MAX_AREA := 7
 ## Quantas aparencias o core conhece (sKinds em puppets.c)
-const LOOKS := 51
+const LOOKS := 60
 ## No byte do Cappy: o estado, como foi jogado e se o movimento e o moderno
 const CAP_STATE := 7
 const THROW_SHIFT := 3

@@ -99,8 +99,69 @@ static Gfx translate_old(const Gfx *command, bool extended) {
     return { { 0, 0 } };
 }
 
-Gfx rom_translate(const Gfx *command) {
+/** The numbers of a snake go on through the commands that follow it, until one has its highest bit. */
+static u32 read_snake(const Gfx *command, u32 i) {
+    const u32 words[2] = { command[(i + 1) / 8].words.w0, command[(i + 1) / 8].words.w1 };
+    const u32 at = (i + 1) % 8;
+    return words[at / 4] >> (24 - at % 4 * 8) & 0xFF;
+}
+
+#define MAX_SNAKE 256
+
+/** Each vertex after the third makes a triangle with the last one and one of the two before that. */
+static Gfx translate_snake(const Gfx *&command, u32 &part) {
+    u32 a = read_snake(command, 0) & 0x7E, b = read_snake(command, 1) & 0x7E, last = read_snake(command, 2), i = 2;
+    for (; i < 2 + part && !(last & 0x80); i++) {
+        const u32 next = read_snake(command, i + 1);
+        (next & 1 ? a : b) = last & 0x7E;
+        last = next;
+    }
+    part++;
+    if (last & 0x80 || i >= MAX_SNAKE) {
+        part = 0;
+        command += (i + 1) / 8;
+    }
+    return { { 0x05000000u | b << 16 | a << 8 | (last & 0x7E), 0 } }; // they face the other way
+}
+
+/** The same commands as F3DEX2, except that the lights are smaller and some are new. */
+static Gfx translate_new(const Gfx *&command, u32 &part) {
+    const u32 w0 = command->words.w0, w1 = command->words.w1;
+    switch (w0 >> 24) {
+        case 0x08:
+            return translate_snake(command, part);
+        case 0xDB: {
+            const u32 offset = w0 & 0xFFFF;
+            switch (w0 >> 16 & 0xFF) {
+                case 0x02: // how many lights
+                    return { { 0xDB020000u, w1 / 16 * 24 } };
+                case 0x0A: // the color of one
+                    return { { 0xDB0A0000u | (offset / 16 * 24 + offset % 16), w1 } };
+                case 0x06: // segment
+                case 0x08: // fog
+                    return *command;
+            }
+            return { { 0, 0 } };
+        }
+        case 0xDC: {
+            const u32 size = ((w0 >> 19 & 0x1F) + 1) * 8, offset = (w0 >> 8 & 0xFF) * 8;
+            if ((w0 & 0xFF) != 10) {
+                return *command;
+            }
+            if (offset < 16) {
+                return { { 0, 0 } }; // where the reflections look from
+            }
+            const u32 light = (offset - 16) / 16 + part, address = w1 + part * 16;
+            part = (part + 1) * 16 < size ? part + 1 : 0; // several at once
+            return { { 0xDC000000u | (light + 2) * 3 << 8 | 10, address } };
+        }
+    }
+    return w0 >> 24 > 0x07 && w0 >> 24 < 0xD7 ? Gfx { { 0, 0 } } : *command;
+}
+
+Gfx rom_translate(const Gfx *&command, u32 &part) {
     if (is_literal(command)) {
+        part = 0;
         return { { 0xDF000000u, 0 } };
     }
     switch (get_family()) {
@@ -108,6 +169,8 @@ Gfx rom_translate(const Gfx *command) {
             return translate_old(command, false);
         case FAMILY_F3DEX:
             return translate_old(command, true);
+        case FAMILY_F3DEX3:
+            return translate_new(command, part);
         default:
             return *command;
     }
@@ -130,6 +193,7 @@ struct Texture {
 };
 
 static std::unordered_map<u64, Texture> sByAddress; // and size
+static std::unordered_map<u64, Texture> sByPalette;
 static std::unordered_map<u64, const u8 *> sByHash;
 
 const u8 *rom_get_texture(const void *address, u32 size, u64 *hash) {
@@ -159,6 +223,87 @@ const u8 *rom_get_texture(const void *address, u32 size, u64 *hash) {
     return entry->second;
 }
 
+// The original has no textures with a palette, but the tools of the hacks make them
+
+static struct {
+    u32 image;
+    u32 places[8];   // of each tile, in the memory of textures
+    u32 colors[16];  // where each 16 of the palette came from
+    u32 number;      // of the 16 that the small textures use
+    bool isGray;     // with 8 bits of opacity
+} sPalette;
+
+void rom_watch_palette(const Gfx *command) {
+    const u32 w0 = command->words.w0, w1 = command->words.w1, tile = w1 >> 24 & 7;
+    switch (w0 >> 24) {
+        case 0xFD:
+            sPalette.image = to_guest(segmented_to_virtual((void *) (uintptr_t) w1)) & 0x1FFFFFFF;
+            break;
+        case 0xF5:
+            sPalette.places[tile] = w0 & 0x1FF;
+            if (tile == 0) {
+                sPalette.number = w1 >> 20 & 15;
+            }
+            break;
+        case 0xF0: {
+            const u32 first = (sPalette.places[tile] - 0x100) / 16, count = (w1 >> 14 & 0x3FF) + 1;
+            for (u32 i = 0; i * 16 < count && first + i < 16; i++) {
+                sPalette.colors[first + i] = sPalette.image + i * 32;
+            }
+            break;
+        }
+        case 0xE3:
+            if ((w0 & 0xFFFF) == 0x1001) {
+                sPalette.isGray = (w1 & 0xC000) == 0xC000;
+            }
+            break;
+    }
+}
+
+const u8 *rom_unpack_texture(SM64MeshMaterial *material, const void *address) {
+    const u32 at = to_guest(address) & 0x1FFFFFFF, texels = material->texture_width * material->texture_height;
+    const bool isSmall = material->texture_siz == 0;
+    if (is_literal(address) || texels == 0 || material->texture_siz > 1 || at + (isSmall ? (texels + 1) / 2 : texels) > RAM_SIZE) {
+        return NULL;
+    }
+    const u32 words[] = { at, texels, material->texture_siz, sPalette.number, sPalette.isGray };
+    u64 key = 1ull << 63; // apart from the ones of the others
+    for (u32 word : words) {
+        key = key * 0x100000001B3ULL + word;
+    }
+    for (u32 colors : sPalette.colors) {
+        key = key * 0x100000001B3ULL + colors;
+    }
+    material->texture_format = sPalette.isGray ? 3 : 0;
+    material->texture_siz = 2;
+    material->texture_size_bytes = texels * 2;
+    const auto known = sByPalette.find(key);
+    if (known != sByPalette.end()) {
+        material->texture_id = known->second.hash;
+        return known->second.bytes;
+    }
+    u8 *bytes = (u8 *) malloc(texels * 2);
+    u64 value = 0xCBF29CE484222325ULL;
+    for (u32 i = 0; i < texels; i++) {
+        const u32 byte = *ram_byte(at + (isSmall ? i / 2 : i));
+        const u32 color = isSmall ? sPalette.number * 16 + (byte >> (i % 2 == 0 ? 4 : 0) & 15) : byte;
+        const u32 from = sPalette.colors[color / 16] + color % 16 * 2;
+        for (u32 k = 0; k < 2; k++) {
+            bytes[i * 2 + k] = sPalette.colors[color / 16] != 0 && from + 2 <= RAM_SIZE ? *ram_byte(from + k) : 0;
+            value = (value ^ bytes[i * 2 + k]) * 0x100000001B3ULL;
+        }
+    }
+    material->texture_id = value;
+    const auto [entry, isNew] = sByHash.try_emplace(value, bytes);
+    if (!isNew) {
+        free(bytes);
+    }
+    sByPalette[key] = { value, entry->second };
+    return entry->second;
+}
+
 void rom_forget_textures(void) {
     sByAddress.clear();
+    sByPalette.clear();
+    sPalette = {};
 }

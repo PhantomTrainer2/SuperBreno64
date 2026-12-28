@@ -420,6 +420,9 @@ SM64_BRIDGE_API int32_t sm64_bridge_step_aside(int32_t side);
 /* Entrada das fases com estrelas, a mesma dos quadros */
 #define SM64_ENTRY_AREA 1
 #define SM64_ENTRY_NODE 0x0A
+/* As do castelo e do jardim, que nao sao fases: as portas entre os dois */
+#define SM64_ENTRY_NODE_CASTLE 0x01
+#define SM64_ENTRY_NODE_GROUNDS 0x00
 
 /* Valores especiais de SM64Rules.star */
 #define SM64_STAR_ANY (-1)
@@ -437,7 +440,8 @@ enum SM64RuleFlags {
     SM64_RULE_HUNT = 1 << 5,     /* o golpe em outro jogador e fatal; em um objeto, custa
                                   * uma fatia de energia a quem bateu, que nada devolve */
     SM64_RULE_CAP_BOUNCE = 1 << 6, /* o Cappy acerta os outros jogadores, que pulam */
-    SM64_RULE_NO_COINS = 1 << 7  /* a fase fica sem moedas */
+    SM64_RULE_NO_COINS = 1 << 7, /* a fase fica sem moedas */
+    SM64_RULE_CLOSED = 1 << 8    /* nada leva a outra fase: portas trancadas, quadros inativos */
 };
 
 typedef struct SM64Rules {

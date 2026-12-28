@@ -82,7 +82,6 @@ void rotate_zxy_and_translate(Mat4 out, const f32 *translation, s16 pitch, s16 y
 
 /** The first surface that a segment goes through, from its front. The console's game has no such function. */
 void find_surface_on_ray(Vec3f origin, Vec3f direction, Surface **out, Vec3f hit) {
-    const Surface *surfaces = sSurfacePool;
     const s32 count = ROM_WORD(s32, gSurfacesAllocated);
     const bool forCamera = gCheckingSurfaceCollisionsForCamera != 0;
     const f32 end = origin[1] + direction[1];
@@ -92,7 +91,10 @@ void find_surface_on_ray(Vec3f origin, Vec3f direction, Surface **out, Vec3f hit
     *out = nullptr;
     vec3f_set(hit, origin[0] + direction[0], origin[1] + direction[1], origin[2] + direction[2]);
     for (s32 i = 0; i < count; i++) {
-        const Surface *surface = &surfaces[i];
+        const Surface *surface = rom_get_surface(i);
+        if (surface == nullptr) {
+            continue;
+        }
         const Normal &n = surface->normal;
         const f32 facing = n.x * direction[0] + n.y * direction[1] + n.z * direction[2];
         if (facing >= -1e-4f || (forCamera && (surface->flags & SURFACE_FLAG_NO_CAM_COLLISION))) {

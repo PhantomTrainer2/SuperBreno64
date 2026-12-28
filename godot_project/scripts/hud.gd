@@ -210,7 +210,8 @@ func tick(runtime: SM64Runtime, session: Session, versus: Versus) -> void:
 	_players.tick(runtime, session, versus)
 	_coins.visible = flags & FLAG_COINS != 0
 	_coins.show_value(ui.coins)
-	_stars.visible = flags & FLAG_STARS != 0
+	# Escondido ou cacando, ninguem junta estrelas
+	_stars.visible = flags & FLAG_STARS != 0 and not (versus.is_playing() and versus.has_seeker())
 	_stars.show_value(ui.stars)
 	_lives.visible = flags & FLAG_LIVES != 0
 	_lives.show_value(ui.lives)

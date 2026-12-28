@@ -13,7 +13,8 @@
     corrida, sorteio, captura e plateia do esconde-esconde, as etapas da corrida na fase.
     Com -Mode death confere quem morre no esconde-esconde; com prop, os disfarces e os
     ataques do Prop Hunt; com cap, o Cappy que faz os amigos do co-op pularem.
-    Com -Mode courses comeca um esconde-esconde em cada uma das 15 fases.
+    Com -Mode courses comeca um esconde-esconde em cada uma das 15 fases, no castelo e no jardim;
+    com castle joga nos dois ultimos: a porta para o andar de cima e o Prop Hunt no jardim.
     -Rom roda a partida no motor das hackroms, com a ROM indicada (tambem serve a original).
     -Players escolhe quantos jogam, de 2 a 4.
     Nao use o PC durante o teste (cerca de 1 min por modo).
@@ -23,13 +24,14 @@
     .\tools\run_mp_test.ps1 -Mode hide -Players 2
 #>
 param(
-    [ValidateSet('coop', 'race', 'hide', 'level', 'courses', 'death', 'prop', 'cap')]
+    [ValidateSet('coop', 'race', 'hide', 'level', 'courses', 'death', 'prop', 'cap', 'castle')]
     [string]$Mode = 'coop',
     [ValidateRange(2, 4)]
     [int]$Players = 4,
     [string]$Godot = 'D:\SteamLibrary\steamapps\common\Godot Engine\godot.windows.opt.tools.64.exe',
     [int]$Port = 27115,
     [int]$TimeoutSeconds = 200,
+    [string]$Only = '', # Com courses: os numeros das fases, separados por virgula (16 e 17 = castelo e jardim)
     [string]$Rom = '', # Hackrom: todos a carregam
     [string]$Package = '' # Pasta com SuperBreno64.exe e game_data: testa o jogo exportado
 )
@@ -45,8 +47,9 @@ $shot = (Join-Path $PSScriptRoot $(if ($Mode -eq 'coop') { 'last_frame_mp.png' }
 
 $scenario = if ($Mode -eq 'coop') { '--scenario=mp' } else { "--scenario=versus --mode=$Mode" }
 $with = if ($Rom) { ' "--rom={0}"' -f $Rom } else { '' }
+if ($Only) { $with += " --only=$Only" }
 $processes = foreach ($slot in 0..($Players - 1)) {
-    $log = Join-Path ([IO.Path]::GetTempPath()) "sm64_mp_${Mode}_$slot.log"
+    $log = Join-Path ([IO.Path]::GetTempPath()) "sm64_mp_${Mode}_${Port}_$slot.log"
     if (Test-Path $log) { Remove-Item $log }
     $where = if ($Package) { "" } else { "--path `"$project`" " }
     $arguments = "$where--log-file `"$log`" -- --test $scenario --slot=$slot --players=$Players --port=$Port `"--shot=$shot`"$with"

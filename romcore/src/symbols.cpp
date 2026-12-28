@@ -1,6 +1,6 @@
 // Finds the game's functions and variables in the ROM.
 
-#include "rom.h"
+#include "recompiled.h"
 
 struct Function {
     u32 size; // in instructions; 0 for what is not a function
@@ -33,8 +33,8 @@ static const Function sFunctions[SYM_COUNT] = {
 #undef BEHAVIOR
 };
 
-/** The same as in tools/hash_rom_symbols.py: the instructions, without the addresses in them. */
-static u32 sign(u32 *words, u32 count) {
+// The same as in tools/hash_rom_symbols.py: the instructions, without the addresses in them
+u32 rom_sign(u32 *words, u32 count) {
     s32 high[32]; // the lui that is half of the address in each register
     memset(high, -1, sizeof(high));
     for (u32 i = 0; i < count; i++) {
@@ -76,7 +76,7 @@ bool rom_is_unchanged(Symbol function) {
     for (u32 i = 0; i < known.size; i++) {
         words[i] = machine_peek(gSymbols[function] + i * 4);
     }
-    return sign(words, known.size) == known.signature;
+    return rom_sign(words, known.size) == known.signature;
 }
 
 /** Where the original's cartridge has what the console sees at an address; 0 if it is not code. */
@@ -104,21 +104,10 @@ static u32 count_known(const u8 *rom, u32 size) {
         for (u32 i = 0; i < function.size; i++) {
             words[i] = read_word(rom, at + i * 4);
         }
-        known += sign(words, function.size) == function.signature;
+        known += rom_sign(words, function.size) == function.signature;
         all++;
     }
     return all != 0 ? known * 100 / all : 0;
-}
-
-/** HackerSM64 and the like carry the names of their functions, for their crash screen. */
-static bool has_function_names(const u8 *rom, u32 size) {
-    static const char name[] = "\0drop_and_set_mario_action";
-    for (u32 i = 0; i + sizeof(name) <= size; i++) {
-        if (rom[i + 1] == 'd' && memcmp(rom + i, name, sizeof(name)) == 0) {
-            return true;
-        }
-    }
-    return false;
 }
 
 /** Hacks with more areas than the original put them elsewhere: where load_area() looks for them. */
@@ -156,11 +145,24 @@ static u32 find_areas(const u8 *rom, u32 size) {
 // in one built again from source nothing is where it was
 #define MIN_KNOWN 30
 
+static bool sIsRecompiled;
+
+bool rom_is_recompiled(void) {
+    return sIsRecompiled;
+}
+
 const char *rom_find_symbols(const u8 *rom, u32 size) {
-    if (rom[0] != 0x80 || count_known(rom, size) < MIN_KNOWN) {
-        return has_function_names(rom, size)
-            ? "esta hackrom foi compilada de novo a partir do codigo-fonte (HackerSM64), e o jogo ainda nao sabe ler esse tipo"
-            : "esta ROM nao e uma versao de Super Mario 64 que o jogo reconheca";
+    sIsRecompiled = false;
+    if (rom[0] != 0x80) {
+        return "isto nao e uma ROM de Nintendo 64 em formato .z64";
+    }
+    if (count_known(rom, size) < MIN_KNOWN) {
+        sIsRecompiled = true; // the rest can only be found once it runs
+        const bool named = recompiled_read_names(rom, size);
+        if (named ? recompiled_find_function("set_mario_action") == 0 : recompiled_count_contents(rom, size) < MIN_KNOWN) {
+            return "o jogo nao reconheceu o codigo de Super Mario 64 nesta ROM";
+        }
+        return NULL;
     }
     memcpy(gSymbols, sOriginal, sizeof(gSymbols));
     gSymbols[SYM_gAreaData] = find_areas(rom, size);

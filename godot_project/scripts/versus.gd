@@ -28,6 +28,11 @@ const COURSE_NAMES: Array[String] = [
 ]
 const COURSE_LEVELS: Array[int] = [9, 24, 12, 5, 4, 7, 22, 8, 23, 10, 11, 36, 13, 14, 15]
 const LEVEL_GROUNDS := 16
+const LEVEL_CASTLE := 6
+## Depois das 15 fases, lugares que so servem para se esconder: a partida os isola do
+## resto do jogo, com as portas para fora trancadas e os quadros inativos.
+const HIDEOUT_NAMES: Array[String] = ["Interior do Castelo", "Jardim do Castelo"]
+const HIDEOUT_LEVELS: Array[int] = [LEVEL_CASTLE, LEVEL_GROUNDS]
 const COURSE_DOCKS := 9
 ## As 6 estrelas da fase, em ordem, e a de 100 moedas
 const STAGES := 7
@@ -71,6 +76,11 @@ const FLAGS_PROTECTED := 0x00021000
 const CAP_FLAGS := 0x0F
 ## Com a porta de cima aberta o submarino vai embora e aparecem os postes
 const DOCKS_FLAGS := 0x80
+## O castelo com todas as portas de dentro abertas: as chaves, as portas de estrela ja
+## destrancadas e as estrelas secretas ja pegas, para os Toads nao pararem ninguem
+const CASTLE_FLAGS := 0x7F10FCF0
+## Menos a primeira de Dire, Dire Docks, que afasta o quadro que tapa o buraco do Bowser
+const ALL_STARS := 0x7F
 
 enum Arrival { NONE, WARP, TRAVEL, SETTLE, DONE }
 
@@ -123,6 +133,8 @@ var _fallen := false
 var _died_at := 0
 ## A carga da fase em que ele estava no tick anterior
 var _generation := -1
+## Onde ele chegou: [area, entrada]. So volta la quem morreu ou saiu da fase.
+var _entry := Vector2i.ZERO
 var _odd_tick := false
 ## Quem o cacador tocou: id -> msec ate quando avisar
 var _touched: Dictionary[int, int] = {}
@@ -151,7 +163,7 @@ func _process(_delta: float) -> void:
 	if _session.role != Session.Role.HOST or _deadline == 0 or Time.get_ticks_msec() < _deadline:
 		return
 	match phase:
-		Phase.PICK: _start_in(randi_range(1, COURSE_LEVELS.size()))
+		Phase.PICK: _start_in(randi_range(1, count_courses(mode)))
 		Phase.LOADING: _begin()
 		Phase.COUNTDOWN: _enter(Phase.RUNNING)
 		Phase.HIDING: _enter(Phase.RUNNING, round_seconds if round_seconds > 0.0 else minutes * 60.0)
@@ -236,12 +248,34 @@ func get_status(id: int) -> String:
 	return "Caçador" if id == seeker else "Morreu" if id in dead else "Pego" if id in caught else "Escondido"
 
 
-static func get_course_names() -> Array:
-	return range(1, COURSE_LEVELS.size() + 1).map(Roms.get_course_name)
+## Quantos lugares um modo oferece.
+static func count_courses(of_mode: Mode) -> int:
+	return COURSE_LEVELS.size() + (HIDEOUT_LEVELS.size() if of_mode in [Mode.HIDE, Mode.PROP_HUNT] else 0)
+
+
+static func get_course_names(of_mode: Mode) -> Array:
+	return range(1, count_courses(of_mode) + 1).map(_get_place_name)
+
+
+static func _get_place_name(number: int) -> String:
+	return Roms.get_course_name(number) if number <= COURSE_LEVELS.size() else HIDEOUT_NAMES[number - COURSE_LEVELS.size() - 1]
+
+
+## A partida e no castelo ou no jardim.
+func is_hideout() -> bool:
+	return has_seeker() and course > COURSE_LEVELS.size()
 
 
 func get_level() -> int:
-	return LEVEL_GROUNDS if mode == Mode.RACE else COURSE_LEVELS[course - 1]
+	if mode == Mode.RACE:
+		return LEVEL_GROUNDS
+	return HIDEOUT_LEVELS[course - COURSE_LEVELS.size() - 1] if is_hideout() else COURSE_LEVELS[mini(course, COURSE_LEVELS.size()) - 1]
+
+
+func _get_entry_node() -> int:
+	if not is_hideout():
+		return SM64Runtime.ENTRY_NODE
+	return SM64Runtime.ENTRY_NODE_CASTLE if get_level() == LEVEL_CASTLE else SM64Runtime.ENTRY_NODE_GROUNDS
 
 
 ## Quem pode comecar: todos os que ja tem cor.
@@ -282,7 +316,7 @@ func configure(new_mode: Mode, new_course: int, new_minutes: int, new_save: Save
 	if not can_configure():
 		return
 	mode = new_mode
-	course = clampi(new_course, 1, COURSE_LEVELS.size())
+	course = clampi(new_course, 1, count_courses(mode))
 	minutes = new_minutes
 	save = new_save
 	_broadcast()
@@ -325,7 +359,7 @@ func _push_course(new_course: int) -> void:
 
 func _accept_course(id: int, new_course: int) -> void:
 	if _session.role == Session.Role.HOST and phase == Phase.PICK and id != 0 and id == seeker \
-			and new_course >= 1 and new_course <= COURSE_LEVELS.size():
+			and new_course >= 1 and new_course <= count_courses(mode):
 		_start_in(new_course)
 
 
@@ -461,7 +495,7 @@ func _sync(state: Dictionary) -> void:
 ## Se o estado que o host mandou tem tudo, e cada coisa dentro do que o jogo aceita.
 ## race_id vira nome de pasta: so letras e numeros, para nunca sair da dos saves.
 static func is_valid_state(state: Dictionary) -> bool:
-	for limits: Array in [["mode", 0, Mode.size() - 1], ["course", 1, COURSE_LEVELS.size()], ["minutes", 1, 60],
+	for limits: Array in [["mode", 0, Mode.size() - 1], ["course", 1, COURSE_LEVELS.size() + HIDEOUT_LEVELS.size()], ["minutes", 1, 60],
 			["phase", 0, Phase.size() - 1], ["save", 0, Save.size() - 1], ["seeker", 0, 0x7FFFFFFF], ["winner", 0, 0x7FFFFFFF]]:
 		var number: Variant = state.get(limits[0])
 		if not number is int or number < limits[1] or number > limits[2]:
@@ -514,11 +548,17 @@ func _unlock(runtime: SM64Runtime) -> void:
 	var flags := CAP_FLAGS
 	if mode == Mode.LEVEL_RACE and course == COURSE_DOCKS and stage > 0:
 		flags |= DOCKS_FLAGS
+	var in_castle := is_hideout() and get_level() == LEVEL_CASTLE
+	if in_castle:
+		flags |= CASTLE_FLAGS
 	var bytes := PackedByteArray()
 	bytes.resize(maxi(runtime.get_progress().size(), Session.PROGRESS_SIZE))
 	bytes.encode_u32(0, flags)
 	if mode == Mode.LEVEL_RACE:
 		bytes[Session.PROGRESS_STARS + course - 1] = (1 << stage) - 1
+	elif in_castle:
+		for i in COURSE_LEVELS.size():
+			bytes[Session.PROGRESS_STARS + i] = ALL_STARS & ~1 if i + 1 == COURSE_DOCKS else ALL_STARS
 	runtime.merge_progress(bytes)
 
 
@@ -572,7 +612,7 @@ func before_tick(runtime: SM64Runtime) -> void:
 		disguise = {}
 	if _arrival == Arrival.WARP and runtime.has_mario():
 		_apply_rules(runtime)
-		if runtime.warp(get_level(), SM64Runtime.ENTRY_AREA, SM64Runtime.ENTRY_NODE):
+		if runtime.warp(get_level(), SM64Runtime.ENTRY_AREA, _get_entry_node()):
 			_arrival = Arrival.TRAVEL
 	for strike: Array in _strikes:
 		runtime.receive_hit(strike[0], strike[1])
@@ -644,6 +684,8 @@ func _arrive(runtime: SM64Runtime) -> void:
 			if _settling <= 0:
 				_arrival = Arrival.DONE
 				_generation = runtime.get_level_info().generation
+				var location := runtime.get_location()
+				_entry = Vector2i(location.entry_area, location.entry_node)
 				if _session.role == Session.Role.HOST:
 					_accept_ready(_session.get_my_id())
 				else:
@@ -679,6 +721,8 @@ func _apply_rules(runtime: SM64Runtime) -> void:
 				flags |= SM64Runtime.RULE_HUNT if mode == Mode.PROP_HUNT else SM64Runtime.RULE_TOUCH
 	if not has_seeker() and phase == Phase.RUNNING:
 		flags |= SM64Runtime.RULE_FIGHT
+	if is_hideout():
+		flags |= SM64Runtime.RULE_CLOSED
 	if mode == Mode.PROP_HUNT:
 		# Com moedas, o cacador recuperava a energia que perde ao errar
 		flags |= SM64Runtime.RULE_NO_COINS
@@ -947,8 +991,8 @@ func _whistle(id: int) -> void:
 		whistled.emit(id)
 
 
-## Sem energia, ou de volta a chegada: caiu no vazio ou saiu da fase. Dentro das 15
-## fases nenhuma passagem leva a esse ponto, entao so se volta a ele assim.
+## Sem energia, ou de volta a chegada: caiu no vazio ou saiu da fase. Nenhuma passagem
+## de dentro leva a esse ponto, entao so se volta a ele assim.
 func _check_death(runtime: SM64Runtime) -> void:
 	if _arrival != Arrival.DONE or phase not in [Phase.HIDING, Phase.RUNNING] or is_caught() or has_died():
 		return
@@ -958,7 +1002,7 @@ func _check_death(runtime: SM64Runtime) -> void:
 		if here.generation != _generation:
 			_generation = here.generation
 			var location := runtime.get_location()
-			if location.entry_area == SM64Runtime.ENTRY_AREA and location.entry_node == SM64Runtime.ENTRY_NODE:
+			if Vector2i(location.entry_area, location.entry_node) == _entry:
 				_died_at = now - DEATH_MSEC
 		elif runtime.get_ui_state().health < MIN_HEALTH:
 			_died_at = now

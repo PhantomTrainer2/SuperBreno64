@@ -87,12 +87,19 @@ def adapt_level_mesh(text):
                    "    rom_get_texture(addr, size, &hash);\n    return hash;\n}\n", name)
     text = replace(text, "mat.texture_data = sState.loaded[0].addr;",
                    "u64 hash;\n        mat.texture_data = rom_get_texture(sState.loaded[0].addr, sState.loaded[0].size, &hash);", name)
+    text = replace(text, "    memset(&mat, 0, sizeof(mat));\n    mat.layer", "    const u8 *unpacked = NULL;\n    memset(&mat, 0, sizeof(mat));\n    mat.layer", name)
+    text = replace(text, "        mat.texture_id = hash_texture(sState.loaded[0].addr, sState.loaded[0].size);\n",
+                   "        if (mat.texture_format == G_IM_FMT_CI) {\n"
+                   "            unpacked = rom_unpack_texture(&mat, sState.loaded[0].addr);\n        } else {\n"
+                   "            mat.texture_id = hash_texture(sState.loaded[0].addr, sState.loaded[0].size);\n        }\n", name)
+    text = replace(text, "        mat.texture_data = rom_get_texture(", "        mat.texture_data = unpacked != NULL ? unpacked : rom_get_texture(", name)
     text = cut_function(text, "static void load_vertices(", name)
     text = replace(text, "// Combiner inputs that select TEXEL0", '#include "vertices.inc"\n\n// Combiner inputs that select TEXEL0', name)
     text = replace(text, "memcpy(mtx, addr, sizeof(mtx));", "rom_read_matrix(addr, mtx);", name)
     text = replace(text, "    for (;; cmd++) {\n        const void *addr = (const void *) cmd->words.w1;\n",
-                   "    for (;; raw++) {\n        const Gfx translated = rom_translate(raw);\n        const Gfx *cmd = &translated;\n"
-                   "        const void *addr = segmented_to_virtual((const void *) (uintptr_t) cmd->words.w1);\n", name)
+                   "    for (u32 part = 0;; raw += part == 0) {\n        const Gfx translated = rom_translate(raw, part);\n        const Gfx *cmd = &translated;\n"
+                   "        const void *addr = segmented_to_virtual((const void *) (uintptr_t) cmd->words.w1);\n"
+                   "        rom_watch_palette(cmd);\n", name)
     text = replace(text, "static void run_display_list(const Gfx *cmd, s32 depth) {\n    if (cmd == NULL",
                    "static void run_display_list(const Gfx *raw, s32 depth) {\n    if (raw == NULL", name)
     text = replace(text, "cmd = (const Gfx *) addr - 1;", "raw = (const Gfx *) addr - 1;", name)
@@ -100,23 +107,42 @@ def adapt_level_mesh(text):
     text = replace(text, "            case (u8) G_FILLRECT:\n                cmd += 1;\n                break;\n", "", name)
     text = replace(text, "memcpy(sState.lights[index].col, ((const Light_t *) addr)->col, 3);",
                    "read_light_color(addr, sState.lights[index].col);", name)
+    # Only the tools of the hacks write the colors of the lights this way
+    text = replace(text, "sState.numLights = num <= MAX_LIGHTS ? num : MAX_LIGHTS;\n                }\n",
+                   "sState.numLights = num <= MAX_LIGHTS ? num : MAX_LIGHTS;\n"
+                   "                } else if (C0(16, 8) == G_MW_LIGHTCOL && C0(0, 16) % 24 == 0 && C0(0, 16) / 24 <= MAX_LIGHTS) {\n"
+                   "                    for (s32 i = 0; i < 3; i++) {\n"
+                   "                        sState.lights[C0(0, 16) / 24].col[i] = C1(24 - i * 8, 8);\n                    }\n                }\n", name)
     text = replace(text, "static bool sets_own_state(const Gfx *cmd) {\n    for (;; cmd++) {\n",
-                   "static bool sets_own_state(const Gfx *raw) {\n    for (;; raw++) {\n"
-                   "        const Gfx translated = rom_translate(raw);\n        const Gfx *cmd = &translated;\n", name)
+                   "static bool sets_own_state(const Gfx *raw) {\n    for (u32 part = 0;; raw += part == 0) {\n"
+                   "        const Gfx translated = rom_translate(raw, part);\n        const Gfx *cmd = &translated;\n", name)
     text = replace(text, "((u8 **) segmented_to_virtual(painting->textureArray))[0]", "(u8 *) painting->textureArray[0]", name)
     text = replace(text, "(void *) painting->normalDisplayList", "(void *) (const Gfx *) painting->normalDisplayList", name)
+    text = replace(text, "const struct Surface *surf = &sSurfacePool[i];",
+                   "const struct Surface *surf = rom_get_surface(i);\n        if (surf == NULL) {\n            continue;\n        }", name)
+    text = replace(text, "(node->flags >> 8) & (GFX_NUM_MASTER_LISTS - 1)", "rom_layer((u16) node->flags >> 8)", name)
+    text = replace(text, "((struct GraphNodeDisplayList *) node)->displayList", "(void *) rom_node_list(node)", name)
+    # Hacks made from source describe the paintings in other ways, but draw them all the same
+    text = replace(text, "fnNode.func == (GraphNodeFunc) geo_painting_draw) {",
+                   "fnNode.func == (GraphNodeFunc) geo_painting_draw && !rom_is_recompiled()) {", name)
+    text = replace(text, "bool level_mesh_is_geometry(const struct GraphNodeGenerated *node) {\n",
+                   "bool level_mesh_is_geometry(const struct GraphNodeGenerated *node) {\n"
+                   "    if (rom_is_recompiled() && node->fnNode.func == (GraphNodeFunc) geo_painting_draw) {\n        return true;\n    }\n", name)
     text = replace(text, "        object_draws_reset();\n", "        object_draws_reset();\n        rom_forget_textures();\n", name)
     return text
 
 
 def adapt_object_draws(text):
     name = "object_draws.c"
+    text = replace(text, "static void to_world(f32 out[4][3], Mat4 mtx, Mat4 camera) {\n",
+                   "static void to_world(f32 out[4][3], Mat4 mtx, Mat4 camera) {\n"
+                   "    if (rom_has_world_matrices()) {\n        for (s32 i = 0; i < 12; i++) {\n"
+                   "            out[i / 3][i % 3] = mtx[i / 3][i % 3];\n        }\n        return;\n    }\n", name)
     text = replace(text, "static bool read_dynamic_list(const Gfx *cmd) {", "static bool read_dynamic_list(const Gfx *raw) {", name)
     text = replace(text, "if ((const u8 *) cmd < (const u8 *) gGfxPool || (const u8 *) cmd >= (const u8 *) (gGfxPool + 1)) {",
-                   "const u8 *pool = (const u8 *) (GfxPool *) gGfxPool;\n"
-                   "    if ((const u8 *) raw < pool || (const u8 *) raw >= pool + sizeof(GfxPool)) {", name)
+                   "if (!rom_is_in_pool(raw)) {", name)
     text = replace(text, "    for (s32 i = 0; i < 8 && (u8) (cmd->words.w0 >> 24) != (u8) G_ENDDL; i++, cmd++) {\n",
-                   "    for (s32 i = 0; i < 8; i++, raw++) {\n        const Gfx translated = rom_translate(raw);\n"
+                   "    u32 part = 0;\n    for (s32 i = 0; i < 8; i++, raw += part == 0) {\n        const Gfx translated = rom_translate(raw, part);\n"
                    "        const Gfx *cmd = &translated;\n        if ((u8) (cmd->words.w0 >> 24) == (u8) G_ENDDL) {\n            break;\n        }\n", name)
     return text
 
@@ -163,6 +189,10 @@ def adapt_bridge(text):
 
 
 def adapt_rules(text):
+    text = text.replace("warp->node.", "warp->")
+    text = replace(text, "= &sSurfacePool[i];", "= (struct Surface *) rom_get_surface(i);\n        if (surface == NULL) {\n            continue;\n        }", "rules.c")
+    text = replace(text, "warp = warp->next)", "warp = rom_get_next_warp(warp))", "rules.c")
+    text = replace(text, "paintingWarpNodes = NULL;", "paintingWarpNodes = Ptr<void>();", "rules.c")
     return replace(text, "cap.behavior = caps[sPendingCap];", "cap.behavior = (const BehaviorScript *) segmented_to_virtual(caps[sPendingCap]);", "rules.c")
 
 
@@ -172,10 +202,39 @@ def adapt_far_objects(text):
 
 
 def adapt_puppets(text):
+    name = "puppets.c"
     # The one of an enemy that this level does not load is garbage, which would stop the game
-    return replace(text, "    geo_obj_init_animation(&obj->header.gfx, &animations[index]);",
+    text = replace(text, "    geo_obj_init_animation(&obj->header.gfx, &animations[index]);",
                    "    if (rom_is_animation(to_guest(&animations[index]))) {\n"
-                   "        geo_obj_init_animation(&obj->header.gfx, &animations[index]);\n    }", "puppets.c")
+                   "        geo_obj_init_animation(&obj->header.gfx, &animations[index]);\n    }", name)
+    # Hacks give the objects models of their own: which one goes in place of the animation
+    text = replace(text, "/** The place of an object in the list, or -1. */\n",
+                   "#define OWN_MODEL 0x100\n#define NUM_MODELS 0x100\n\n"
+                   "/** The model of an object, if it is not the one in the list. */\n"
+                   "static s32 find_own_model(const struct Object *obj, s32 kind) {\n"
+                   "    if (obj->header.gfx.sharedChild == gLoadedGraphNodes[sKinds[kind].model]) {\n        return -1;\n    }\n"
+                   "    for (s32 i = 1; i < NUM_MODELS; i++) {\n"
+                   "        if (obj->header.gfx.sharedChild == gLoadedGraphNodes[i]) {\n            return i;\n        }\n    }\n"
+                   "    return -1;\n}\n\n/** The place of an object in the list, or -1. */\n", name)
+    text = replace(text, "            return i;\n        }\n    }\n    return -1;\n}\n\nconst BehaviorScript",
+                   "            return i;\n        }\n    }\n"
+                   "    for (s32 i = 0; i < (s32) ARRAY_COUNT(sKinds) && obj->header.gfx.sharedChild != NULL; i++) {\n"
+                   "        if (obj->behavior == segmented_to_virtual(sKinds[i].behavior) && find_own_model(obj, i) >= 0) {\n"
+                   "            return i;\n        }\n    }\n    return -1;\n}\n\nconst BehaviorScript", name)
+    text = replace(text, "            }\n        }\n    }\n    return true;\n}\n",
+                   "            }\n        }\n    }\n    const s32 own = find_own_model(obj, kind);\n"
+                   "    if (own >= 0) {\n        out->anim_id = OWN_MODEL + own;\n    }\n    return true;\n}\n", name)
+    text = replace(text, "    if (kind == NULL || gLoadedGraphNodes[kind->model] == NULL) {\n        return;\n    }\n",
+                   "    if (kind == NULL) {\n        return;\n    }\n"
+                   "    const bool isOwn = look->anim_id >= OWN_MODEL && look->anim_id < OWN_MODEL + NUM_MODELS;\n"
+                   "    const s32 model = isOwn ? look->anim_id - OWN_MODEL : kind->model, animation = isOwn ? 0 : look->anim_id;\n"
+                   "    if (gLoadedGraphNodes[model] == NULL) {\n        return;\n    }\n", name)
+    text = replace(text, "spawn_object_at_origin(gMarioObject, 0, kind->model, gPuppetScript)",
+                   "spawn_object_at_origin(gMarioObject, 0, model, gPuppetScript)", name)
+    return replace(text, "    if (look->anim_id >= 0 && look->anim_id < kind->animCount) {\n"
+                   "        puppets_load_animation(obj, kind->behavior, look->anim_id);\n",
+                   "    if (animation >= 0 && animation < kind->animCount) {\n"
+                   "        puppets_load_animation(obj, kind->behavior, animation);\n", name)
 
 
 ADAPTED = {

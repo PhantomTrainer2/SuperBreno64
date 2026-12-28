@@ -137,6 +137,10 @@ Prop Hunt: quem se esconde chega perto de um objeto da fase e aperta o botão de
 ficar igual a ele; de novo, troca ou desfaz. O caçador precisa ATACAR: encostar não vale, e cada
 ataque em um objeto de verdade tira uma fatia da energia dele. Se ela acabar, ele perde.
 
+Mapas extras: no esconde-esconde e no Prop Hunt, o caçador também pode escolher o Interior do
+Castelo (os quadros são só quadros, e todas as portas de dentro abrem) e o Jardim do Castelo (com
+a porta trancada). Ninguém sai deles até a partida acabar.
+
 No co-op, o Cappy de um faz o outro pular. Nos outros modos ele atravessa os jogadores.
 
 Na mesma casa não é preciso VPN: use o IP da rede local que aparece no lobby.
@@ -162,8 +166,11 @@ e o multiplayer daqui. As texturas das fases são as da hackrom.
   - Cada ROM tem os próprios saves.
   - Na sala, todos precisam estar com a mesma ROM do host. Se não for a mesma, o jogo diz qual
     carregar. A ROM nunca é enviada pela rede.
-  - Funcionam as hackroms feitas sobre a ROM original. As compiladas de novo a partir do
-    código-fonte (HackerSM64, comum nas mais recentes) ainda não: o jogo avisa ao escolher.
+  - Funcionam as hackroms feitas sobre a ROM original e as compiladas de novo a partir do
+    código-fonte (HackerSM64, comum nas mais recentes). Destas, só as que trazem dentro a tabela
+    de nomes das funções, que é o padrão; sem ela, o jogo avisa ao escolher.
+  - O que o hack desenha no próprio Mario (uma arma na mão, por exemplo) não aparece, porque o
+    Mario é o daqui.
 
 
 7. PROBLEMAS

@@ -42,6 +42,8 @@ func _enter_tree() -> void:
 	main = get_parent()
 	# O de poses ganha estrelas, o que mudaria os outros testes
 	# Cada execucao com --object tem o proprio save, para rodarem juntas
+	# --mute=1 toca na placa de som de verdade, para medir o audio, sem ninguem ouvir
+	AudioServer.set_bus_mute(0, get_option("mute", "") != "")
 	main.save_dir = "user://sm64_save_%s%s" % ["poses" if get_option("scenario", "") == "poses" else "test", get_option("object", "")]
 	main.follow_focus = false
 	Settings.persistent = false

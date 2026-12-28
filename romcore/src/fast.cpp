@@ -2,6 +2,7 @@
 // results are the same to the last bit; SM64_ROM_CHECK in the environment has each one compared
 // with what the ROM's own gives. Only for functions the hack did not change.
 
+#include "recompiled.h"
 #include "rom.h"
 
 #define ARGUMENT(i) ((u32) gMachine.r[4 + (i)])
@@ -120,8 +121,8 @@ static void fast_billboard(void) {
     });
 }
 
-/** The matrices the console draws with, which nobody reads here. */
-static void fast_to_fixed(void) {
+/** The matrices the console draws with, which nobody reads here, or its caches, which are not here. */
+static void do_nothing(void) {
     machine_return(0);
 }
 
@@ -207,7 +208,7 @@ void rom_install_fast_functions(void) {
         { SYM_mtxf_rotate_zxy_and_translate, fast_rotate_zxy },
         { SYM_mtxf_rotate_xyz_and_translate, fast_rotate_xyz },
         { SYM_mtxf_billboard, fast_billboard },
-        { SYM_mtxf_to_mtx, fast_to_fixed },
+        { SYM_mtxf_to_mtx, do_nothing },
         { SYM_find_floor_from_list, fast_find_floor_from_list },
         { SYM_decompress, fast_decompress },
     };
@@ -219,6 +220,14 @@ void rom_install_fast_functions(void) {
     for (const auto &entry : functions) {
         if (rom_is_unchanged(entry.symbol)) {
             machine_hook(gSymbols[entry.symbol], entry.function);
+        }
+    }
+    if (rom_is_recompiled()) {
+        for (const char *name : { "mtxf_to_mtx_fast", "mtxf_to_mtx", "osWritebackDCache", "osWritebackDCacheAll", "osInvalDCache", "osInvalICache" }) {
+            const u32 at = recompiled_find_function(name);
+            if (at != 0) {
+                machine_hook(at, do_nothing);
+            }
         }
     }
 }

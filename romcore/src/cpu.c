@@ -416,7 +416,10 @@ void cpu_reset(uint32_t entry) {
  *  same as in the last time: then only an interrupt can get it out of there. */
 static bool is_waiting(uint32_t target) {
     static uint32_t lastLoop;
-    static uint64_t lastState;
+    static uint64_t lastState, lastTime;
+    // Code that goes back a little without being a loop gets here again too, but later
+    const bool wentAround = sCurrent == lastLoop && M.instructions - lastTime <= (sCurrent + 8 - target) / 4;
+    lastTime = M.instructions;
     for (uint32_t at = target; at != sCurrent + 8; at += 4) {
         const uint32_t op = M.ram[(at & (RAM_SIZE - 1)) / 4], fn = op & 63;
         switch (op >> 26) {
@@ -445,7 +448,7 @@ static bool is_waiting(uint32_t target) {
     for (int i = 1; i < 32; i++) {
         state = (state ^ M.r[i]) * 0x100000001B3ull;
     }
-    const bool same = sCurrent == lastLoop && state == lastState;
+    const bool same = wentAround && state == lastState;
     // It has to go around again before the next time, as the interrupt comes back to the branch
     lastLoop = same ? 0 : sCurrent;
     lastState = state;
@@ -803,7 +806,7 @@ void cpu_run_until_paused(uint32_t untilField) {
 static void run_to_return(uint32_t address) {
     for (uint32_t n = 0; M.pc != CALL_RETURN && !M.failed; n++) {
         if (n == MAX_CALL) {
-            machine_fail("A funcao 0x%08X da ROM nao terminou.", address);
+            machine_fail("A funcao 0x%08X da ROM nao terminou: parou em 0x%08X.", address, M.pc);
         }
         step();
     }

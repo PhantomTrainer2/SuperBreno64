@@ -592,8 +592,8 @@ func _update_rules() -> void:
 				values.append("%d minutos" % minutes)
 			selected = maxi(Versus.MINUTES.find(_versus.minutes), 0)
 		Versus.Mode.LEVEL_RACE:
-			values.assign(Versus.get_course_names())
-			selected = _versus.course - 1
+			values.assign(Versus.get_course_names(mode))
+			selected = mini(_versus.course, values.size()) - 1
 	_detail_row.visible = not values.is_empty()
 	if _detail_row.visible:
 		_detail_row.set_title({Versus.Mode.COOP: "Save", Versus.Mode.HIDE: "Tempo", Versus.Mode.PROP_HUNT: "Tempo", Versus.Mode.LEVEL_RACE: "Fase"}[mode])
@@ -650,7 +650,7 @@ func _build_pick() -> void:
 		grid.add_theme_constant_override("h_separation", 16)
 		grid.add_theme_constant_override("v_separation", 14)
 		column.add_child(grid)
-		var names := Versus.get_course_names()
+		var names := Versus.get_course_names(_versus.mode)
 		for i in names.size():
 			var button := UiStyle.button(names[i], 28)
 			button.clip_text = true

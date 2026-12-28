@@ -64,7 +64,11 @@ func _get_input(runtime: SM64Runtime) -> Dictionary:
 
 
 func _check_cappy() -> void:
-	await _ticks(20)
+	# Um hack pode abrir com uma cena e uma placa
+	for i in 40:
+		await _ticks(10)
+		if i >= 1 and _runtime.get_ui_state().dialog_id < 0 and _runtime.get_mario().action & 0x1C0 != 0x100:
+			break
 	_buttons = B
 	await _ticks(18)
 	var cap := _runtime.get_thrown_cap(1.0)
@@ -85,7 +89,7 @@ func _check_cappy() -> void:
 	await _ticks(2)
 	_buttons = 0
 	await _ticks(3)
-	_test.check(_runtime.get_thrown_cap(1.0).is_empty() and "PUNCH" in SM64Names.ACTIONS.get(_runtime.get_mario().action, ""), "no movimento classico, B soca")
+	_test.check(_runtime.get_thrown_cap(1.0).is_empty() and "PUNCH" in SM64Names.ACTIONS.get(_runtime.get_mario().action, ""), "no movimento classico, B soca: %s" % SM64Names.ACTIONS.get(_runtime.get_mario().action, ""))
 	Settings.modern_movement = true
 	await _ticks(30)
 

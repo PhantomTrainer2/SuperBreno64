@@ -9,6 +9,8 @@
 #include "audio/external.h"
 #include "behavior_data.h"
 #include "engine/math_util.h"
+#include "engine/surface_collision.h"
+#include "engine/surface_load.h"
 #include "game/area.h"
 #include "game/ingame_menu.h"
 #include "game/interaction.h"
@@ -16,7 +18,9 @@
 #include "game/mario.h"
 #include "game/object_helpers.h"
 #include "game/object_list_processor.h"
+#include "level_table.h"
 #include "object_fields.h"
+#include "surface_terrains.h"
 
 #include "headless_hooks.h"
 #include "headless_internal.h"
@@ -49,6 +53,13 @@ void bounce_back_from_attack(struct MarioState *m, u32 interaction);
 // Trees and signs have hitboxes of their own; things without one still have a size
 #define CLAMP_RADIUS(radius) ((radius) < 60.0f ? 60.0f : (radius) > 160.0f ? 160.0f : (radius))
 #define FULL_HEALTH 0x880
+// What a floor behind a painting becomes in a closed level; the game only reads this
+// number in the types of floor that push Mario
+#define CLOSED_FORCE 0x5C1D
+#define LAST_PAINTING_WARP 0xFD
+#define CLOSED_MARGIN 50.0f // Mario's own radius for walls
+#define CLOSED_DROP 400.0f
+#define CLOSED_MAX_RADIUS 1000.0f // wider ones cover a whole level
 #define DEATH_TICKS 75 // from the fatal hit until Mario is taken off the level, before the game restarts it
 
 struct Rival {
@@ -72,6 +83,11 @@ static bool sMoonJump = false;
 // Stand-ins for the other players, which the game's functions expect as objects
 static struct Object sRivalObject;
 static struct Object sAttacker;
+
+// In a closed level, where Mario was before touching what would take him out of it
+static Vec3f sOpenPos;
+static const struct Area *sOpenArea = NULL;
+static s32 sOpenLevel = 0;
 
 // The coins Mario could take before, by their behaviors
 static const BehaviorScript *sHiddenCoins[OBJECT_POOL_CAPACITY];
@@ -224,6 +240,122 @@ static void limit_healing(struct MarioState *m) {
     }
 }
 
+static bool is_closed(void) {
+    return (sRules.flags & SM64_RULE_CLOSED) && sRules.level_num == gCurrLevelNum;
+}
+
+/** Whether an object takes Mario to another level. */
+static bool leads_out(const struct Object *obj) {
+    const s32 id = (obj->oBehParams >> 16) & 0xFF;
+    for (const struct ObjectWarpNode *warp = gCurrentArea->warpNodes; warp != NULL; warp = warp->next) {
+        if (warp->node.id == id) {
+            return (warp->node.destLevel & 0x7F) != gCurrLevelNum;
+        }
+    }
+    return false;
+}
+
+/** Doors to other levels stay locked, and paintings are only paintings. */
+static void close_level(void) {
+    gCurrentArea->paintingWarpNodes = NULL;
+    for (s32 i = 0; i < OBJECT_POOL_CAPACITY; i++) {
+        struct Object *obj = &gObjectPool[i];
+        if ((obj->activeFlags & ACTIVE_FLAG_ACTIVE) && (obj->oInteractType & (INTERACT_WARP | INTERACT_WARP_DOOR))
+            && leads_out(obj)) {
+            obj->oInteractType = 0;
+        }
+    }
+    for (s32 i = 0; i < gNumStaticSurfaces; i++) {
+        struct Surface *surface = &sSurfacePool[i];
+        if (surface->type >= SURFACE_PAINTING_WOBBLE_A6 && surface->type <= LAST_PAINTING_WARP) {
+            surface->force = surface->type >= SURFACE_PAINTING_WARP_D3 ? CLOSED_FORCE : 0;
+            surface->type = SURFACE_DEFAULT;
+        } else if (surface->type == SURFACE_LOOK_UP_WARP) {
+            surface->type = SURFACE_DEFAULT;
+        }
+    }
+}
+
+// Those that move bring floors of their own, which are rebuilt in every tick
+static bool belongs_to_painting(const struct Surface *floor) {
+    return (floor->type == SURFACE_DEFAULT && floor->force == CLOSED_FORCE)
+           || (floor->type >= SURFACE_PAINTING_WARP_D3 && floor->type <= LAST_PAINTING_WARP);
+}
+
+static bool is_behind_painting(const Vec3f pos) {
+    for (s32 i = 0; i < 9; i++) { // here and all around
+        struct Surface *floor = NULL;
+        const f32 x = pos[0] + CLOSED_MARGIN * (i % 3 - 1), z = pos[2] + CLOSED_MARGIN * (i / 3 - 1);
+        const f32 height = find_floor(x, pos[1], z, &floor);
+        if (floor != NULL && belongs_to_painting(floor) && pos[1] - height < CLOSED_DROP) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool is_in_closed_hole(const Vec3f pos) {
+    const BehaviorScript *hole = segmented_to_virtual(bhvWarp);
+    for (s32 i = 0; i < OBJECT_POOL_CAPACITY; i++) {
+        const struct Object *obj = &gObjectPool[i];
+        if (!(obj->activeFlags & ACTIVE_FLAG_ACTIVE) || obj->behavior != hole || obj->oInteractType != 0
+            || obj->hitboxRadius > CLOSED_MAX_RADIUS) {
+            continue;
+        }
+        const f32 dx = pos[0] - obj->oPosX, dz = pos[2] - obj->oPosZ, above = pos[1] - obj->oPosY;
+        const f32 radius = obj->hitboxRadius + MARIO_RADIUS;
+        if (dx * dx + dz * dz < radius * radius && above > -MARIO_HEIGHT && above < CLOSED_DROP) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool is_out(const Vec3f pos) {
+    return is_behind_painting(pos) || is_in_closed_hole(pos);
+}
+
+/** What leads out of a closed level is like a wall. */
+static void keep_inside(struct MarioState *m) {
+    struct Surface *floor = NULL;
+    Vec3f pos;
+
+    if (sOpenArea != gCurrentArea || sOpenLevel != gCurrLevelNum) {
+        sOpenArea = NULL;
+    }
+    if (!is_out(m->pos)) {
+        vec3f_copy(sOpenPos, m->pos);
+        sOpenArea = gCurrentArea;
+        sOpenLevel = gCurrLevelNum;
+        return;
+    }
+    if (sOpenArea == NULL) {
+        return; // He started there
+    }
+    vec3f_set(pos, m->pos[0], m->pos[1], sOpenPos[2]);
+    if (is_out(pos)) {
+        vec3f_set(pos, sOpenPos[0], m->pos[1], m->pos[2]);
+        if (is_out(pos)) {
+            vec3f_set(pos, sOpenPos[0], m->pos[1], sOpenPos[2]);
+        }
+    }
+    const f32 height = find_floor(pos[0], pos[1] > sOpenPos[1] ? pos[1] : sOpenPos[1], pos[2], &floor);
+    if (floor == NULL) {
+        return;
+    }
+    if (pos[1] < height) {
+        pos[1] = height;
+    }
+    vec3f_copy(m->pos, pos);
+    vec3f_copy(sOpenPos, pos);
+    m->floor = floor;
+    m->floorHeight = height;
+    m->forwardVel = 0.0f;
+    m->vel[0] = m->vel[2] = 0.0f;
+    vec3f_copy(&m->marioObj->oPosX, pos);
+    vec3f_copy(m->marioObj->header.gfx.pos, pos);
+}
+
 static bool can_cheat(struct MarioState *m) {
     return gMenuMode == -1 && gDialogID == -1 && m->health >= 0x100 && !(m->action & ACT_FLAG_INTANGIBLE)
            && (m->action & ACT_GROUP_MASK) != ACT_GROUP_CUTSCENE;
@@ -262,6 +394,9 @@ void rules_before_step(void) {
     struct MarioState *m = gMarioState;
     update_cheats(m);
     hide_coins();
+    if (is_closed()) {
+        close_level();
+    }
     if (sRules.level_num != 0 && m->numLives < 4) {
         m->numLives = 4;
     }
@@ -288,6 +423,9 @@ void rules_after_step(void) {
     if (!has_mario() || gMenuMode != -1 || is_spectating() || gMarioState->health < 0x100) {
         return;
     }
+    if (is_closed()) {
+        keep_inside(gMarioState);
+    }
     for (s32 i = 0; i < sRivalCount; i++) {
         if (sRivals[i].capCooldown > 0) {
             sRivals[i].capCooldown--;
@@ -310,7 +448,8 @@ s32 headless_lock_warp(s16 *level, s16 *area, s16 *node) {
     }
     *level = sRules.level_num;
     *area = SM64_ENTRY_AREA;
-    *node = SM64_ENTRY_NODE;
+    *node = *level == LEVEL_CASTLE ? SM64_ENTRY_NODE_CASTLE
+            : *level == LEVEL_CASTLE_GROUNDS ? SM64_ENTRY_NODE_GROUNDS : SM64_ENTRY_NODE;
     gMarioState->health = FULL_HEALTH;
     gMarioState->hurtCounter = 0;
     gMarioState->healCounter = 0;

@@ -15,7 +15,7 @@ from pathlib import Path
 
 SYMBOLS = Path(__file__).resolve().parent.parent / "romcore" / "src" / "symbols.inc"
 # Where the console has each part of the original ROM: address, offset, size
-SEGMENTS = [(0x80246000, 0x1000, 0xEF000), (0x80378800, 0xF5580, 0xE000), (0x8016F000, 0x269EA0, 0x10000)]
+SEGMENTS = [(0x80246000, 0x1000, 0xEF000), (0x80378800, 0xF5580, 0xE000), (0x8016F000, 0x21F4C0, 0x10000)]
 
 
 def sign(words):
@@ -73,4 +73,5 @@ def main():
     SYMBOLS.write_text(text, newline="\n")
 
 
-main()
+if __name__ == "__main__":
+    main()

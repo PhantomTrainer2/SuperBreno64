@@ -24,6 +24,7 @@
 // From behavior_data.c
 #define BHV_WORD(command, value) ((uintptr_t) (((u32) (command) << 24) | ((u32) (value) << 16)))
 #define LOAD_ANIMATIONS_WORD BHV_WORD(0x27, 0x26) // into oAnimations
+#define GOTO_WORD BHV_WORD(0x04, 0)
 #define BEGIN_LOOP_WORD BHV_WORD(0x08, 0)
 #define MAX_SCRIPT_WORDS 40
 
@@ -105,6 +106,15 @@ static const struct LookKind sKinds[] = {
     { bhvToadMessage, MODEL_TOAD, 1, false },
     { bhv1Up, MODEL_1UP, 0, true },
     { bhvCapSwitch, MODEL_CAP_SWITCH, 0, false },
+    { bhvDoor, MODEL_CASTLE_DOOR_0_STARS, 1, false },
+    { bhvDoor, MODEL_CASTLE_DOOR_1_STAR, 1, false },
+    { bhvDoor, MODEL_CASTLE_DOOR_3_STARS, 1, false },
+    { bhvDoor, MODEL_CASTLE_WOODEN_DOOR, 1, false },
+    { bhvDoorWarp, MODEL_CASTLE_KEY_DOOR, 1, false },
+    { bhvDoorWarp, MODEL_CASTLE_CASTLE_DOOR, 1, false },
+    { bhvDoorWarp, MODEL_CASTLE_METAL_DOOR, 1, false },
+    { bhvFlame, MODEL_RED_FLAME, 0, true },
+    { bhvFlame, MODEL_BLUE_FLAME, 0, true },
 };
 
 struct Puppet {
@@ -126,9 +136,13 @@ static const struct LookKind *get_kind(s32 kind) {
 
 static struct Animation **find_animations(const BehaviorScript *script) {
     script = segmented_to_virtual(script);
-    for (s32 i = 0; i < MAX_SCRIPT_WORDS && script[i] != BEGIN_LOOP_WORD; i++) {
+    for (s32 i = 0, words = 0; words < MAX_SCRIPT_WORDS && script[i] != BEGIN_LOOP_WORD; i++, words++) {
         if (script[i] == LOAD_ANIMATIONS_WORD) {
             return (struct Animation **) script[i + 1];
+        }
+        if (script[i] == GOTO_WORD) { // Doors to other places go on as doors
+            script = segmented_to_virtual((const void *) script[i + 1]);
+            i = -1;
         }
     }
     return NULL;

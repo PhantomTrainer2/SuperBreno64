@@ -39,6 +39,7 @@ func run(test: Node) -> void:
 		"death": await _run_death()
 		"prop": await _run_prop()
 		"cap": await _run_cap()
+		"castle": await _run_castle()
 	# O ultimo aviso de cada um ainda precisa sair, e sem o host os dos clientes entre si nao chegam
 	await _test.wait(1.5 if _slot == 0 else 0.5)
 
@@ -396,12 +397,15 @@ func _take_star(index: int) -> void:
 
 # Todas as fases
 
-## Em cada uma das 15, todos chegam sozinhos e o cacador ve a contagem.
+## Em cada um dos 17 lugares, todos chegam sozinhos e o cacador ve a contagem.
 func _run_courses() -> void:
 	await _start(Versus.Mode.HIDE, 0)
-	for course in range(1, Versus.COURSE_LEVELS.size() + 1):
+	var courses: Array = range(1, Versus.count_courses(_versus.mode) + 1)
+	if _test.get_option("only", "") != "":
+		courses = Array(_test.get_option("only", "").split(",")).map(func(number: String) -> int: return int(number))
+	for course: int in courses:
 		var key := "fase %d " % course
-		if course > 1 and _slot == 0:
+		if course != courses[0] and _slot == 0:
 			_main.menu.primary.pressed.emit()
 		await _until(func() -> bool: return _versus.phase == Versus.Phase.PICK, 5.0)
 		await _barrier(key + "sorteio")
@@ -410,7 +414,7 @@ func _run_courses() -> void:
 		var start := Time.get_ticks_msec()
 		var ok := await _until(func() -> bool: return _versus.phase == Versus.Phase.HIDING, 45.0)
 		var seconds := (Time.get_ticks_msec() - start) / 1000.0
-		_test.check(ok and seconds < 12.0, "%s: todos chegaram em %.1f s" % [Versus.get_course_names()[course - 1], seconds])
+		_test.check(ok and seconds < 12.0, "%s: todos chegaram em %.1f s" % [Versus.get_course_names(_versus.mode)[course - 1], seconds])
 		await _test.wait(0.5)
 		_test.check(_main.runtime.get_ui_state().dialog_id < 0, "sem placa aberta")
 		if _versus.is_seeker():
@@ -605,8 +609,12 @@ func _find_lonely_object() -> Dictionary:
 
 func _attack(id: int) -> void:
 	var view := _main.remotes.views[id]
-	_main.runtime.place_mario(view.position + Vector3(0, 0.2, 1.2))
-	await _punch_towards(func() -> Vector3: return view.position, func() -> bool: return id in _versus.caught, 6.0)
+	# Um dos lados pode ser uma ladeira
+	for side: Vector3 in [Vector3(0, 0.2, 1.2), Vector3(0, 0.2, -1.2), Vector3(1.2, 0.2, 0), Vector3(-1.2, 0.2, 0)]:
+		_main.runtime.place_mario(view.position + side)
+		await _punch_towards(func() -> Vector3: return view.position, func() -> bool: return id in _versus.caught, 3.5)
+		if id in _versus.caught:
+			break
 	_test.check(id in _versus.caught, "atacou %s, que foi pego" % _session.players[id].name)
 
 
@@ -743,6 +751,82 @@ func _run_death() -> void:
 	_test.check(_versus.winner == _versus.seeker and _versus.dead.size() == hiders.size() and _versus.seeker not in _versus.dead,
 			"morreram todos: o cacador vence")
 	await _finish_match("hiders_died")
+
+
+# O castelo e o jardim
+
+const CASTLE := 6
+const CASTLE_DOOR := Vector3(-10.23, 5.12, -10.74)
+
+
+## Esconde-esconde dentro do castelo e Prop Hunt no jardim, dos dois sem saida.
+func _run_castle() -> void:
+	var runtime := _main.runtime
+	await _start(Versus.Mode.HIDE, 0)
+	await _pick_course(Versus.COURSE_LEVELS.size() + 1)
+	_main.input_override = _get_input
+	await _arrive_closed(CASTLE)
+	var me := _session.get_my_id()
+	if not _versus.is_seeker():
+		await _shoot("castle")
+		_test.check(await _go_upstairs(), "a porta com chave esta aberta, e la em cima ainda e a partida")
+		_test.check(not _versus.has_died(), "trocar de andar nao conta como morte")
+		await _shoot("upstairs")
+	await _wait_phase(Versus.Phase.RUNNING)
+	await _barrier("la em cima")
+	if _versus.is_seeker():
+		_test.check(await _go_upstairs(), "o cacador tambem sobe")
+		await _shoot("castle_hunter")
+		for id in _get_hiders():
+			await _touch(id)
+	await _wait_phase(Versus.Phase.RESULTS)
+	_test.check(_versus.winner == _versus.seeker and _versus.dead.is_empty(), "o cacador pega todos no castelo")
+	_main.input_override = _test.pilot.get_input
+	await _finish_match("castle_end")
+	await _barrier("agora o jardim")
+
+	if _slot == 0:
+		_main.menu._pick_mode(Versus.Mode.PROP_HUNT)
+	await _until(func() -> bool: return _versus.mode == Versus.Mode.PROP_HUNT, 3.0)
+	await _barrier("prop hunt")
+	if _slot == 0:
+		_main.menu.primary.pressed.emit()
+	await _pick_course(Versus.COURSE_LEVELS.size() + 2)
+	_main.input_override = _get_input
+	await _arrive_closed(GROUNDS)
+	var hiders := _get_hiders()
+	if me in hiders:
+		await _disguise([&"bhvMessagePanel", &"bhvDoorWarp", &"bhvMessagePanel"][hiders.find(me)])
+		await _shoot("garden_%d" % hiders.find(me))
+	await _wait_phase(Versus.Phase.RUNNING)
+	await _test.wait(0.5)
+	await _barrier("escondidos no jardim")
+	if _versus.is_seeker():
+		for id in hiders:
+			await _attack(id)
+	await _wait_phase(Versus.Phase.RESULTS)
+	_test.check(_versus.winner == _versus.seeker and _versus.dead.is_empty(), "e no jardim tambem")
+	_main.input_override = _test.pilot.get_input
+	await _finish_match("garden_end")
+
+
+func _arrive_closed(level: int) -> void:
+	await _wait_arrival(level)
+	await _wait_phase(Versus.Phase.HIDING, 12.0)
+	await _test.wait(0.3)
+	_test.check(_versus._rules.flags & SM64Runtime.RULE_CLOSED and _count_stars() == 0, "sem saida e sem estrelas")
+	_test.check(_main.runtime.get_ui_state().dialog_id < 0, "sem placa aberta")
+
+
+func _go_upstairs() -> bool:
+	var runtime := _main.runtime
+	runtime.place_mario(CASTLE_DOOR + Vector3(0, 0.3, 3.0))
+	await _test.wait(0.6)
+	_heading = Vector2(0, -0.8)
+	var ok := await _until(func() -> bool: return runtime.get_level_info().area_index == 2 and runtime.has_mario(), 8.0)
+	_heading = Vector2.ZERO
+	await _test.wait(2.5)
+	return ok
 
 
 func _check_no_exit() -> void:

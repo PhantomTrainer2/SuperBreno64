@@ -83,11 +83,12 @@ func run(test: Node) -> void:
 	await _test.wait(0.5)
 
 	# Primeira pessoa
-	_buttons = C_UP
-	await get_tree().physics_frame
-	await get_tree().physics_frame
-	_buttons = 0
-	await _test.wait(0.8)
+	for press in 2: # Conforme o modo da camera do jogo, o primeiro so aproxima
+		_buttons = C_UP if not _runtime.is_first_person() else 0
+		await get_tree().physics_frame
+		await get_tree().physics_frame
+		_buttons = 0
+		await _test.wait(0.8)
 	_test.check(_runtime.is_first_person() and not _runtime.is_camera_free(), "primeira pessoa do jogo")
 	await _shoot("first_person")
 	_buttons = SM64Runtime.BUTTON_C_DOWN

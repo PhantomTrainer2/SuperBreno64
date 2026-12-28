@@ -1,6 +1,7 @@
 extends Node
 ## Passeia por uma hackrom (--rom): o comeco dela, o Mario andando e todas as fases que ela
 ## tem, em folhas de fotos. --only=9,24 visita so essas; --only=start fica no comeco.
+## --fps=1 mede o desempenho em cada uma.
 
 const ACT_FIRST_PERSON := 0x0C000227
 const SHEET := Vector2i(4, 3)
@@ -94,6 +95,11 @@ func _visit(level: int) -> bool:
 		var info := runtime.get_level_info()
 		print("  fase %d.%d: %s" % [level, info.area_index, UiStyle.course_name(runtime, info.course_num) if info.get("course_num", 0) else ""])
 		await _photograph()
+		if _test.get_option("fps", "") != "":
+			await _test.wait(2.0)
+			_test.start_measuring()
+			await _test.wait(5.0)
+			_test.report_performance("fase %d" % level)
 	return arrived
 
 

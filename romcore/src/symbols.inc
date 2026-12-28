@@ -146,6 +146,8 @@ FUNCTION(load_area, 0x8027AE44, 65, 0x2CEE5194)
 FUNCTION(save_file_set_flags, 0x8027A0A8, 17, 0xAE649FED)
 FUNCTION(save_file_clear_flags, 0x8027A0F4, 28, 0x3FFE6F50)
 FUNCTION(save_file_set_star_flags, 0x8027A23C, 51, 0x5FCDFB39)
+// Only in versions made from the source, in the place of config_gfx_pool
+FUNCTION(select_gfx_pool, 0x00000000, 0, 0x0)
 POINT(game_loop, thread5_game_loop, 0xA0)
 POINT(play_mode_normal_warp, play_mode_normal, 0x144)
 POINT(set_mario_action_chosen, set_mario_action, 0xCC)

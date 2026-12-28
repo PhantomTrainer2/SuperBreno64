@@ -948,8 +948,12 @@ static int hold(int frames, uint32_t until) {
     fastest = 0.0f;
     for (int i = 0; i < frames; i++) {
         api.set_input(&pad);
-        if (api.step_frame() != SM64_BRIDGE_OK) {
-            failures++;
+        const int result = api.step_frame();
+        if (result != SM64_BRIDGE_OK) {
+            if (failures++ < 3) {
+                fail_step(i, result);
+                printf("  o Mario estava em %.0f %.0f %.0f, acao %08X\n", mario_now.pos[0], mario_now.pos[1], mario_now.pos[2], mario_now.action);
+            }
             return -1;
         }
         api.get_mario_state(&mario_now);
@@ -1083,7 +1087,8 @@ static uint32_t call_through_any(const char *name, float distance, float height,
 static void go_to(int level) {
     const SM64Rules rules = { level, 2, SM64_STAR_ANY, 0 }; /* sem a tela de escolher a estrela */
     api.set_rules(&rules);
-    api.warp(level, SM64_ENTRY_AREA, SM64_ENTRY_NODE);
+    api.warp(level, SM64_ENTRY_AREA, level == 6 ? SM64_ENTRY_NODE_CASTLE : level == LEVEL_CASTLE_GROUNDS ? SM64_ENTRY_NODE_GROUNDS
+             : SM64_ENTRY_NODE);
     rest(30);
     wait_playing(170);
 }
@@ -1715,7 +1720,7 @@ static void test_disguises(void) {
 
 /* ---- Todos os disfarces ------------------------------------------------ */
 
-#define LOOK_COUNT 51 /* sKinds, em puppets.c */
+#define LOOK_COUNT 60 /* sKinds, em puppets.c */
 #define MAX_LOOKS 16  /* alturas diferentes do mesmo tipo de objeto */
 
 /* De onde a onde vai, na vertical, o que o jogo desenhou de um objeto */
@@ -1848,6 +1853,245 @@ static void test_looks(int level) {
     api.set_puppets(NULL, 0);
 }
 
+
+/* O castelo e o jardim isolados: ninguem sai, por mais que tente */
+
+#define CASTLE_FLAGS 0x7F10FCFFu /* como em versus.gd */
+#define LEVEL_CASTLE 6
+
+static uint32_t sSeed = 12345;
+
+static float chance(void) {
+    sSeed = sSeed * 1664525u + 1013904223u;
+    return (float) (sSeed >> 8) / (float) (1 << 24);
+}
+
+static void enter_closed(int level) {
+    const SM64Rules rules = { level, 6, SM64_STAR_NONE, SM64_RULE_CLOSED };
+    api.set_rules(&rules);
+    SM64LevelInfo info = { 0 };
+    for (int i = 0; i < 6 && info.level_num != level; i++) { /* um hack pode comecar com uma cena */
+        api.warp(level, SM64_ENTRY_AREA, level == LEVEL_CASTLE ? SM64_ENTRY_NODE_CASTLE : SM64_ENTRY_NODE_GROUNDS);
+        rest(30);
+        wait_playing(170);
+        api.get_level_info(&info);
+        for (int j = 0; j < 20 && info.level_num != level; j++) {
+            press(SM64_BUTTON_A, 0);
+            rest(8);
+            api.get_level_info(&info);
+        }
+        if (info.level_num != level) { /* A cena nao deixa sair, mas quem entra numa partida passa por cima dela */
+            SM64Location there;
+            api.get_location(&there);
+            there.level_num = level;
+            there.area_index = there.entry_area = SM64_ENTRY_AREA;
+            there.entry_node = level == LEVEL_CASTLE ? SM64_ENTRY_NODE_CASTLE : SM64_ENTRY_NODE_GROUNDS;
+            api.join(&there, NULL);
+            rest(60);
+            wait_playing(200);
+            api.get_level_info(&info);
+        }
+    }
+}
+
+static int ripples;
+
+static void count_ripples(void) {
+    SM64PaintingState paintings[64];
+    const int count = api.get_paintings(paintings, 64);
+    for (int i = 0; i < count && i < 64; i++) {
+        ripples += paintings[i].ripple_magnitude != 0.0f;
+    }
+}
+
+/* Anda ate um ponto, pulando ou nao. Falso se o Mario deixou a area. */
+static bool try_to_enter(const float target[3], float angle, float distance, bool jumping, uint32_t generation) {
+    const float from[3] = { target[0] + distance * sinf(angle), target[1] + 60.0f, target[2] + distance * cosf(angle) };
+    SM64ObjectSnapshot goal = { 0 };
+    SM64LevelInfo info;
+    rest(1);
+    api.place_mario(from);
+    rest(3);
+    memcpy(goal.pos, target, sizeof(goal.pos));
+    for (int i = 0; i < 45; i++) {
+        face_object(&goal);
+        pad.buttons = jumping && i % 15 < 8 ? SM64_BUTTON_A : 0;
+        hold(1, 0);
+        if (i % 5 == 4) {
+            count_ripples();
+        }
+        api.get_level_info(&info);
+        if (info.generation != generation || info.area_index < 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Vai para uma area do castelo por uma porta de dentro. */
+static bool use_door(const float door[3], float side, int area) {
+    SM64LevelInfo info;
+    api.get_level_info(&info);
+    try_to_enter(door, side > 0 ? 0.0f : 3.14159f, 200.0f, false, info.generation);
+    rest(120);
+    api.get_level_info(&info);
+    return info.area_index == area && info.level_num == LEVEL_CASTLE;
+}
+
+static void test_closed_area(int level, int area) {
+    static SM64PaintingState paintings[64];
+    static SM64ObjectSnapshot objects[MAX_OBJECTS];
+    SM64LevelInfo info;
+    SM64LevelMesh mesh;
+    SM64Location start, now;
+    int tries = 0, exits = 0, doors = 0;
+    ripples = 0;
+
+    printf("\nFase %d, area %d\n", level, area);
+    api.get_level_info(&info);
+    if (!check(info.level_num == level && info.area_index == area, "esta nela")) {
+        printf("  fase %d, area %d\n", info.level_num, info.area_index);
+        return;
+    }
+    api.get_location(&start);
+    uint32_t generation = info.generation;
+    api.get_level_mesh(&mesh);
+    const int painting_count = api.get_paintings(paintings, 64), count = api.get_objects(objects, MAX_OBJECTS);
+    for (int i = 0; i < painting_count; i++) {
+        for (int j = 0; j < 16; j++, tries++) {
+            const float yaw = paintings[i].yaw * 0.0174533f, half = 0.5f * paintings[i].size;
+            const float middle[3] = { paintings[i].pos[0] + half * cosf(yaw), paintings[i].pos[1],
+                                      paintings[i].pos[2] - half * sinf(yaw) };
+            if (!try_to_enter(middle, yaw + (j / 2 - 3.5f) * 0.4f, 300.0f, j % 2, generation) && exits++ < 5) {
+                printf("  saiu pelo quadro %d\n", i);
+            }
+        }
+    }
+    for (int i = 0; i < count; i++) {
+        const char *name = api.get_behavior_name(objects[i].behavior_hash);
+        if (name == NULL || (strcmp(name, "bhvWarp") != 0 && strcmp(name, "bhvDoorWarp") != 0)) {
+            continue;
+        }
+        doors++;
+        for (int j = 0; j < 16; j++, tries++) {
+            if (!try_to_enter(objects[i].pos, (j / 2) * 0.785398f, 250.0f, j % 2, generation)) {
+                api.get_level_info(&info);
+                rest(120);
+                api.get_location(&now);
+                /* As portas de dentro levam a outra area do castelo */
+                if (now.level_num != level || (now.entry_area == start.entry_area && now.entry_node == start.entry_node && area == 1)) {
+                    printf("  saiu por %s (%.0f %.0f %.0f)\n", name, objects[i].pos[0], objects[i].pos[1], objects[i].pos[2]);
+                    exits++;
+                }
+                if (now.area_index != area) {
+                    api.join(&start, objects[i].pos);
+                }
+                rest(120);
+                api.get_level_info(&info);
+                generation = info.generation;
+                break;
+            }
+        }
+    }
+    check(ripples == 0, "nenhum quadro ondula");
+    printf("  %d quadros e %d portas ou buracos, %d tentativas\n", painting_count, doors, tries);
+    check(exits == 0, "nenhum leva para fora");
+
+    /* E andando ao acaso por toda parte */
+    api.get_level_info(&info);
+    uint32_t loaded = info.generation;
+    int walks = 0;
+    exits = 0;
+    api.get_level_mesh(&mesh);
+    float death = -1e9f; /* cair para fora da ilha e morrer, e nao sair */
+    for (int i = 0; i < mesh.collision_count; i++) {
+        if (mesh.collision[i].surface_type == 0x0A) {
+            death = fmaxf(death, mesh.collision[i].pos[0][1] + 2100.0f);
+        }
+    }
+    int falls = 0;
+    for (int i = 0; i < 260 && exits == 0; i++) {
+        const SM64CollisionTriangle *tri = &mesh.collision[(int) (chance() * mesh.collision_count) % mesh.collision_count];
+        if (tri->normal[1] < 0.7f || tri->force == 0x5C1D) {
+            continue;
+        }
+        float to[3];
+        const float angle = chance() * 6.2831853f;
+        for (int k = 0; k < 3; k++) {
+            to[k] = (tri->pos[0][k] + tri->pos[1][k] + tri->pos[2][k]) / 3.0f;
+        }
+        const bool stayed = try_to_enter(to, angle, 10.0f, false, loaded);
+        pad.stick_x = (int8_t) (sinf(angle) * 78.0f);
+        pad.stick_y = (int8_t) (cosf(angle) * 78.0f);
+        float lowest = mario_now.pos[1];
+        SM64MarioSnapshot before = mario_now;
+        for (int j = 0; j < 70 && stayed; j++) {
+            pad.buttons = j % 20 < 6 ? SM64_BUTTON_A : 0;
+            hold(1, 0);
+            api.get_level_info(&info);
+            if (info.generation != loaded) {
+                break;
+            }
+            lowest = fminf(lowest, mario_now.pos[1]);
+            before = mario_now;
+        }
+        walks++;
+        api.get_level_info(&info);
+        if (info.generation != loaded) {
+            rest(60);
+            api.get_location(&now);
+            if (now.level_num == level && (now.area_index != area || now.entry_node != start.entry_node)) {
+                /* Uma porta de dentro */
+                enter_closed(level);
+                api.get_level_info(&info);
+                loaded = info.generation;
+                if (info.area_index != area) {
+                    break;
+                }
+                api.get_level_mesh(&mesh);
+                continue;
+            }
+            /* Nos hacks uma placa pode ser uma passagem, e a regra devolve o Mario ao comeco */
+            if (lowest < death || (before.action == 0x20001306 && now.level_num == level)) {
+                falls++;
+                enter_closed(level);
+                api.get_level_info(&info);
+                loaded = info.generation;
+                api.get_level_mesh(&mesh);
+                continue;
+            }
+            exits++;
+            printf("  saiu andando de (%.0f %.0f %.0f), em (%.0f %.0f %.0f) com a acao %08X, para %d:%d:%02X\n", to[0], to[1], to[2],
+                   before.pos[0], before.pos[1], before.pos[2], before.action, now.level_num, now.entry_area, now.entry_node);
+        }
+    }
+    printf("  %d caminhadas, %d quedas\n", walks, falls);
+    check(exits == 0 && walks > 0, "nem andando por ai");
+}
+
+/* place: 0 = o jardim, 1 a 3 = as areas do castelo */
+static int test_closed(int place) {
+    static SM64Progress progress;
+    static const float upstairs[3] = { -1023.0f, 512.0f, -1074.0f }, basement[3] = { -1023.0f, -1074.0f, 922.0f };
+    rest(60);
+    if (place == 0) {
+        enter_closed(LEVEL_CASTLE_GROUNDS);
+        test_closed_area(LEVEL_CASTLE_GROUNDS, 1);
+        return 0;
+    }
+    progress.flags = CASTLE_FLAGS;
+    for (int i = 0; i < 15; i++) {
+        progress.course_stars[i] = i == 8 ? 0x7E : 0x7F;
+    }
+    api.merge_progress(&progress);
+    enter_closed(LEVEL_CASTLE);
+    if (place == 1 || (place == 2 && check(use_door(upstairs, 1.0f, 2), "a porta de cima abre"))
+        || (place == 3 && check(use_door(basement, -1.0f, 3), "a do porao abre"))) {
+        test_closed_area(LEVEL_CASTLE, place);
+    }
+    return 0;
+}
+
 static int test_modern(bool captures, bool bosses, bool control, int looks) {
     if (!wait_playing(80)) {
         return 1;
@@ -1932,6 +2176,7 @@ int main(int argc, char **argv) {
     const int looks = argc > 2 && strcmp(argv[1], "--looks") == 0 ? atoi(argv[2]) : 0;
     const bool captures = argc > 1 && strcmp(argv[1], "--captures") == 0;
     const bool bosses = argc > 1 && strcmp(argv[1], "--bosses") == 0;
+    const bool closed = argc > 1 && strcmp(argv[1], "--closed") == 0;
     const bool original = argc > 1 && strcmp(argv[1], "--original") == 0;
     char save_dir[MAX_PATH];
     const char *rom = getenv("SM64_TEST_ROM"), *save = getenv("SM64_TEST_SAVE");
@@ -1962,7 +2207,7 @@ int main(int argc, char **argv) {
     check(api.init(&config) == SM64_BRIDGE_ERR_ALREADY_USED && api.get_last_error()[0] != '\0',
           "segundo init e recusado, com mensagem");
 
-    if ((original ? test_original_boot() : warps ? test_warps() : join ? test_join() : rules ? test_rules()
+    if ((original ? test_original_boot() : warps ? test_warps() : join ? test_join() : closed ? test_closed(argc > 2 ? atoi(argv[2]) : 0) : rules ? test_rules()
          : moves || captures || bosses || control || looks ? test_modern(captures, bosses, control, looks) : test_direct_boot()) != 0) {
         failures++;
     }

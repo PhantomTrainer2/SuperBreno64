@@ -16,7 +16,8 @@ próprias cópias dos dois jogos: a ROM americana de Super Mario 64 e o RomFS de
 
 **Selecionar ROM**, no menu, carrega uma hackrom sua (ou um patch `.bps`/`.ips` sobre a sua ROM
 original). O código da própria hackrom roda em [romcore](romcore/src), com os gráficos, a
-movimentação moderna e o multiplayer deste projeto. As compiladas com HackerSM64 ainda não funcionam.
+movimentação moderna e o multiplayer deste projeto. Funcionam as feitas sobre a ROM original e as
+compiladas do código-fonte (HackerSM64) que trazem a tabela de nomes, o padrão dessa ferramenta.
 
 ## Desenvolver
 

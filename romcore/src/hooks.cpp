@@ -1,7 +1,9 @@
 // Where the game built from sm64ex calls headless_*(), the ROM is stopped to make the same calls.
 // tools/patches/sm64ex_headless.patch has the other side of each of these.
 
-#include "rom.h"
+#include <vector>
+
+#include "recompiled.h"
 #include "headless_internal.h"
 
 #define ARGUMENT(i) ((u32) gMachine.r[4 + (i)])
@@ -33,7 +35,7 @@ static void on_game_loop(void) {
 enum { RESULT_ENDING = -1, RESULT_QUIT = -2, RESULT_GAME_OVER = -3 }; // of level_main_scripts_entry
 
 #define sCurrentCmd ROM_WORD(Ptr<const u32>, sCurrentCmd)
-#define sRegister ROM_WORD(s32, sRegister)
+#define sRegister ROM_SMALL(s32, sRegister)
 #define sScriptStatus ROM_SMALL(s16, sScriptStatus)
 
 static bool sPastIntro;
@@ -47,16 +49,76 @@ bool rom_is_past_intro(void) {
     return sPastIntro;
 }
 
+/** The names of a ROM made from source are written before it is put together for the last time,
+ *  which may still move the code of the menus a little. */
+static bool is_function(u32 address, Symbol symbol) {
+    const u32 slack = rom_is_recompiled() ? 0x20 : 0;
+    return has_symbol(symbol) && address + slack >= gSymbols[symbol] && address <= gSymbols[symbol] + slack;
+}
+
+/** What the script takes for the choice of file after the title: the first value it asks about. */
+static s32 get_intro_answer(const u32 *command) {
+    if (!rom_is_recompiled()) {
+        return LEVEL_INTRO_DONE;
+    }
+    if (command[0] >> 24 == 0x11) { // called only once, not until it answers
+        return 0;
+    }
+    for (s32 i = 0; i < 16; i++) {
+        command += ((command[0] >> 16) & 0xFF) / 4;
+        if (command[0] >> 16 == 0x0C0C && (command[0] >> 8 & 0xFF) == 2) { // JUMP_IF equal
+            return command[1];
+        }
+    }
+    return LEVEL_INTRO_DONE;
+}
+
+// In hacks made from source, only the triangles that move are all together
+static std::vector<u32> sStaticSurfaces;
+static bool sHasStaticSurfaces;
+
+static void on_load_terrain(void) {
+    sStaticSurfaces.clear();
+}
+
+static void on_add_surface(void) {
+    if (ARGUMENT(1) == 0) {
+        sStaticSurfaces.push_back((u32) gMachine.r[4]);
+    }
+}
+
+const Surface *rom_get_surface(s32 i) {
+    if (!sHasStaticSurfaces) {
+        return &((const Surface *) sSurfacePool)[i];
+    }
+    const s32 fixed = gNumStaticSurfaces;
+    if (i < fixed) {
+        return i < (s32) sStaticSurfaces.size() ? (const Surface *) from_guest(sStaticSurfaces[i]) : nullptr;
+    }
+    return &((const Surface *) sSurfacePool)[i - fixed];
+}
+
+static s32 sFileToSave; // plus 1
+
+void rom_save_later(s32 file) {
+    sFileToSave = file + 1;
+}
+
 /** Answers for the screens the program has in the place of the game's. */
 static void on_level_call(void) {
+    if (sFileToSave != 0) {
+        const s32 file = sFileToSave - 1;
+        sFileToSave = 0;
+        call_rom<void>(SYM_save_file_do_save, file);
+    }
     const u32 *command = sCurrentCmd;
     const u32 function = command[1];
     s32 answer;
-    if (rom_skips_intro() && function == gSymbols[SYM_lvl_intro_update]) {
-        answer = LEVEL_INTRO_DONE;
-    } else if (rom_skips_intro() && function == gSymbols[SYM_lvl_update_obj_and_load_file_selected]) {
+    if (rom_skips_intro() && is_function(function, SYM_lvl_intro_update)) {
+        answer = get_intro_answer(command);
+    } else if (rom_skips_intro() && is_function(function, SYM_lvl_update_obj_and_load_file_selected)) {
         answer = 1;
-    } else if (function == gSymbols[SYM_lvl_update_obj_and_load_act_button_actions] && headless_get_forced_act() != 0) {
+    } else if (is_function(function, SYM_lvl_update_obj_and_load_act_button_actions) && headless_get_forced_act() != 0) {
         answer = gDialogCourseActNum = headless_get_forced_act();
     } else {
         return;
@@ -115,6 +177,9 @@ static void on_initiate_warp(void) {
 
 static void on_play_mode_normal_warp(void) {
     s16 warp[3];
+    if (!has_symbol(SYM_play_mode_normal_warp)) { // it is on the function that comes before
+        machine_run_original();
+    }
     if (sWarpDest.type == 0 && headless_take_warp(warp)) {
         initiate_warp(warp[0], warp[1], warp[2], 0);
         play_transition(WARP_TRANSITION_FADE_INTO_COLOR, 8, 0, 0, 0);
@@ -125,28 +190,67 @@ static void on_play_mode_normal_warp(void) {
 // A hack may not have the area or the entry of the original's levels, which is where the menus
 // and the other players' games send Mario. The game would read whatever is at address 0
 
-#define AREA_COUNT 32 // the original has 8; what comes after them is empty
+// The original has 8, and what comes after them is empty
+#define AREA_COUNT (rom_is_recompiled() ? 8 : 32)
 
 static bool has_entries(const Area &area) {
     return area.unk04 != NULL && area.objectSpawnInfos != NULL && area.warpNodes != NULL;
 }
 
 static void on_warp_level(void) {
-    const Area *areas = gAreaData;
-    if (sWarpDest.areaIdx < AREA_COUNT && has_entries(areas[sWarpDest.areaIdx])) {
+    if (sWarpDest.areaIdx < AREA_COUNT && has_entries(gAreaData[sWarpDest.areaIdx])) {
         return;
     }
     for (s32 i = 0; i < AREA_COUNT; i++) {
-        if (has_entries(areas[i])) {
+        if (has_entries(gAreaData[i])) {
             sWarpDest.areaIdx = i;
             return;
         }
     }
 }
 
+const ObjectWarpNode *rom_get_next_warp(const ObjectWarpNode *warp) {
+    static bool sHasNoObject = false;
+    const u32 *words = (const u32 *) warp;
+    const u32 pool = to_guest(gObjectPool);
+    const bool isObject = words[1] >= pool && words[1] < pool + OBJECT_POOL_CAPACITY * sizeof(Object);
+    if (words[1] != 0) {
+        sHasNoObject = !isObject;
+    }
+    const Ptr<ObjectWarpNode> next = { words[sHasNoObject ? 1 : 2] };
+    return next;
+}
+
+/** Some hacks do not keep the object in the node, but look for where Mario comes out each time. */
+static void find_warp_object(void) {
+    const u32 getType = recompiled_find_function("get_mario_spawn_type");
+    s32 other = -1;
+    for (s32 i = 0; i < OBJECT_POOL_CAPACITY && getType != 0; i++) {
+        Object *object = &gObjectPool[i];
+        const u32 pointer = to_guest(object);
+        if (object->activeFlags == ACTIVE_FLAG_DEACTIVATED || machine_call(getType, 1, &pointer, 0, NULL) == 0) {
+            continue;
+        }
+        const s32 id = (object->oBehParams >> 16) & 0xFF;
+        if (id == sWarpDest.nodeId) {
+            return;
+        }
+        if (other < 0) {
+            other = id;
+        }
+    }
+    if (other >= 0) {
+        sWarpDest.nodeId = other;
+    }
+}
+
 static void on_init_mario_after_warp(void) {
     const ObjectWarpNode *other = NULL;
     if (gCurrentArea == NULL) {
+        return;
+    }
+    if (rom_is_recompiled() && recompiled_find_function("get_destination_warp_object") != 0) {
+        find_warp_object();
         return;
     }
     for (const ObjectWarpNode *node = gCurrentArea->warpNodes; node != NULL; node = node->next) {
@@ -165,7 +269,8 @@ static void on_init_mario_after_warp(void) {
 }
 
 static void on_course_complete_menu(void) {
-    if (headless_skips_save_menu()) {
+    const bool isAsking = has_symbol(SYM_course_complete_menu) || gDialogBoxState == 1; // DIALOG_STATE_VERTICAL
+    if (isAsking && headless_skips_save_menu()) {
         gCourseDoneMenuTimer = 111;
         gDialogLineNum = 4; // Continue, don't save
         gPlayer3Controller->buttonPressed |= A_BUTTON;
@@ -291,11 +396,33 @@ static void on_display_list(void) {
     if (built && sGenerated != NULL) {
         headless_set_generated(sGenerated);
     }
-    headless_on_display_list(segmented_to_virtual((void *) (uintptr_t) ARGUMENT(0)), ARGUMENT(1), gMatStack[gMatStackIndex]);
+    headless_on_display_list(segmented_to_virtual((void *) (uintptr_t) ARGUMENT(0)), rom_layer(ARGUMENT(1)), gMatStack[gMatStackIndex]);
     if (built && sGenerated != NULL) {
         headless_set_generated(NULL);
         sGenerated = NULL;
     }
+}
+
+/** In hacks that add lists in more ways than one, where all of them meet. */
+static void on_append_list(void) {
+    s16 layer = 0;
+    const bool built = ARGUMENT(1) >> 24 == 0;
+    const Gfx *list = recompiled_get_drawn(ARGUMENT(0), ARGUMENT(1), &layer);
+    machine_return(0);
+    if (list != NULL) {
+        if (built && sGenerated != NULL) {
+            headless_set_generated(sGenerated);
+        }
+        headless_on_display_list((void *) list, rom_layer(layer), gMatStack[gMatStackIndex]);
+        if (built && sGenerated != NULL) {
+            headless_set_generated(NULL);
+            sGenerated = NULL;
+        }
+    }
+}
+
+static void on_master_list(void) {
+    recompiled_begin_drawing(get_pointer<GraphNode>(0));
 }
 
 static void on_generated_list(void) {
@@ -314,6 +441,27 @@ static void on_shadow(void) {
     Vec3f pos = { get_real((u32) gMachine.f[12]), get_real((u32) gMachine.f[14]), get_real(ARGUMENT(2)) };
     headless_on_shadow(pos, (s16) ARGUMENT(3), get_stack(0x10), get_stack(0x14));
     machine_return(0); // no display list
+}
+
+/** The newer way, with the position in a vector. */
+static void on_shadow_at(void) {
+    const f32 *at = get_pointer<f32>(0);
+    if (!is_literal(at)) {
+        Vec3f pos = { at[0], at[1], at[2] };
+        headless_on_shadow(pos, (s16) ARGUMENT(1), (u8) ARGUMENT(2), (s8) ARGUMENT(3));
+    }
+    machine_return(0);
+}
+
+/** Whether a function reads a number from what its first argument points to. */
+static bool takes_vector(Symbol function) {
+    const u32 *words = (const u32 *) from_guest(gSymbols[function]);
+    for (s32 i = 0; i < 40 && has_symbol(function); i++) {
+        if ((words[i] & 0xFFE0FFFF) == 0xC4800000) { // lwc1 ..., 0(a0)
+            return true;
+        }
+    }
+    return false;
 }
 
 static void on_obj_is_in_view(void) {
@@ -347,6 +495,36 @@ static void restore_flags(s32 i) {
     }
 }
 
+/** obj_is_in_view() may be a part of this function, so it is told that the object is huge. */
+static void draw_if_visible(Object *obj) {
+    static GraphNodeLevelOfDetail huge;
+    GraphNodeObject *gfx = &obj->header.gfx;
+    const s16 flags = gfx->node.flags;
+    GraphNode *shape = gfx->sharedChild;
+    const s32 visibility = headless_get_visibility(gfx);
+    if (visibility != HEADLESS_SHOWN && visibility != HEADLESS_SHOWN_IN_VIEW) {
+        gfx->node.flags |= GRAPH_RENDER_INVISIBLE;
+        machine_run_original();
+    } else {
+        gfx->node.flags &= ~GRAPH_RENDER_INVISIBLE;
+        if (shape != NULL) {
+            huge.node.type = GRAPH_NODE_TYPE_CULLING_RADIUS;
+            huge.node.flags = GRAPH_RENDER_ACTIVE;
+            huge.node.prev = huge.node.next = &huge.node;
+            huge.node.children = shape;
+            huge.minDistance = 0x7FFF;
+            shape->parent = &huge.node; // some nodes look for the object from there
+            gfx->sharedChild = &huge.node;
+        }
+        machine_run_original();
+        if (shape != NULL && gfx->sharedChild == &huge.node) {
+            gfx->sharedChild = shape;
+            shape->parent = (GraphNode *) NULL;
+        }
+    }
+    gfx->node.flags = (gfx->node.flags & ~GRAPH_RENDER_INVISIBLE) | (flags & GRAPH_RENDER_INVISIBLE);
+}
+
 static void on_geo_process_object(void) {
     Object *obj = get_pointer<Object>(0);
     const s64 index = obj - gObjectPool;
@@ -357,13 +535,35 @@ static void on_geo_process_object(void) {
         && obj->header.gfx.unk18 == gCurGraphNodeRoot->areaIndex) {
         headless_on_mario_matrix(*obj->header.gfx.throwMatrix);
     }
-    if (!sDrawingSpawn && headless_begin_far_object(obj)) {
+    const bool isFar = !sDrawingSpawn && headless_begin_far_object(obj);
+    if (rom_is_recompiled()) {
+        draw_if_visible(obj);
+    } else if (isFar) {
         machine_run_original();
+    }
+    if (isFar) {
         headless_end_far_object(obj);
     }
 }
 
+// Hacks made from source give the camera to the console apart, and the matrices are of the world
+static bool sHasWorldMatrices;
+
+bool rom_has_world_matrices(void) {
+    return sHasWorldMatrices;
+}
+
+static bool is_identity(const Mat4 matrix) {
+    for (s32 i = 0; i < 16; i++) {
+        if (absf(matrix[i / 4][i % 4] - (i % 5 == 0 ? 1.0f : 0.0f)) > 1e-3f) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static void on_geo_process_object_parent(void) {
+    sHasWorldMatrices = rom_is_recompiled() && is_identity(gMatStack[gMatStackIndex]);
     machine_run_original();
     s32 i = 0;
     sDrawingSpawn = true;
@@ -492,6 +692,11 @@ s32 headless_moving_texture_speed(u32 id, GraphNodeFunc function) {
 }
 
 void headless_get_star_select(s32 *visible, s32 *selected) {
+    if (rom_is_recompiled() && !recompiled_find_menu()) {
+        *visible = 6;
+        *selected = 0;
+        return;
+    }
     *visible = ROM_SMALL(s8, sVisibleStars);
     *selected = ROM_SMALL(s8, sSelectedActIndex);
 }
@@ -522,11 +727,8 @@ void rom_install_hooks(void) {
         { SYM_able_to_grab_object, on_able_to_grab_object },
         { SYM_update_camera, on_update_camera },
         { SYM_zoom_out_if_paused_and_outside, on_zoom_out },
-        { SYM_geo_append_display_list, on_display_list },
         { SYM_geo_process_generated_list, on_generated_list },
         { SYM_geo_process_billboard, on_billboard },
-        { SYM_create_shadow_below_xyz, on_shadow },
-        { SYM_obj_is_in_view, on_obj_is_in_view },
         { SYM_geo_process_object, on_geo_process_object },
         { SYM_geo_process_object_parent, on_geo_process_object_parent },
         { SYM_geo_process_root, on_geo_process_root },
@@ -547,6 +749,7 @@ void rom_install_hooks(void) {
         { SYM_cutscene_bowser_arena_end, on_bowser_arena_end },
     };
     sPastIntro = false;
+    sFileToSave = 0;
     sActionsChanged = !rom_is_unchanged(SYM_set_mario_action) || !rom_is_unchanged(SYM_execute_mario_action);
     if (sActionsChanged) {
         for (Symbol inside : { SYM_set_mario_action_chosen, SYM_execute_mario_action_begin, SYM_execute_mario_action_loop }) {
@@ -558,6 +761,39 @@ void rom_install_hooks(void) {
                               SYM_mario_execute_automatic_action, SYM_mario_execute_object_action }) {
             machine_hook(gSymbols[group], on_execute_group);
         }
+    }
+    // The points inside of functions that the hack changed, by the ones they call
+    static const struct {
+        Symbol point, functions[2];
+        void (*function)(void);
+    } others[] = {
+        { SYM_game_loop, { SYM_select_gfx_pool, SYM_config_gfx_pool }, on_game_loop },
+        { SYM_play_mode_normal_warp, { SYM_initiate_delayed_warp, SYM_initiate_delayed_warp }, on_play_mode_normal_warp },
+        { SYM_course_complete_menu, { SYM_render_course_complete_screen, SYM_render_course_complete_screen }, on_course_complete_menu },
+    };
+    for (const auto &other : others) {
+        if (!has_symbol(other.point)) {
+            machine_hook(gSymbols[other.functions[has_symbol(other.functions[0]) ? 0 : 1]], other.function);
+        }
+    }
+    if (has_symbol(SYM_create_shadow_below_xyz)) {
+        machine_hook(gSymbols[SYM_create_shadow_below_xyz], takes_vector(SYM_create_shadow_below_xyz) ? on_shadow_at : on_shadow);
+    }
+    const u32 append = rom_is_recompiled() ? recompiled_find_function("append_dl") : 0;
+    machine_hook(append != 0 ? append : gSymbols[SYM_geo_append_display_list], append != 0 ? on_append_list : on_display_list);
+    if (append != 0) {
+        machine_hook(recompiled_find_function("geo_process_master_list"), on_master_list);
+    }
+    if (!rom_is_recompiled()) {
+        machine_hook(gSymbols[SYM_obj_is_in_view], on_obj_is_in_view);
+    }
+    const u32 addSurface = rom_is_recompiled() ? recompiled_find_function("add_surface") : 0;
+    const u32 loadTerrain = addSurface != 0 ? recompiled_find_function("load_area_terrain") : 0;
+    sStaticSurfaces.clear();
+    sHasStaticSurfaces = loadTerrain != 0;
+    if (sHasStaticSurfaces) {
+        machine_hook(addSurface, on_add_surface);
+        machine_hook(loadTerrain, on_load_terrain);
     }
     for (const auto &hook : hooks) {
         if (has_symbol(hook.symbol)) {

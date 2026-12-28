@@ -187,6 +187,7 @@ static void apply_placement(void) {
 #define MAX_JOIN_COORDINATE 32000.0f
 
 static s16 sPendingWarp[3];
+static bool sIsTraveling = false; // to where sPendingWarp said
 static SM64Location sJoin;
 static f32 sJoinPos[3];
 static s32 sJoinTimer = 0; // ticks left to get there; 0 = not joining
@@ -253,7 +254,19 @@ s32 headless_get_forced_act(void) {
     return sJoinTimer > 0 && gCurrLevelNum == sJoin.level_num ? sJoin.act : rules_get_act();
 }
 
+/** A sign that opens on the way would stop the game for good in some hacks. */
+static void close_dialog_to_travel(void) {
+    if (sWarpDest.type == WARP_TYPE_NOT_WARPING) {
+        sIsTraveling = false;
+    }
+    if ((sIsTraveling || sPendingWarp[0] != 0) && gMarioObject != NULL && get_dialog_id() >= 0) {
+        reset_dialog_render_state();
+        disable_time_stop();
+    }
+}
+
 static void step_game(void) {
+    close_dialog_to_travel();
     apply_join();
     apply_placement();
     rules_before_step();
@@ -1069,11 +1082,8 @@ s32 headless_take_warp(s16 warp[3]) {
     if (sPendingWarp[0] == 0 || is_arriving()) {
         return 0;
     }
-    if (get_dialog_id() >= 0) {
-        reset_dialog_render_state();
-        disable_time_stop();
-    }
     memcpy(warp, sPendingWarp, sizeof(sPendingWarp));
+    sIsTraveling = true;
     sPendingWarp[0] = 0;
     return warp[0] != 0;
 }

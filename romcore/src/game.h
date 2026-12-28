@@ -104,11 +104,18 @@ static inline void *from_guest(u32 address) {
 
 u32 rom_segment_base(u32 segment);
 
+/** In hacks made from source, where each script of segment 0x13 of the original is, by its word. */
+extern const u32 *gScripts;
+u32 recompiled_get_script(u32 original);
+
 static inline void *segmented_to_virtual(const volatile void *address) {
     if (!is_literal(address) || address == nullptr) {
         return (void *) address;
     }
     const u32 at = (u32) (uintptr_t) address;
+    if (gScripts != nullptr && at >> 24 == 0x13) {
+        return from_guest(gScripts[(at & 0x7FFF) / 4]);
+    }
     return from_guest(0x80000000u | ((rom_segment_base(at >> 24) + (at & 0xFFFFFF)) & 0x1FFFFFFF));
 }
 
@@ -183,6 +190,56 @@ static inline void memcpy(void *out, const PackedField<T, N, OFFSET> &in, size_t
         u8 FIELD_CONCAT(pad_, name)[(offset) & ~3]; \
         PackedField<type, count, (offset) & 3> name; \
     };
+/** Fields that a hack made from source may have elsewhere, and where the original has them. */
+#define MOVED_FIELDS(X) \
+    X(AREA_WARP_NODES, 0x14) \
+    X(AREA_PAINTING_WARPS, 0x18) \
+    X(AREA_SPAWN_INFOS, 0x20) \
+    X(AREA_CAMERA, 0x24) \
+    X(PERSPECTIVE_FOV, 0x1C) \
+    X(SWITCH_CASES, 0x1C) \
+    X(SWITCH_SELECTED, 0x1E) \
+    X(BACKGROUND_ID, 0x1C) \
+    X(HELD_OBJECT, 0x1C)
+enum MovedFieldId {
+#define X(id, offset) FIELD_##id,
+    MOVED_FIELDS(X)
+#undef X
+    FIELD_COUNT
+};
+extern u32 gFieldOffsets[FIELD_COUNT];
+
+/** One of them. It is at the start of the struct, so it knows where the rest is. */
+template <class T, int ID> struct Moved {
+    T &get() const { return *(T *) ((u8 *) this + (gFieldOffsets[ID] ^ (sizeof(T) == 2 ? 2 : 0))); }
+    operator T() const { return get(); }
+    template <class U> requires std::is_convertible_v<T, U *> operator U *() const { return get(); }
+    const T &operator->() const { return get(); }
+    Moved &operator=(const T &value) {
+        get() = value;
+        return *this;
+    }
+    bool operator==(long long other) const requires requires(T value) { value.address; } { return get().address == other; } // NULL
+};
+#define FIELD_MOVED(type, name, id) Moved<type, FIELD_##id> name;
+
+/** What a node of the scene is. Hacks made from source count them in another way. */
+extern const s16 *gNodeTypes; // by theirs, or NULL
+struct NodeType {
+    s16 raw;
+    operator s16() const { return gNodeTypes != nullptr ? gNodeTypes[raw & 0xFF] : raw; }
+    NodeType &operator=(s16 type) {
+        raw = type;
+        for (s16 i = 0; gNodeTypes != nullptr && i < 256; i++) {
+            if (gNodeTypes[i] == type) {
+                raw = i;
+                break;
+            }
+        }
+        return *this;
+    }
+};
+
 #define FIELD_VEC3S(offset, name) FIELD_ARRAY(offset, s16, 3, name)
 #define LAYOUT(name, size) \
     struct name { \
@@ -228,7 +285,7 @@ LAYOUT(Animation, 0x18)
 LAYOUT_END
 
 LAYOUT(GraphNode, 0x14)
-    FIELD16(0x00, s16, type)
+    FIELD16(0x00, NodeType, type)
     FIELD16(0x02, s16, flags)
     FIELD(0x04, Ptr<GraphNode>, prev)
     FIELD(0x08, Ptr<GraphNode>, next)
@@ -415,6 +472,7 @@ LAYOUT_END
 
 LAYOUT(ObjectWarpNode, 0x0C)
     FIELD8(0x00, u8, id)
+    FIELD8(0x01, u8, destLevel)
     FIELD(0x04, Ptr<Object>, object)
     FIELD(0x08, Ptr<ObjectWarpNode>, next)
 LAYOUT_END
@@ -425,9 +483,10 @@ LAYOUT(Area, 0x3C)
     FIELD16(0x02, u16, terrainType)
     FIELD(0x04, Ptr<GraphNodeRoot>, unk04)
     FIELD(0x08, Ptr<s16>, terrainData)
-    FIELD(0x14, Ptr<ObjectWarpNode>, warpNodes)
-    FIELD(0x20, Ptr<void>, objectSpawnInfos)
-    FIELD(0x24, Ptr<Camera>, camera)
+    FIELD_MOVED(Ptr<ObjectWarpNode>, warpNodes, AREA_WARP_NODES)
+    FIELD_MOVED(Ptr<void>, paintingWarpNodes, AREA_PAINTING_WARPS)
+    FIELD_MOVED(Ptr<void>, objectSpawnInfos, AREA_SPAWN_INFOS)
+    FIELD_MOVED(Ptr<Camera>, camera, AREA_CAMERA)
 LAYOUT_END
 
 LAYOUT(Camera, 0x6C)
@@ -449,7 +508,7 @@ LAYOUT_END
 
 LAYOUT(GraphNodePerspective, 0x24)
     FIELD(0x00, FnGraphNode, fnNode)
-    FIELD(0x1C, f32, fov)
+    FIELD_MOVED(f32, fov, PERSPECTIVE_FOV)
 LAYOUT_END
 
 LAYOUT(GraphNodeLevelOfDetail, 0x18)
@@ -460,8 +519,8 @@ LAYOUT_END
 
 LAYOUT(GraphNodeSwitchCase, 0x20)
     FIELD(0x00, FnGraphNode, fnNode)
-    FIELD16(0x1C, s16, numCases)
-    FIELD16(0x1E, s16, selectedCase)
+    FIELD_MOVED(s16, numCases, SWITCH_CASES)
+    FIELD_MOVED(s16, selectedCase, SWITCH_SELECTED)
 LAYOUT_END
 
 struct CameraConfig { Ptr<Camera> camera; };
@@ -498,12 +557,12 @@ LAYOUT_END
 
 LAYOUT(GraphNodeBackground, 0x20)
     FIELD(0x00, FnGraphNode, fnNode)
-    FIELD(0x1C, s32, background)
+    FIELD_MOVED(s32, background, BACKGROUND_ID)
 LAYOUT_END
 
 LAYOUT(GraphNodeHeldObject, 0x28)
     FIELD(0x00, FnGraphNode, fnNode)
-    FIELD(0x1C, Ptr<Object>, objNode)
+    FIELD_MOVED(Ptr<Object>, objNode, HELD_OBJECT)
 LAYOUT_END
 
 LAYOUT(WarpDest, 8)
@@ -578,14 +637,49 @@ struct GfxPool {
 #define ROM_AT(type, name) ((type *) from_guest(gSymbols[SYM_##name]))
 #define ROM_WORD(type, name) (*ROM_AT(type, name))
 #define ROM_PACKED(type, name) (Packed<type> { gSymbols[SYM_##name] })
-#define ROM_SMALL(type, name) (ROM_PACKED(type, name)[0])
+#define ROM_SMALL(type, name) (Number<type> { SYM_##name })
+
+/** How many bytes a variable has: a hack made from source may have changed it. */
+u32 rom_width_of(Symbol variable, u32 usual);
+
+/** A variable that is a number. */
+template <class T> struct Number {
+    Symbol symbol;
+
+    operator T() const {
+        const u32 at = gSymbols[symbol];
+        switch (rom_width_of(symbol, sizeof(T))) {
+            case 1:
+                return (T) (std::make_signed_t<T>) Packed<s8> { at }[0];
+            case 2:
+                return (T) Packed<s16> { at }[0];
+            default:
+                return (T) Packed<s32> { at }[0];
+        }
+    }
+    const Number &operator=(T value) const {
+        const u32 at = gSymbols[symbol];
+        switch (rom_width_of(symbol, sizeof(T))) {
+            case 1:
+                Packed<s8> { at }[0] = (s8) value;
+                break;
+            case 2:
+                Packed<s16> { at }[0] = (s16) value;
+                break;
+            default:
+                Packed<s32> { at }[0] = (s32) value;
+        }
+        return *this;
+    }
+    const Number &operator=(const Number &other) const { return *this = (T) other; }
+};
 
 #define gMarioState ROM_WORD(Ptr<MarioState>, gMarioState)
 #define gMarioStates ROM_AT(MarioState, gMarioStates)
 #define gMarioObject ROM_WORD(Ptr<Object>, gMarioObject)
 #define gCurrentObject ROM_WORD(Ptr<Object>, gCurrentObject)
 #define gCurrentArea ROM_WORD(Ptr<Area>, gCurrentArea)
-#define gAreaData ROM_AT(Area, gAreaData)
+#define gAreaData (AreaTable {})
 #define gObjectPool ROM_AT(Object, gObjectPool)
 #define gLoadedGraphNodes ROM_WORD(Ptr<Ptr<GraphNode>>, gLoadedGraphNodes)
 #define gCurrLevelNum ROM_SMALL(s16, gCurrLevelNum)
@@ -593,10 +687,10 @@ struct GfxPool {
 #define gCurrActNum ROM_SMALL(s16, gCurrActNum)
 #define gCurrSaveFileNum ROM_SMALL(s16, gCurrSaveFileNum)
 #define gSavedCourseNum ROM_SMALL(s16, gSavedCourseNum)
-#define gTimeStopState ROM_WORD(u32, gTimeStopState)
+#define gTimeStopState ROM_SMALL(u32, gTimeStopState)
 #define gMenuMode ROM_SMALL(s16, gMenuMode)
 #define gDialogID ROM_SMALL(s16, gDialogID)
-#define gDialogVariable ROM_WORD(s32, gDialogVariable)
+#define gDialogVariable ROM_SMALL(s32, gDialogVariable)
 #define gDialogBoxState ROM_SMALL(s8, gDialogBoxState)
 #define gDialogTextPos ROM_SMALL(s16, gDialogTextPos)
 #define gLastDialogPageStrPos ROM_SMALL(s16, gLastDialogPageStrPos)
@@ -605,21 +699,21 @@ struct GfxPool {
 #define gDialogCameraAngleIndex ROM_SMALL(s8, gDialogCameraAngleIndex)
 #define gDialogCourseActNum ROM_SMALL(s8, gDialogCourseActNum)
 #define gRedCoinsCollected ROM_SMALL(s8, gRedCoinsCollected)
-#define gCourseCompleteCoins ROM_WORD(s32, gCourseCompleteCoins)
-#define gCourseDoneMenuTimer ROM_WORD(s32, gCourseDoneMenuTimer)
+#define gCourseCompleteCoins ROM_SMALL(s32, gCourseCompleteCoins)
+#define gCourseDoneMenuTimer ROM_SMALL(s32, gCourseDoneMenuTimer)
 #define gLastCompletedCourseNum ROM_SMALL(u8, gLastCompletedCourseNum)
 #define gLastCompletedStarNum ROM_SMALL(u8, gLastCompletedStarNum)
 #define gHudDisplay ROM_WORD(HudDisplay, gHudDisplay)
 #define gSaveBuffer ROM_WORD(SaveBuffer, gSaveBuffer)
 #define gSaveFileModified ROM_SMALL(u8, gSaveFileModified)
 #define sWarpDest ROM_WORD(WarpDest, sWarpDest)
-#define gGlobalTimer ROM_WORD(u32, gGlobalTimer)
+#define gGlobalTimer ROM_SMALL(u32, gGlobalTimer)
 #define gAreaUpdateCounter ROM_SMALL(u16, gAreaUpdateCounter)
 #define gLakituState ROM_WORD(LakituState, gLakituState)
 #define sStatusFlags ROM_SMALL(s16, sStatusFlags)
 #define gEnvironmentRegions ROM_WORD(Packed<s16>, gEnvironmentRegions)
 #define sSurfacePool ROM_WORD(Ptr<Surface>, sSurfacePool)
-#define gNumStaticSurfaces ROM_WORD(s32, gNumStaticSurfaces)
+#define gNumStaticSurfaces ROM_SMALL(s32, gNumStaticSurfaces)
 #define gCurGraphNodeObject ROM_WORD(Ptr<GraphNodeObject>, gCurGraphNodeObject)
 #define gCurGraphNodeHeldObject ROM_WORD(Ptr<GraphNodeHeldObject>, gCurGraphNodeHeldObject)
 #define gCurGraphNodeCamera ROM_WORD(Ptr<GraphNodeCamera>, gCurGraphNodeCamera)
@@ -627,8 +721,25 @@ struct GfxPool {
 #define gMatStack ROM_AT(Mat4, gMatStack)
 #define gMatStackIndex ROM_SMALL(s16, gMatStackIndex)
 #define gGfxPool ROM_WORD(Ptr<GfxPool>, gGfxPool)
-#define gFindFloorIncludeSurfaceIntangible ROM_SMALL(s16, gFindFloorIncludeSurfaceIntangible)
-#define gCheckingSurfaceCollisionsForCamera ROM_SMALL(s16, gCheckingSurfaceCollisionsForCamera)
+/** Some hacks have both as bits of the same variable. */
+extern bool gHasCollisionFlags;
+template <Symbol SYMBOL, s32 BIT> struct CollisionFlag {
+    operator s16() const {
+        const Number<s16> flags = { SYM_gCheckingSurfaceCollisionsForCamera };
+        return gHasCollisionFlags ? (flags & BIT) != 0 : Number<s16> { SYMBOL };
+    }
+    const CollisionFlag &operator=(s32 on) const {
+        const Number<s16> flags = { SYM_gCheckingSurfaceCollisionsForCamera };
+        if (gHasCollisionFlags) {
+            flags = (s16) (on ? flags | BIT : flags & ~BIT);
+        } else {
+            Number<s16> { SYMBOL } = (s16) on;
+        }
+        return *this;
+    }
+};
+#define gFindFloorIncludeSurfaceIntangible (CollisionFlag<SYM_gFindFloorIncludeSurfaceIntangible, 8> {})
+#define gCheckingSurfaceCollisionsForCamera (CollisionFlag<SYM_gCheckingSurfaceCollisionsForCamera, 4> {})
 #define gMarioCurrentRoom ROM_SMALL(s16, gMarioCurrentRoom)
 #define gDefaultSoundArgs ROM_AT(f32, gDefaultSoundArgs)
 #define gVec3fZero ROM_AT(f32, gVec3fZero)
@@ -644,6 +755,12 @@ struct GfxPool {
 #define seg2_dialog_table ((const void *) (uintptr_t) gSymbols[SYM_seg2_dialog_table])
 #define seg2_course_name_table ((const void *) (uintptr_t) gSymbols[SYM_seg2_course_name_table])
 #define seg2_act_name_table ((const void *) (uintptr_t) gSymbols[SYM_seg2_act_name_table])
+
+/** The areas of the level, which in some hacks are not as big. */
+extern u32 gAreaSize;
+struct AreaTable {
+    Area &operator[](s32 i) const { return *(Area *) from_guest(gSymbols[SYM_gAreaData] + i * gAreaSize); }
+};
 
 struct DoorRooms {
     Packed<s8> operator[](s32 room) const { return { gSymbols[SYM_gDoorAdjacentRooms] + room * 2 }; }
@@ -787,7 +904,8 @@ ROM_FUNCTION(void, obj_mark_for_deletion, (Object *obj), obj)
 /** The game only takes a script from a segment: one of this library is put in later. */
 static inline Object *spawn_object_at_origin(Object *parent, s32 unused, u32 model, const BehaviorScript *script) {
     const BehaviorScript *known = is_literal(script) ? script : (const BehaviorScript *) (uintptr_t) gSymbols[SYM_bhvStaticObject];
-    Object *obj = call_rom<Object *>(SYM_spawn_object_at_origin, parent, unused, model, known);
+    const u32 argument = gScripts != nullptr ? recompiled_get_script((u32) (uintptr_t) known) : (u32) (uintptr_t) known;
+    Object *obj = call_rom<Object *>(SYM_spawn_object_at_origin, parent, unused, model, argument);
     if (known != script) {
         obj->behavior = script;
         obj->curBhvCommand = script;
@@ -815,7 +933,17 @@ ROM_FUNCTION(void, warp_camera, (f32 x, f32 y, f32 z), x, y, z)
 ROM_FUNCTION(void, initiate_warp, (s16 level, s16 area, s16 node, s32 arg), level, area, node, arg)
 ROM_FUNCTION(void, play_transition, (s16 type, s16 time, u8 r, u8 g, u8 b), type, time, r, g, b)
 ROM_FUNCTION(void, disable_warp_checkpoint, ())
-ROM_FUNCTION(void, save_file_do_save, (s32 file), file)
+/** Writing waits for the cartridge. In hacks made from source the game is stopped while it already
+ * waits for the controllers, which answer in the same place: there it is left for later. */
+void rom_save_later(s32 file);
+bool rom_is_recompiled(void);
+static inline void save_file_do_save(s32 file) {
+    if (rom_is_recompiled() && gMachine.callDepth == 0) {
+        rom_save_later(file);
+    } else {
+        call_rom<void>(SYM_save_file_do_save, file);
+    }
+}
 ROM_FUNCTION(u32, save_file_get_star_flags, (s32 file, s32 course), file, course)
 ROM_FUNCTION(s32, save_file_get_course_coin_score, (s32 file, s32 course), file, course)
 ROM_FUNCTION(s32, save_file_get_total_star_count, (s32 file, s32 first, s32 last), file, first, last)
@@ -889,10 +1017,14 @@ template <class V> static inline void mtxf_rotate_zxy_and_translate(Mat4 out, co
 // Drawing, in microcode.cpp
 
 /** A command as the newest microcode of the game's time has it, whichever the ROM uses. */
-Gfx rom_translate(const Gfx *command);
+Gfx rom_translate(const Gfx *&command, u32 &part);
 void rom_read_matrix(const void *address, Mat4 out);
 /** The bytes in the order the console has them; the copy is never freed. */
 const u8 *rom_get_texture(const void *address, u32 size, u64 *hash);
 void rom_forget_textures(void);
+/** To be told of every command, for the palettes of the next one. */
+void rom_watch_palette(const Gfx *command);
+/** Makes a texture that has a palette one that has not. */
+const u8 *rom_unpack_texture(struct SM64MeshMaterial *material, const void *address);
 
 #endif

@@ -121,7 +121,7 @@ func _check_replace_save() -> void:
 	await _tap(JOY_BUTTON_A)
 	await _test.wait(1.5)
 	_test.check(_runtime.get_ui_state().stars == 0, "o jogo novo comeca sem estrelas")
-	_test.check(Main.has_progress(_main.save_dir + "_old"), "e o save de antes fica guardado")
+	_test.check(Main.has_progress(Roms.get_save_dir(_main.save_dir) + "_old"), "e o save de antes fica guardado")
 	_main.quit_to_menu()
 	await _test.wait(0.3)
 
