@@ -57,6 +57,9 @@ void headless_place_camera(struct GraphNodeCamera *node);
 /** Texture speed of a moving texture, in 1/1024 of its width per tick. Defined in moving_texture.c. */
 s32 headless_moving_texture_speed(u32 id, GraphNodeFunc func);
 
+/** Before a sound is played. Returns true if it is a voice that is not to be heard. */
+s32 headless_replace_voice(s32 soundBits);
+
 /** Defined in star_select.c. */
 void headless_get_star_select(s32 *visible, s32 *selected);
 

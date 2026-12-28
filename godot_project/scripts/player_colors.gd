@@ -19,7 +19,6 @@ static var MODELS: Array[String] = [
 ]
 
 ## Trajes que valem para qualquer cor: o do easter egg e o do bone de metal.
-static var RETRO_MODEL := GameFiles.model("mario_64")
 static var METAL_MODEL := GameFiles.model("mario_metal")
 
 

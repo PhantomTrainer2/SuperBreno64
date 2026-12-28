@@ -113,6 +113,7 @@ Personagens
             inimigos engolidos viram moedas. Ele não captura
   O Cappy, a Tiara e a língua são da movimentação moderna. A língua e o Cappy agarram os chefes
   que o Mario agarraria (King Bob-omb e Bowser, pelo rabo); nos outros, batem como na parede.
+  Cada um tem a própria voz: a da Peach sai da sua ROM, e as do Luigi e do Yoshi, do seu RomFS.
 
 O Modo Speedrun pergunta a movimentação e a câmera antes de começar, e elas não mudam mais até
 o fim.
@@ -155,7 +156,8 @@ Mapas extras: no esconde-esconde e no Prop Hunt, o caçador também pode escolhe
 Castelo (os quadros são só quadros, e todas as portas de dentro abrem) e o Jardim do Castelo (com
 a porta trancada). Ninguém sai deles até a partida acabar.
 
-No co-op, o Cappy de um faz o outro pular (a língua do Yoshi, não). Nos outros modos ele atravessa os jogadores.
+No co-op, o Cappy de um faz o outro pular, e a língua do Yoshi também. Nos outros modos eles
+atravessam os jogadores.
 
 Na mesma casa não é preciso VPN: use o IP da rede local que aparece no lobby.
 

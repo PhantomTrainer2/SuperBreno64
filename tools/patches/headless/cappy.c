@@ -448,6 +448,9 @@ bool cappy_throw(struct MarioState *m, s32 kind) {
     }
     memset(&sCap, 0, sizeof(sCap));
     enter(SM64_CAP_FLYING);
+    if (characters_has_tongue()) {
+        characters_say(SM64_VOICE_TONGUE);
+    }
     sCap.kind = kind;
     sCap.yaw = sCap.spinAngle = m->faceAngle[1];
     vec3f_copy(sCap.pos, (f32 *) m->pos);
@@ -678,7 +681,10 @@ void cappy_update(void) {
     }
     sCap.airTicks++;
     if (characters_has_tongue()) {
-        update_tongue(m); // Friends are not on the menu
+        update_tongue(m);
+        if (!cappy_is_home()) {
+            touch_rivals(); // Friends are not on the menu: they bounce, as on Cappy
+        }
         return;
     }
     switch (sCap.state) {

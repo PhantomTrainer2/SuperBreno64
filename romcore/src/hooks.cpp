@@ -749,12 +749,19 @@ void headless_get_star_select(s32 *visible, s32 *selected) {
     *selected = ROM_SMALL(s8, sSelectedActIndex);
 }
 
+static void on_play_sound(void) {
+    if (headless_replace_voice((s32) ARGUMENT(0))) {
+        machine_return(0);
+    }
+}
+
 void rom_install_hooks(void) {
     static const struct {
         Symbol symbol;
         void (*function)(void);
     } hooks[] = {
         { SYM_game_loop, on_game_loop },
+        { SYM_play_sound, on_play_sound },
         { SYM_level_cmd_call, on_level_call },
         { SYM_level_cmd_call_loop, on_level_call },
         { SYM_level_cmd_exit_and_execute, on_level_exit_and_execute },

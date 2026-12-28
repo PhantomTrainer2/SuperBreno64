@@ -153,6 +153,32 @@ index 972c9ad..8e36a7d 100644
  };
  
  static const LevelScript script_L5[] = {
+diff --git a/src/audio/external.c b/src/audio/external.c
+index d8a26b3..caefec9 100644
+--- a/src/audio/external.c
++++ b/src/audio/external.c
+@@ -13,6 +13,9 @@
+ #include "seq_ids.h"
+ #include "dialog_ids.h"
+ #include "level_table.h"
++#ifdef HEADLESS_DLL
++#include "pc/headless/headless_hooks.h"
++#endif
+ 
+ #ifdef VERSION_EU
+ #define EU_FLOAT(x) x ## f
+@@ -782,6 +785,11 @@ void create_next_audio_buffer(s16 *samples, u32 num_samples) {
+ #endif
+ 
+ void play_sound(s32 soundBits, f32 *pos) {
++#ifdef HEADLESS_DLL
++    if (headless_replace_voice(soundBits)) {
++        return;
++    }
++#endif
+     sSoundRequests[sSoundRequestCount].soundBits = soundBits;
+     sSoundRequests[sSoundRequestCount].position = pos;
+     sSoundRequestCount++;
 diff --git a/src/engine/behavior_script.c b/src/engine/behavior_script.c
 index f61f2bf..50c3df5 100644
 --- a/src/engine/behavior_script.c

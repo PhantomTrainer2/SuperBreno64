@@ -30,6 +30,9 @@ class Counter extends HBoxContainer:
 		_label = UiStyle.label("", font_size)
 		add_child(_label)
 
+	func show_icon(texture: Texture2D) -> void:
+		(get_child(0) as TextureRect).texture = texture
+
 	func show_value(value: int) -> void:
 		if value == _value:
 			return
@@ -52,7 +55,7 @@ var _fade := ColorRect.new()
 var _play := Control.new()
 var _coins := Counter.new(UiStyle.COIN, 62, 50, "%03d")
 var _stars := Counter.new(UiStyle.STAR, 62, 42, "× %d")
-var _lives := Counter.new(UiStyle.CAP, 58, 42, "× %d")
+var _lives := Counter.new(UiStyle.CAP, 72, 42, "× %d")
 var _red_coins := Counter.new(UiStyle.RED_COIN, 48, 36, "%d / 8")
 var _keys := Counter.new(UiStyle.KEY, 48, 36, "× %d")
 var _power := PowerMeter.new()
@@ -73,6 +76,7 @@ var _versus := VersusHud.new()
 var _debug := UiStyle.label("", 18)
 var _debug_panel := UiStyle.panel(Color(0, 0, 0, 0.6), 8, 16, 14)
 var _mario := {}
+var _hero_key := []
 var _info := {}
 var _place := Vector2i.ZERO
 
@@ -179,6 +183,18 @@ func black_out() -> void:
 func show_message(text: String) -> void:
 	_notice.text = text
 	_notice_panel.visible = text != ""
+
+
+## O rosto de quem se joga, no traje de agora, ao lado das vidas.
+func show_hero(view: MarioView) -> void:
+	var key := HeadIcon.get_key(view)
+	if key == _hero_key or not view.is_plain():
+		return
+	_hero_key = key
+	if HeadIcon.find(key) == null:
+		await HeadIcon.draw(view, self)
+	if key == _hero_key:
+		_lives.show_icon(HeadIcon.find(key))
 
 
 func tick(runtime: SM64Runtime, session: Session, versus: Versus) -> void:

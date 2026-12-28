@@ -29,7 +29,7 @@ func _check_konami() -> void:
 	_test.check(not _main.mario.retro, "falta um passo: nada acontece")
 	for key in KEYS:
 		await _tap(key)
-	_test.check(_main.mario.retro and _main.mario._outfit[0] == PlayerColors.RETRO_MODEL, "Konami code veste o Mario 64")
+	_test.check(_main.mario.retro and _main.mario._outfit[0] == Heroes.get_classic(Heroes.MARIO), "Konami code veste o Mario 64")
 	await _test.wait(1.0)
 	await _shoot("retro")
 	var state := PlayerState.decode(PlayerState.encode(PlayerState.read(_runtime, {}), _runtime, 1, _main.mario.retro))

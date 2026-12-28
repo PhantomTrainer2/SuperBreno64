@@ -806,7 +806,11 @@ void cpu_run_until_paused(uint32_t untilField) {
 static void run_to_return(uint32_t address) {
     for (uint32_t n = 0; M.pc != CALL_RETURN && !M.failed; n++) {
         if (n == MAX_CALL) {
-            machine_fail("A funcao 0x%08X da ROM nao terminou: parou em 0x%08X.", address, M.pc);
+            if (M.faultCode != 0) { // It is on its own crash screen, waiting for somebody to turn it off
+                machine_fail("A propria ROM travou, como travaria em um Nintendo 64 (erro %u em 0x%08X).", M.faultCode, M.faultPc);
+            } else {
+                machine_fail("A funcao 0x%08X da ROM nao terminou: parou em 0x%08X.", address, M.pc);
+            }
         }
         step();
     }

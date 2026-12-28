@@ -1,6 +1,8 @@
 // What Luigi, Peach and Yoshi do that Mario does not, in the air: Luigi jumps higher and comes
 // down slowly, Peach floats and Yoshi flutters. Mario never gets here.
 
+#include <string.h>
+
 #include "characters.h"
 
 #include "audio/external.h"
@@ -10,13 +12,20 @@
 #include "game/level_update.h"
 #include "game/mario.h"
 #include "game/object_list_processor.h"
+#include "headless_hooks.h"
 
-#define LUIGI_JUMP 1.06f
+#define LUIGI_JUMP 1.04f
+#define LUIGI_HIGH_JUMP 1.06f
 #define LUIGI_LIFT 0.6f // out of a gravity of 4
 #define LUIGI_FASTEST_FALL -60.0f
 // The modern jumps hold on to their first speed, where the gravity makes no difference
 #define LUIGI_MODERN_JUMP 1.12f
+#define LUIGI_MODERN_LOW_JUMP 1.08f
 #define LUIGI_MODERN_GRAVITY 0.8f
+// From the top of a jump on, he hangs in the air. The high flips are slow enough already
+#define LUIGI_HANG_SPEED 14.0f
+#define LUIGI_HANG_LIFT 2.0f
+#define LUIGI_HANG_GRAVITY 2.0f
 
 #define FLOAT_TICKS 45
 #define FLOAT_BRAKE 12.0f // how fast a fall stops
@@ -26,7 +35,17 @@
 #define FLUTTER_START_SPEED -14.0f
 #define FLUTTER_ACCEL 1.25f
 
+#define VOICE_BANK 2
+// What Peach says in the scenes, among the voices of Mario
+#define PEACH_LETTER 0x28
+#define PEACH_FIRST 0x38
+#define PEACH_LAST 0x3F
+#define MAX_VOICES 4
+
 static s32 sCharacter = SM64_CHARACTER_MARIO;
+static bool sOwnVoice;
+static u32 sVoices[MAX_VOICES]; // not taken yet
+static s32 sVoiceCount;
 static s32 sAbility = SM64_ABILITY_NONE;
 static s32 sTimer;
 static bool sUsed; // once per jump
@@ -43,6 +62,41 @@ int32_t sm64_bridge_set_character(int32_t character) {
         }
     }
     return SM64_BRIDGE_OK;
+}
+
+int32_t sm64_bridge_set_own_voice(int32_t own) {
+    sOwnVoice = own != 0;
+    if (!sOwnVoice) {
+        sVoiceCount = 0;
+    }
+    return SM64_BRIDGE_OK;
+}
+
+uint32_t sm64_bridge_take_voice(void) {
+    if (sVoiceCount == 0) {
+        return 0;
+    }
+    const u32 voice = sVoices[0];
+    sVoiceCount--;
+    memmove(sVoices, sVoices + 1, sVoiceCount * sizeof(sVoices[0]));
+    return voice;
+}
+
+void characters_say(u32 voice) {
+    if (sOwnVoice && sVoiceCount < MAX_VOICES) {
+        sVoices[sVoiceCount++] = voice;
+    }
+}
+
+s32 headless_replace_voice(s32 soundBits) {
+    const u32 bits = (u32) soundBits;
+    const u32 id = (bits & SOUNDARGS_MASK_SOUNDID) >> SOUNDARGS_SHIFT_SOUNDID;
+    if (!sOwnVoice || (bits & SOUNDARGS_MASK_BANK) >> SOUNDARGS_SHIFT_BANK != VOICE_BANK || id == PEACH_LETTER
+        || (id >= PEACH_FIRST && id <= PEACH_LAST)) {
+        return false;
+    }
+    characters_say(bits);
+    return true;
 }
 
 void characters_reset(void) {
@@ -104,9 +158,15 @@ void characters_before_actions(struct MarioState *m) {
     }
 }
 
+static bool is_high_flip(u32 action) {
+    return action == ACT_SIDE_FLIP || action == ACT_BACKFLIP;
+}
+
 void characters_start_action(struct MarioState *m, u32 action) {
     if (sCharacter == SM64_CHARACTER_LUIGI && is_jump(action) && m->vel[1] > 0.0f) {
-        m->vel[1] *= modern_moves_enabled() ? LUIGI_MODERN_JUMP : LUIGI_JUMP;
+        const f32 modern = is_high_flip(action) ? LUIGI_MODERN_JUMP : LUIGI_MODERN_LOW_JUMP;
+        const f32 classic = is_high_flip(action) ? LUIGI_HIGH_JUMP : LUIGI_JUMP;
+        m->vel[1] *= modern_moves_enabled() ? modern : classic;
     }
 }
 
@@ -119,6 +179,9 @@ static void hover(struct MarioState *m) {
     if (sAbility == SM64_ABILITY_NONE) {
         sAbility = peach ? SM64_ABILITY_FLOAT : SM64_ABILITY_FLUTTER;
         sTimer = 0;
+        if (!peach) {
+            characters_say(SM64_VOICE_FLUTTER);
+        }
     }
     if (peach) {
         m->vel[1] = approach(m->vel[1], sins(sTimer * 0x0B60), FLOAT_BRAKE);
@@ -143,8 +206,13 @@ bool characters_apply_gravity(struct MarioState *m, f32 gravity, f32 maxFallSpee
         return false;
     }
     if (sCharacter == SM64_CHARACTER_LUIGI) {
+        const bool hanging = m->vel[1] < LUIGI_HANG_SPEED && !is_high_flip(m->action);
         if (maxFallSpeed != 0.0f) {
-            m->vel[1] = MAX(m->vel[1] - gravity * LUIGI_MODERN_GRAVITY, -maxFallSpeed * LUIGI_MODERN_GRAVITY);
+            gravity *= LUIGI_MODERN_GRAVITY;
+            if (hanging) {
+                gravity = MIN(gravity, LUIGI_HANG_GRAVITY);
+            }
+            m->vel[1] = MAX(m->vel[1] - gravity, -maxFallSpeed * LUIGI_MODERN_GRAVITY);
             return true;
         }
         // The game's own comes next, whatever it is: a hack may have changed it. Letting go of A
@@ -152,7 +220,8 @@ bool characters_apply_gravity(struct MarioState *m, f32 gravity, f32 maxFallSpee
         const bool cut = !holding && m->vel[1] > 20.0f && (m->action & ACT_FLAG_CONTROL_JUMP_HEIGHT);
         const bool gliding = (m->flags & MARIO_WING_CAP) && m->vel[1] < 0.0f && holding;
         if (!cut && !gliding) {
-            m->vel[1] = MAX(m->vel[1] + (m->action == ACT_LONG_JUMP ? 0.5f : 1.0f) * LUIGI_LIFT, LUIGI_FASTEST_FALL);
+            const f32 lift = m->action == ACT_LONG_JUMP ? 0.5f * LUIGI_LIFT : hanging ? LUIGI_HANG_LIFT : LUIGI_LIFT;
+            m->vel[1] = MAX(m->vel[1] + lift, LUIGI_FASTEST_FALL);
         }
         return false;
     }

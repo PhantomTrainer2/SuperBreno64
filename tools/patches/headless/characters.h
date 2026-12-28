@@ -20,6 +20,9 @@ void characters_start_action(struct MarioState *m, u32 action);
  *  Returns whether it was applied here already. */
 bool characters_apply_gravity(struct MarioState *m, f32 gravity, f32 maxFallSpeed);
 
+/** One of the things only Yoshi says. */
+void characters_say(u32 voice);
+
 // tongue.c
 
 void tongue_reset(void);

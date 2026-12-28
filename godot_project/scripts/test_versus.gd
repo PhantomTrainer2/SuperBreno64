@@ -655,7 +655,9 @@ func _run_cap() -> void:
 	_main.input_override = _get_input
 	# Em roda, ao alcance do Cappy uns dos outros
 	var place := Vector2.from_angle(_slot * TAU / _count) * 1.9
-	runtime.place_mario(Vector3(-13.3 + place.x, 3.0, 39.0 + place.y))
+	# O jardim de uma hackrom e outro: la, em volta de onde ela comeca
+	var center: Vector3 = Vector3(-13.3, 3.0, 39.0) if _test.get_option("rom", "") == "" else runtime.get_mario().position + Vector3(0, 0.5, 0)
+	runtime.place_mario(center + Vector3(place.x, 0, place.y))
 	await _test.wait(1.5)
 	await _barrier("lugares")
 	for thrower in _count:

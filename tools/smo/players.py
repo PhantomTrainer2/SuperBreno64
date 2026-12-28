@@ -29,7 +29,8 @@ LUIGI = {
         "Luigi", Body=["Body__BodyMT"], Eyeball=["Body__EyeMT"], Face=["Body__FaceMT", "JoeNormal__FaceMT"],
         Mustache=["Body__FaceHareMT", "EyeBrow00__FaceHareMT"], Cap=["Cap__CapMT"], Hair=["HairCapOff__HareMT"],
         HairNoCap=["HairOn__HareMT"], Pupil=["EyePupil__EyePupilLeftMT", "EyePupil__EyePupilRightMT"],
-        Eyelid=["Eyelid02__EyelidMT"], EyelidClosed=["Eyelid03__EyelidMT"], Hands=["HandL00__HandMT", "HandR00__HandMT"])],
+        # Aberto, o olho dele nao usa palpebra: 00 a 02 sao fechada, quase e meio aberta, e 03, a do sorriso
+        EyelidClosed=["Eyelid00__EyelidMT"], Hands=["HandL00__HandMT", "HandR00__HandMT"])],
     "materials": {
         "Body": {"albedo": "LuigiBody_alb", "roughness": "LuigiBody_rgh", "metal": "LuigiBody_mtl", "normal": "LuigiBody_nrm"},
         "Cap": {"albedo": "LuigiCap_alb", "roughness": "LuigiCap_rgh", "normal": "LuigiCap_nrm", "refine": 4},
@@ -41,7 +42,6 @@ LUIGI = {
         "Eyeball": {"albedo": "LuigiEyeBall_alb", "roughness": "LuigiEyeBall_rgh", "emission": "LuigiEyeBall_emm", **EYE},
         "Pupil": {"albedo": "LuigiEyePupil_alb", "roughness": "LuigiEyePupil_rgh", "normal": "LuigiEyePupil_Left_nrm",
                   "emission": "LuigiEyePupil_emm", "alpha_mask": True, **EYE},
-        "Eyelid": {"albedo": "LuigiEyelid_alb", "roughness": "LuigiEyelid_rgh"},
         "EyelidClosed": {"albedo": "LuigiEyelid_alb", "roughness": "LuigiEyelid_rgh"},
         "Hands": {"albedo": "MarioHand_alb", "roughness": "MarioHand_rgh", "normal": "MarioHand_nrm", **GLOVE_LOOK},
     },
@@ -71,6 +71,7 @@ PEACH = {
     },
     **moves(skirt={"Skirt1": 0.2, "Skirt2": 0.5, "Skirt3": 0.8, "Skirt4": 0.9, "Skirt5": 1.0, "Skirt6": 1.0,
                    "LoinsL1": 0.8, "LoinsL2": 0.8, "LoinsR1": 0.8, "LoinsR2": 0.8},
+            strides=("Run", "DashFast", "FireRun"),
             loose={"Skirt4": 0.6, "Skirt5": 0.5, "Skirt6": 0.45, "Loins": 0.55, "Hair": 0.45, "Pony": 0.5, "Hane": 0.6, "Earring": 0.4}),
 }
 SKIN = {"albedo": "YohsiBody_alb", "roughness": "YohsiBody_rgh", "normal": "YohsiBody_nrm"}
@@ -117,8 +118,19 @@ def yoshi(hue, saturation, value):
     return dyed(YOSHI, ("Body", "Hands", "Eyelid", "EyelidClosed"), YohsiBody_alb=[(120, 45, hue, saturation, value)])
 
 
+def classic(kind, character, *groups):
+    """O traje do Mario 64 de cada um; ver classics.py. O corpo do Odyssey so ensina a saia a se mexer."""
+    part = {key: value for key, value in character["parts"][0].items() if key != "anims"}
+    part["shapes"] = {shape: group for shape, group in part["shapes"].items() if group == "Body"}
+    return {"classic": kind, "parts": [part], "anims": [], "skinned": True,
+            "materials": {group: {"albedo": f"{kind}_{group}", "roughness": 0.6} for group in groups}}
+
+
 DENIM = (220, 45)
 PLAYERS = {
+    "luigi_64": {**classic("luigi", LUIGI), "materials": OTHERS["mario_64"]["materials"]},
+    "peach_64": classic("peach", PEACH, "Body", "Cap", "Eyelid", "EyelidClosed"),
+    "yoshi_64": classic("yoshi", YOSHI, "Body", "Eyelid", "EyelidClosed"),
     "luigi": LUIGI, "peach_player": PEACH, "yoshi_player": YOSHI,
     "luigi_red": luigi(358, 1.05, 1.2),
     "luigi_yellow": luigi(48, 1.0, 1.55, [(*DENIM, 268, 0.75, 1.1)]),

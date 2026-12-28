@@ -305,6 +305,7 @@ void tongue_swallow(struct MarioState *m) {
         meal = sMeals[i].obj == NULL ? &sMeals[i] : NULL;
     }
     play_sound(SOUND_ACTION_PAT_BACK, m->marioObj->header.gfx.cameraToObject);
+    characters_say(SM64_VOICE_SWALLOW);
     if (meal == NULL) {
         vanish(obj, sMenu[dish].coins);
         return;
@@ -315,6 +316,7 @@ void tongue_swallow(struct MarioState *m) {
     vec3f_copy(meal->pos, sBite.pos);
     obj->header.gfx.node.flags |= GRAPH_RENDER_INVISIBLE;
     start_digesting(obj, dish);
+    obj->oIntangibleTimer = -1;
 }
 
 static void digest(struct Meal *meal) {
@@ -326,6 +328,7 @@ static void digest(struct Meal *meal) {
         return;
     }
     meal->timer++;
+    obj->oIntangibleTimer = -1; // From inside, it hurts nobody, whatever it does next
     if (recipe == RECIPE_SQUISH || recipe == RECIPE_KOOPA) {
         if (obj->oAction >= KNOCKED_AWAY && obj->oTimer < 16) { // Flat already
             set_action(obj, SQUISHED, 30);
@@ -340,6 +343,7 @@ static void digest(struct Meal *meal) {
     if (is_rooted(obj, meal->dish)) {
         put_at(obj, meal->pos);
         obj->header.gfx.node.flags &= ~GRAPH_RENDER_INVISIBLE;
+        obj->oIntangibleTimer = 0;
     } else if (!is_dying(obj, meal->dish)) {
         vanish(obj, sMenu[meal->dish].coins);
     }

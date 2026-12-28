@@ -41,6 +41,7 @@ var controls := Controls.new()
 var rumble := Rumble.new()
 var konami := KonamiCode.new()
 var free_camera := FreeCamera.new()
+var voice := HeroVoice.new()
 ## Substitui os controles em testes: func(runtime) -> { stick: Vector2, buttons: int }
 var input_override := Callable()
 var save_dir := SAVE_DIR
@@ -78,6 +79,7 @@ func _ready() -> void:
 	versus.notice.connect(func(text: String) -> void: hud.toast(text))
 	versus.whistled.connect(_on_whistled)
 	add_child(MenuSounds.new())
+	add_child(voice)
 	menu.setup(session, versus)
 	menu.solo_chosen.connect(play_solo)
 	menu.has_save = func() -> bool: return has_progress(Roms.get_save_dir(save_dir))
@@ -216,7 +218,9 @@ func start_core(directory := "") -> void:
 		set_meta(&"save_dir", directory)
 	directory = get_meta(&"save_dir", _get_save_dir())
 	menu.close()
-	_load_costumes([PlayerColors.RETRO_MODEL, PlayerColors.METAL_MODEL])
+	_load_costumes([PlayerColors.METAL_MODEL])
+	for hero in Heroes.CLASSICS.size():
+		_load_costumes([Heroes.get_classic(hero)])
 	DirAccess.make_dir_recursive_absolute(directory)
 	if _speedrun:
 		_erase_save(directory)
@@ -252,6 +256,7 @@ func quit_to_menu(message := "") -> void:
 
 
 func _stop_game() -> void:
+	voice.stop()
 	_in_match = false
 	_speedrun = false
 	free_camera.stop()
@@ -304,7 +309,7 @@ func _input(event: InputEvent) -> void:
 	elif not hud.in_menu:
 		if konami.handle_event(event):
 			mario.retro = not mario.retro
-			hud.toast("★ Traje do Mario 64!" if mario.retro else "De volta ao traje de antes.", UiStyle.GOLD)
+			hud.toast("★ %s de Mario 64!" % Heroes.NAMES[mario.hero] if mario.retro else "De volta ao traje de antes.", UiStyle.GOLD)
 
 
 ## O core fecha a propria pausa, com o Start.
@@ -383,6 +388,7 @@ func _physics_process(_delta: float) -> void:
 	runtime.set_camera(Settings.uses_modern_camera(), look, recenter)
 	runtime.set_movement(Settings.uses_modern_movement())
 	runtime.set_character(mario.hero)
+	voice.before_tick(runtime, mario.hero)
 	var filtered := versus.filter_input(runtime, stick, buttons, extra, transforming)
 	if not runtime.is_running():
 		return # O resultado foi fechado: todos voltaram ao lobby
@@ -400,6 +406,7 @@ func _physics_process(_delta: float) -> void:
 		return
 	versus.after_tick(runtime)
 	audio.tick(runtime)
+	voice.after_tick(runtime, mario.hero)
 	level.tick(runtime)
 	var shape := runtime.get_capture()
 	if shape:
@@ -422,6 +429,7 @@ func _physics_process(_delta: float) -> void:
 	remotes.names_hidden = versus.is_playing() and versus.is_seeker()
 	var was_modal := hud.pause.is_modal()
 	hud.tick(runtime, session, versus)
+	hud.show_hero(mario)
 	controls.in_menu = hud.in_menu
 	controls.first_person = runtime.is_first_person() and not free_camera.active
 	if was_modal and not hud.pause.is_modal():

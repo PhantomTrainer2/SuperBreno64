@@ -25,12 +25,12 @@ func _ready() -> void:
 
 
 ## hero: indice em Heroes
-func dress(hero: int) -> void:
+func dress(hero: int, classic := false) -> void:
 	if _eyes != null:
 		_eyes.free()
 		_eyes = null
 	hide()
-	var look := Heroes.CAPS[hero]
+	var look := Heroes.get_cap(hero, classic)
 	if look.is_empty():
 		return
 	_cap.position = -look.base

@@ -76,7 +76,7 @@ func _take_cap(flag: int) -> void:
 	_main.mario.retro = not metal
 	var is_mario := _main.mario.hero == Heroes.MARIO
 	var own := Heroes.get_outfit(_main.mario.hero, PlayerColors.YELLOW)
-	var normal := own if metal or not is_mario else PlayerColors.RETRO_MODEL
+	var normal := own if metal else Heroes.get_classic(_main.mario.hero)
 	var level: int = int(_test.get_option("metal" if metal else "vanish", "17" if metal else "4"))
 	_main.input_override = _test.pilot.get_input
 	_runtime.warp(level, 1, 10)
@@ -110,7 +110,7 @@ func _take_cap(flag: int) -> void:
 		return
 	await _test.wait(0.5)
 	_test.check(_test.get_worst_frame() < 50.0, "sem travar (pior quadro %.1f ms)" % _test.get_worst_frame())
-	_test.check(_main.mario._outfit[0] == (own if not is_mario else PlayerColors.METAL_MODEL if metal else "") and _main.mario._outfit[2] != metal, "vestiu")
+	_test.check(_main.mario._outfit[0] == (normal if not is_mario else PlayerColors.METAL_MODEL if metal else "") and _main.mario._outfit[2] != metal, "vestiu")
 	await _test.wait(2.5)
 	await _photograph(what)
 	var seconds := 0.0

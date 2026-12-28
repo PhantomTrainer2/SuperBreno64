@@ -36,6 +36,7 @@ const CARRY_BONES: Array[String] = ["Shoulder", "Arm", "Hand", "Spine2"]
 const BLINK_SECONDS := 0.1
 ## A boca do Yoshi na pose de descanso
 const MOUTH := Vector3(0, 1.08, 0.16)
+const CLASSIC_MOUTH := Vector3(0, 1.36, 0.42)
 
 var model: Node3D
 ## Indice em Heroes; pode mudar a qualquer momento.
@@ -51,7 +52,7 @@ var costume := PlayerColors.RED:
 		if value != costume:
 			costume = value
 			_update_outfit()
-## O traje de Mario 64 do Odyssey, no lugar da cor. So o Mario tem.
+## A versao de Mario 64 do personagem, no lugar da cor.
 var retro := false:
 	set(value):
 		if value != retro:
@@ -60,6 +61,8 @@ var retro := false:
 
 var _shadow := BlobShadow.new()
 var _wings: CapWings
+## Vestido como no Mario 64
+var _classic := false
 var _cappy := CappyView.new()
 var _tongue := TongueView.new()
 var _skeleton: Skeleton3D
@@ -133,9 +136,8 @@ func _build_model() -> void:
 		CharacterMaterials.prepare(mesh)
 	_player = model.find_children("*", "AnimationPlayer")[0]
 	_skeleton = model.find_children("*", "Skeleton3D")[0]
-	_wings = CapWings.new()
-	_wings.attach(_skeleton, Heroes.WINGS[hero])
-	_cappy.dress(hero)
+	_wings = null
+	_fit(false)
 	AnimationBase.apply(_player, &"Wait")
 	for clip in MarioAnimations.STARTS:
 		AnimationBase.trim(_player, clip, MarioAnimations.STARTS[clip])
@@ -258,7 +260,7 @@ func animate(delta: float, cap := {}) -> void:
 ## A boca do Yoshi, onde a lingua comeca
 func _get_mouth() -> Vector3:
 	var bone := _skeleton.find_bone(&"Mouth")
-	var place := _skeleton.get_bone_global_rest(bone).affine_inverse() * MOUTH
+	var place := _skeleton.get_bone_global_rest(bone).affine_inverse() * (CLASSIC_MOUTH if _classic else MOUTH)
 	return _skeleton.global_transform * _skeleton.get_bone_global_pose(bone) * place
 
 
@@ -393,8 +395,8 @@ func _update_move(speed: float) -> void:
 # Aparencia
 
 ## Os bones de metal e invisivel vencem a cor e o traje de Mario 64, que voltam quando
-## o efeito acaba. O Mario invisivel e o original, sem o bone, como no Odyssey. Os outros
-## nao tem outros trajes: so o material muda.
+## o efeito acaba. O Mario invisivel e o original, sem o bone, como no Odyssey. Nos outros,
+## so o material muda.
 func _update_outfit() -> void:
 	if model == null:
 		return
@@ -402,19 +404,33 @@ func _update_outfit() -> void:
 	var vanish := _flags & FLAG_VANISH_CAP != 0
 	var path := Heroes.get_outfit(hero, costume)
 	if hero == Heroes.MARIO:
-		var special := PlayerColors.METAL_MODEL if metal else "" if vanish else PlayerColors.RETRO_MODEL if retro else path
+		var special := PlayerColors.METAL_MODEL if metal else "" if vanish else Heroes.get_classic(hero) if retro else path
 		if special == "" or ResourceLoader.exists(special):
 			path = special
+	elif retro and ResourceLoader.exists(Heroes.get_classic(hero)):
+		path = Heroes.get_classic(hero)
 	var wanted := [path, metal, vanish]
 	if wanted == _outfit:
 		return
 	_outfit = wanted
 	_wear(path)
+	if _classic != (path == Heroes.get_classic(hero)):
+		_fit(not _classic)
 	_update_materials()
 	for mesh: MeshInstance3D in _meshes.values():
 		CharacterMaterials.fade_near(mesh.mesh)
 	_update_cap()
 	_update_eyes(false)
+
+
+## O bone e as asas ficam em outro lugar no traje do Mario 64.
+func _fit(classic: bool) -> void:
+	if _wings != null:
+		_wings.free()
+	_wings = CapWings.new()
+	_wings.attach(_skeleton, Heroes.get_wings(hero, classic))
+	_cappy.dress(hero, classic)
+	_classic = classic
 
 
 func _update_materials() -> void:
@@ -425,6 +441,20 @@ func _update_materials() -> void:
 				else CharacterMaterials.get_vanish(mesh.mesh) if see_through else null
 		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if see_through else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		_show_solid(mesh)
+
+
+## Se o personagem esta com a propria aparencia, sem o efeito de um bone.
+func is_plain() -> bool:
+	return model != null and _flags & (FLAG_METAL_CAP | FLAG_VANISH_CAP) == 0 and not _outfit.is_empty()
+
+
+## As pecas que o traje de agora tem.
+func get_parts() -> Array[MeshInstance3D]:
+	var parts: Array[MeshInstance3D] = []
+	for part in _meshes:
+		if part not in _absent:
+			parts.append(_meshes[part])
+	return parts
 
 
 func _show_solid(mesh: MeshInstance3D) -> void:
@@ -441,6 +471,8 @@ func _wear(path: String) -> void:
 		else:
 			_dress(part, _original_parts[part][0], _original_parts[part][1])
 	_original_parts.clear()
+	for part in _absent:
+		_meshes[part].visible = true
 	_absent.clear()
 	if path == "":
 		return
@@ -452,9 +484,11 @@ func _wear(path: String) -> void:
 			_meshes[part].mesh = CharacterMaterials.get_recolored(_meshes[part], PlayerColors.COLORS[costume])
 		return
 	var scene := (load(path) as PackedScene).instantiate()
-	if path in [PlayerColors.METAL_MODEL, PlayerColors.RETRO_MODEL]:
+	if path == PlayerColors.METAL_MODEL or path == Heroes.get_classic(hero):
 		# Um corpo inteiro: o que ele nao tem, como o bigode, nao aparece
 		_absent.assign(_meshes.keys().filter(func(part: StringName) -> bool: return scene.find_child(part) == null))
+		for part in _absent:
+			_meshes[part].visible = false
 	for mesh: MeshInstance3D in scene.find_children("*", "MeshInstance3D"):
 		if mesh.name in _meshes:
 			_original_parts[mesh.name] = [_meshes[mesh.name].mesh, _meshes[mesh.name].skin]
@@ -491,7 +525,7 @@ func _update_cap() -> void:
 	var on_head := _flags & FLAG_CAP_ON_HEAD != 0 and _cap.is_empty()
 	var bare := not on_head or _flags & FLAG_VANISH_CAP != 0
 	# A Peach so troca a coroa pela Tiara onde ela serve de Cappy
-	var crowned := hero == Heroes.PEACH and not _modern
+	var crowned := hero == Heroes.PEACH and not _modern and not retro
 	_show(&"Cap", not bare and not crowned)
 	_show(&"Crown", not bare and crowned)
 	_show(&"CrownGem", not bare and crowned)

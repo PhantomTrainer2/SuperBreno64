@@ -19,7 +19,7 @@ const FULL_VOLUME := 127.0
 ## Devolve nome -> AudioStreamWAV: os ja guardados em output ou, na falta deles, os do RomFS.
 ## Vazio se algum nao pode ser lido.
 static func load_or_read(romfs: String, output: String) -> Dictionary[String, AudioStreamWAV]:
-	var sounds := _load(output)
+	var sounds := _load(output, [MUSIC] + EFFECTS)
 	if not sounds.is_empty() or romfs == "":
 		return sounds
 	for folder: String in [romfs, romfs.path_join("romfs")]:
@@ -29,19 +29,37 @@ static func load_or_read(romfs: String, output: String) -> Dictionary[String, Au
 			break
 	if sounds.is_empty():
 		return sounds
+	save(sounds, output)
+	return sounds
+
+
+## O mesmo para outros efeitos, como as vozes, que podem faltar em alguns RomFS.
+static func load_or_read_effects(romfs: String, output: String, names: Array[String]) -> Dictionary[String, AudioStreamWAV]:
+	var sounds := _load(output, names)
+	if not sounds.is_empty() or romfs == "":
+		return sounds
+	for folder: String in [romfs, romfs.path_join("romfs")]:
+		if DirAccess.dir_exists_absolute(folder.path_join("SoundData")):
+			sounds = _read_effects(folder.path_join("SoundData"), names)
+			break
+	if not sounds.is_empty():
+		save(sounds, output)
+	return sounds
+
+
+static func save(sounds: Dictionary[String, AudioStreamWAV], output: String) -> void:
 	DirAccess.make_dir_recursive_absolute(output)
 	for name in sounds:
 		ResourceSaver.save(sounds[name], _get_path(output, name), ResourceSaver.FLAG_COMPRESS)
-	return sounds
 
 
 static func _get_path(folder: String, name: String) -> String:
 	return folder.path_join(name.get_slice(".", 0) + ".res")
 
 
-static func _load(folder: String) -> Dictionary[String, AudioStreamWAV]:
+static func _load(folder: String, names: Array) -> Dictionary[String, AudioStreamWAV]:
 	var sounds: Dictionary[String, AudioStreamWAV] = {}
-	for name: String in [MUSIC] + EFFECTS:
+	for name: String in names:
 		var path := _get_path(folder, name)
 		var sound := ResourceLoader.load(path) as AudioStreamWAV if FileAccess.file_exists(path) else null
 		if sound == null:
@@ -56,11 +74,20 @@ static func _read(folder: String) -> Dictionary[String, AudioStreamWAV]:
 	if music == null:
 		return {}
 	sounds[MUSIC] = music
+	var effects := _read_effects(folder, EFFECTS)
+	if effects.is_empty():
+		return {}
+	sounds.merge(effects)
+	return sounds
+
+
+static func _read_effects(folder: String, names: Array[String]) -> Dictionary[String, AudioStreamWAV]:
+	var sounds: Dictionary[String, AudioStreamWAV] = {}
 	var archive := FileAccess.get_file_as_bytes(folder.path_join("SeData.bfsar"))
 	var group := FileAccess.open(folder.path_join(EFFECT_ARCHIVE), FileAccess.READ)
 	if not _is(archive, "FSAR") or group == null:
 		return {}
-	for name in EFFECTS:
+	for name in names:
 		var effect := _read_effect(archive, group, name)
 		if effect == null:
 			return {}

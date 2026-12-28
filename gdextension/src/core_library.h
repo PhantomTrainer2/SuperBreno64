@@ -39,6 +39,8 @@
 	X(receive_cap)             \
 	X(set_movement)            \
 	X(set_character)           \
+	X(set_own_voice)           \
+	X(take_voice)              \
 	X(get_cap_state)           \
 	X(get_capture)             \
 	X(find_look)               \

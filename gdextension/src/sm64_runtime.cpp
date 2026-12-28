@@ -1188,6 +1188,20 @@ bool SM64Runtime::set_character(int p_character) {
 	return core.is_loaded() && core.set_character(p_character) == SM64_BRIDGE_OK;
 }
 
+bool SM64Runtime::set_own_voice(bool p_own) {
+	return core.is_loaded() && core.set_own_voice(p_own) == SM64_BRIDGE_OK;
+}
+
+PackedInt64Array SM64Runtime::take_voices() {
+	PackedInt64Array voices;
+	if (core.is_loaded()) {
+		while (const uint32_t voice = core.take_voice()) {
+			voices.push_back(voice);
+		}
+	}
+	return voices;
+}
+
 Dictionary SM64Runtime::get_thrown_cap(float p_fraction) const {
 	Dictionary d;
 	if (cap[1].state.state != SM64_CAP_WORN) {
@@ -1389,6 +1403,8 @@ void SM64Runtime::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("receive_cap"), &SM64Runtime::receive_cap);
 	ClassDB::bind_method(D_METHOD("set_movement", "modern"), &SM64Runtime::set_movement);
 	ClassDB::bind_method(D_METHOD("set_character", "character"), &SM64Runtime::set_character);
+	ClassDB::bind_method(D_METHOD("set_own_voice", "own"), &SM64Runtime::set_own_voice);
+	ClassDB::bind_method(D_METHOD("take_voices"), &SM64Runtime::take_voices);
 	ClassDB::bind_method(D_METHOD("get_thrown_cap", "fraction"), &SM64Runtime::get_thrown_cap);
 	ClassDB::bind_method(D_METHOD("find_look", "max_distance"), &SM64Runtime::find_look);
 	ClassDB::bind_method(D_METHOD("get_capture"), &SM64Runtime::get_capture);

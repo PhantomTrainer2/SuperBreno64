@@ -20,6 +20,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bfres_data import Archive, Shape, Skeleton, enable_addon, euler_to_matrix  # noqa: E402
 from players import CHARACTERS
+from classics import build as build_classic  # noqa: E402
 from glb import Glb  # noqa: E402
 from models import MODELS  # noqa: E402
 from retarget import dress, retarget  # noqa: E402
@@ -612,6 +613,12 @@ def auto_character(name):
             "anims": [a for a in config.get("anims", []) if a in available]}
 
 
+def load_costume(name):
+    """(malhas, ossos, texturas) de outro personagem, sem converte-lo."""
+    parts, bones, textures = load_parts(CHARACTERS[name])
+    return collect_meshes(parts, bones), bones, textures
+
+
 def convert(name):
     character = CHARACTERS[name] if name in CHARACTERS else auto_character(name)
     for collection in (bpy.data.objects, bpy.data.meshes, bpy.data.armatures, bpy.data.materials, bpy.data.images):
@@ -622,6 +629,8 @@ def convert(name):
     for texture, rules in character.get("dye", {}).items():
         textures[texture] = dye(textures[texture], rules)
     groups = collect_meshes(parts, bones)
+    if "classic" in character:
+        groups = build_classic(character["classic"], bones, textures, load_costume, groups)
     armature = build_armature(name.capitalize(), bones) if character["anims"] or character.get("skinned") else None
     images = {}
     for group, shapes in groups.items():

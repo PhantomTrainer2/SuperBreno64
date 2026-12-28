@@ -14,6 +14,12 @@ FEET = ("FootL", "FootR")
 HANDS = ("HandL", "HandR")
 LEG_SPREAD = 0.5
 SHORTEST_SKIRT = 0.35
+# Correndo, a saia balanca pouco, e as pernas nao saem de dentro dela: o quanto cada osso pode
+# se afastar do meio dela, em radianos
+SKIRT_SWING = 0.3
+STRIDE_LIMITS = {"Leg{}1": np.radians(12.0), "Leg{}2": np.radians(17.0)}
+FOOT_LIMIT = np.radians(35.0) # em relacao a canela
+RUNNING_SKIRT = 0.94
 
 
 def turns(worlds):
@@ -26,7 +32,19 @@ def middle(names, worlds, pair):
     return (worlds[names.index(pair[0])][..., :3, 3] + worlds[names.index(pair[1])][..., :3, 3]) / 2
 
 
-def dress(skeleton, local, config, loops):
+def _within(turn, back, limit):
+    """O giro de um osso, sem deixar que ele se afaste mais do que limit de onde back o poria."""
+    angle = np.arccos(np.clip((np.trace(back) - 1) / 2, -1.0, 1.0))
+    return _part_way(back, 1 - limit / angle) @ turn if angle > limit else turn
+
+
+def _calm(values, amount):
+    """Quase a media do ciclo, com so uma parte do que ele varia."""
+    mean = values[:-1].mean(0)
+    return mean + amount * (values - mean)
+
+
+def dress(skeleton, local, config, loops, running=False):
     """O que o Mario nao tem: a saia cai dos quadris para os pes, e o que e solto se atrasa.
 
     config["skirt"]: {osso: quanto da direcao dos pes ele segue}; config["loose"]: como em _loosen().
@@ -48,6 +66,29 @@ def dress(skeleton, local, config, loops):
             for side, legs in (("L", left), ("R", right)):
                 goals[bone.format(side)] = np.array([a @ _part_way(a.T @ b, LEG_SPREAD) for a, b in zip(both, legs)])
         straight = middle(names, skeleton.rest_world, FEET) - middle(names, skeleton.rest_world, LEGS)
+        if running:
+            fall = middle(names, world, FEET) - middle(names, world, LEGS)
+            fall = _calm(fall, SKIRT_SWING)
+            for side in "LR":
+                for bone, limit in STRIDE_LIMITS.items():
+                    goals[bone.format(side)] = np.array([_within(turn, _turn_between(turn @ straight, way), limit)
+                                                         for turn, way in zip(goals[bone.format(side)], fall)])
+                for bone in ("Foot", "Toe"):
+                    goals[bone + side] = np.array([_within(turn, shin @ turn.T, FOOT_LIMIT)
+                                                   for turn, shin in zip(goals[bone + side], goals[f"Leg{side}2"])])
+            # As pernas quase retas chegam mais longe: o corpo sobe, para os pes nao afundarem
+            def reach_down(turned_legs):
+                lows = []
+                for side in "LR":
+                    thigh, shin, foot = (skeleton.rest_world[names.index(b)][:3, 3] for b in (f"Leg{side}1", f"Leg{side}2", f"Foot{side}"))
+                    hip = world[names.index(f"Leg{side}1")][:, 1, 3]
+                    lows.append(hip + (turned_legs[f"Leg{side}1"] @ (shin - thigh))[:, 1] + (turned_legs[f"Leg{side}2"] @ (foot - shin))[:, 1])
+                return np.min(lows)
+            sole = middle(names, skeleton.rest_world, FEET)[1]
+            root = names.index("JointRoot")
+            lift = np.array([0.0, max(sole - reach_down(goals), 0.0), 0.0])
+            world[root][:, :3, 3] += lift
+            local[root] = np.linalg.inv(world[skeleton.parents[root]]) @ world[root]
         reach = None
         for i, (name, parent) in enumerate(zip(names, skeleton.parents)):
             if parent < 0:
@@ -55,8 +96,9 @@ def dress(skeleton, local, config, loops):
             if name in config["skirt"]:
                 if reach is None:
                     # As pernas vem antes no esqueleto, entao os pes ja estao no lugar
-                    fall = middle(names, world, FEET) - middle(names, world, LEGS)
-                    reach = np.clip(np.linalg.norm(fall, axis=1) / np.linalg.norm(straight), SHORTEST_SKIRT, 1.0)
+                    if not running:
+                        fall = middle(names, world, FEET) - middle(names, world, LEGS)
+                    reach = np.clip(np.linalg.norm(fall, axis=1) / np.linalg.norm(straight), RUNNING_SKIRT if running else SHORTEST_SKIRT, 1.0)
                     tilt = [_turn_between(body @ straight, way) for body, way in zip(goals["JointRoot"], fall)]
                 goals[name] = np.array([_part_way(a, config["skirt"][name]) @ b for a, b in zip(tilt, goals["JointRoot"])])
                 if not name.startswith("Skirt1"):
@@ -108,5 +150,5 @@ def retarget(source, anim, frames, target, base, config, grip=None):
     above = world[target.parents[root]]
     local[root, :, :, 3] += np.einsum("fij,fj->fi", np.linalg.inv(above), np.concatenate((offset, np.zeros((count, 1))), 1))
 
-    dress(target, local, config, bool(anim.loop))
+    dress(target, local, config, bool(anim.loop), anim.name in config.get("strides", ()))
     return local

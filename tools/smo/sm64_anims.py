@@ -157,6 +157,7 @@ RIGS = {
               "loose": {"Tail2": 0.45, "Tail3": 0.35, "BackL": 0.4, "BackR": 0.4, "Hair": 0.5, "Ribbon": 0.45}},
 }
 LOOSE_LIMIT = np.radians(28.0)
+LOOSE_ROUNDS = 6
 BLINK_EVERY, BLINK = 75, (0.6, 1.0, 1.0, 0.5)
 
 
@@ -216,8 +217,9 @@ def _loosen(names, parents, worlds, local, loose, loops):
     """O que pende do corpo segue o osso de cima com atraso."""
     speed = {i: value for i, name in enumerate(names) for start, value in loose.items() if name.startswith(start)}
     lag = {}
-    for repeat in range(2 if loops else 1):  # Na segunda volta, o comeco emenda com o fim
-        for f in range(local.shape[1]):
+    rounds = LOOSE_ROUNDS if loops else 1
+    for repeat in range(rounds):  # Depois de algumas voltas, o comeco emenda com o fim
+        for f in range(1 if repeat else 0, local.shape[1]):  # O primeiro quadro e o ultimo, de novo
             for i, amount in speed.items():
                 above = worlds[f, parents[i]]
                 target = above @ local[i, f]
@@ -229,8 +231,11 @@ def _loosen(names, parents, worlds, local, loose, loops):
                 lag[i] = goal
                 target[:3, :3] = goal
                 worlds[f, i] = target
-                if repeat or not loops:
+                if repeat == rounds - 1:
                     local[i, f] = np.linalg.inv(above) @ target
+    if loops:
+        for i in speed:
+            local[i, 0] = local[i, -1]
 
 
 def transfer(rig_name, numbers, names, parents, rest_world, base_local, size=1.0, life=None):

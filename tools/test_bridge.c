@@ -33,6 +33,7 @@
 #define ACT_FLAG_AIR 0x00000800u
 #define ACT_WALL_KICK_AIR 0x03000886u
 #define ACT_DIVE 0x0188088Au
+#define ACT_LAVA_BOOST 0x010208B7u
 #define MAX_OBJECTS 960
 
 #define API_FUNCTIONS(X)       \
@@ -70,6 +71,8 @@
     X(receive_cap)             \
     X(set_movement)            \
     X(set_character)           \
+    X(set_own_voice)           \
+    X(take_voice)              \
     X(get_cap_state)           \
     X(get_capture)             \
     X(find_look)               \
@@ -976,6 +979,15 @@ static void press(uint16_t buttons, uint16_t extra) {
     pad.extra &= (uint16_t) ~extra;
 }
 
+/* Aperta e espera a acao. Varias hackroms leem o controle um quadro depois do jogo original */
+static bool press_into(uint16_t buttons, uint32_t action) {
+    press(buttons, 0);
+    if (mario_now.action != action && getenv("SM64_TEST_ROM") != NULL) {
+        hold(1, action);
+    }
+    return mario_now.action == action;
+}
+
 static void rest(int frames) {
     memset(&pad, 0, sizeof(pad));
     hold(frames, 0);
@@ -1251,8 +1263,7 @@ static void test_moves(void) {
     hold(15, 0);
     pad.buttons = SM64_BUTTON_Z;
     hold(2, 0);
-    press(SM64_BUTTON_A, 0);
-    check(mario_now.action == 0x03000888, "pulo longo");
+    check(press_into(SM64_BUTTON_A, 0x03000888), "pulo longo");
     pad.buttons = 0;
     hold(5, 0);
     check(fastest > 35.0f, "pulo longo e rapido");
@@ -1262,8 +1273,7 @@ static void test_moves(void) {
     pad.buttons = 0;
     press(SM64_BUTTON_Z, 0);
     check(hold(40, 0x0080023C) > 0, "bundada chega ao chao");
-    press(SM64_BUTTON_A, 0);
-    check(mario_now.action == SM64_ACT_GROUND_POUND_JUMP, "A depois da bundada: pulo alto");
+    check(press_into(SM64_BUTTON_A, SM64_ACT_GROUND_POUND_JUMP), "A depois da bundada: pulo alto");
     hold(50, 0);
     printf("  pulo depois da bundada: %.0f\n", highest - ground);
     check(highest - ground > 480.0f, "mais alto que os outros");
@@ -1274,16 +1284,14 @@ static void test_moves(void) {
     pad.buttons = 0;
     press(SM64_BUTTON_Z, 0);
     hold(3, 0);
-    press(SM64_BUTTON_B, 0);
-    check(mario_now.action == ACT_DIVE, "arremesso durante a bundada: mergulho");
+    check(press_into(SM64_BUTTON_B, ACT_DIVE), "arremesso durante a bundada: mergulho");
     check(hold(60, 0x00880456) > 0, "mergulho termina deslizando");
     hold(60, 0);
     restart();
     pad.buttons = SM64_BUTTON_Z;
     pad.stick_y = 80;
     hold(6, 0);
-    press(SM64_BUTTON_B, 0);
-    check(mario_now.action == SM64_ACT_ROLLING, "agachado + arremesso: rolamento");
+    check(press_into(SM64_BUTTON_B, SM64_ACT_ROLLING), "agachado + arremesso: rolamento");
     hold(15, 0);
     press(SM64_BUTTON_B, 0);
     hold(3, 0);
@@ -1298,15 +1306,13 @@ static void test_moves(void) {
         spun = mario_now.action == SM64_ACT_GROUND_SPIN;
     }
     check(spun, "girar o analogico: giro no chao");
-    press(SM64_BUTTON_A, 0);
-    check(mario_now.action == SM64_ACT_SPIN_JUMP, "A durante o giro: pulo girando");
+    check(press_into(SM64_BUTTON_A, SM64_ACT_SPIN_JUMP), "A durante o giro: pulo girando");
     pad.stick_x = pad.stick_y = 0;
     hold(70, 0);
 
     printf("\nCappy\n");
     restart();
-    press(SM64_BUTTON_B, 0);
-    check(mario_now.action == SM64_ACT_CAP_THROW, "arremesso no chao");
+    check(press_into(SM64_BUTTON_B, SM64_ACT_CAP_THROW), "arremesso no chao");
     hold(6, 0);
     check(cap_now.state == SM64_CAP_FLYING, "saiu da cabeca");
     float reach = 0.0f;
@@ -1751,14 +1757,19 @@ static void eat(int level, const char *name, float distance, float height, int c
         face_object(&enemy);
         const int before = count_objects("Coin");
         const int had = mario_now.coins;
+        bool hurt = false, burned = false;
         press(SM64_BUTTON_B, 0);
         pad.stick_x = pad.stick_y = 0;
         bool stuck = false;
         const bool loud = getenv("SM64_TEST_LOUD") != NULL && strcmp(getenv("SM64_TEST_LOUD"), name) == 0;
         for (int i = 0; i < 45; i++) {
+            const int health = mario_now.health;
+            const bool held = stuck;
             hold(1, 0);
             SM64ObjectSnapshot now;
             stuck = stuck || (object_by_id(id, &now) && !now.visible) || !object_by_id(id, &now);
+            burned = burned || mario_now.action == ACT_LAVA_BOOST; /* A lava da fase, e nao o inimigo */
+            hurt = hurt || (held && !burned && mario_now.health < health);
             if (loud) {
                 printf("   %d: acao 0x%08X, ponta %d em %.0f %.0f %.0f; inimigo %.0f %.0f %.0f acao %d visivel %d\n", i, mario_now.action, cap_now.state,
                        cap_now.pos[0], cap_now.pos[1], cap_now.pos[2], now.pos[0], now.pos[1], now.pos[2], now.action, now.visible);
@@ -1767,6 +1778,7 @@ static void eat(int level, const char *name, float distance, float height, int c
             if (stuck && i > 25 && (more > 0 || coins == 0)) {
                 snprintf(text, sizeof(text), "%s engolido do lado %d: %d moedas novas", name, side, more);
                 check(more >= coins, text);
+                check(!hurt, "sem machucar o Yoshi");
                 rest(30);
                 check(mario_now.action != 0 && cap_now.state == SM64_CAP_WORN, "e a lingua volta");
                 return;
@@ -1806,7 +1818,52 @@ static void test_tongue(void) {
     eat(10, "bhvMoneybag", 300.0f, 30.0f, 1);
 }
 
+/** Pula e devolve quantas falas o core avisou. */
+static int jump_and_listen(uint32_t *last) {
+    int count = 0;
+    rest(20);
+    while (api.take_voice() != 0) {
+    }
+    press(SM64_BUTTON_A, 0);
+    for (int i = 0; i < 30; i++) {
+        hold(1, 0);
+        for (uint32_t voice; (voice = api.take_voice()) != 0; count++) {
+            *last = voice;
+        }
+    }
+    return count;
+}
+
+static void test_voices(void) {
+    uint32_t voice = 0;
+    printf("\nVozes\n");
+    go_to(9);
+    api.set_character(SM64_CHARACTER_LUIGI);
+    check(jump_and_listen(&voice) == 0, "a do Mario fica com o core");
+    api.set_own_voice(1);
+    check(jump_and_listen(&voice) == 1 && voice >> 28 == 2 && (voice >> 16 & 0xFF) < 3, "com voz propria, o pulo e avisado uma vez");
+    api.set_character(SM64_CHARACTER_YOSHI);
+    api.set_movement(SM64_MOVEMENT_MODERN);
+    rest(20);
+    while (api.take_voice() != 0) {
+    }
+    press(SM64_BUTTON_B, 0);
+    int tongue = 0;
+    for (int i = 0; i < 40; i++) {
+        hold(1, 0);
+        while ((voice = api.take_voice()) != 0) {
+            tongue += voice == SM64_VOICE_TONGUE;
+        }
+    }
+    check(tongue == 1, "a lingua do Yoshi tambem");
+    api.set_movement(SM64_MOVEMENT_CLASSIC);
+    api.set_own_voice(0);
+    api.set_character(SM64_CHARACTER_MARIO);
+    check(jump_and_listen(&voice) == 0, "e volta para o core");
+}
+
 static void test_characters(void) {
+    test_voices();
     test_abilities(SM64_MOVEMENT_CLASSIC);
     test_abilities(SM64_MOVEMENT_MODERN);
     test_tongue();
@@ -2304,6 +2361,14 @@ static int test_beaten(void) {
 static int test_modern(bool captures, bool bosses, bool control, bool characters, int looks) {
     if (!wait_playing(80)) {
         return 1;
+    }
+    /* Onde o hack comeca pode ser ladeira ou ter cena de abertura */
+    const char *level = getenv("SM64_TEST_LEVEL"), *wait = getenv("SM64_TEST_WAIT");
+    if (level != NULL && *level) {
+        go_to(atoi(level));
+    }
+    if (wait != NULL) {
+        rest(atoi(wait));
     }
     memcpy(spot, mario_now.pos, sizeof(spot));
     if (looks) {

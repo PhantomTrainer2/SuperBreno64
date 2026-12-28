@@ -1,12 +1,13 @@
 extends Node
 ## Luigi, Peach e Yoshi no jogo de verdade: parados, correndo, com a habilidade de cada um e com
-## o que eles jogam. Fotografa em tools/last_frame_heroes_*.png. --only=luigi,peach,yoshi,meal,colors
+## o que eles jogam. Fotografa em tools/last_frame_heroes_*.png. --only=luigi,peach,yoshi,meal,colors,voices,classic
 
 const TILE := Vector2i(400, 360)
 const COLUMNS := 6
 const BOB := 9
 const A := SM64Runtime.BUTTON_A
 const B := SM64Runtime.BUTTON_B
+const ACT_FLAG_AIR := 1 << 11
 
 var _test: Node
 var _main: Main
@@ -31,7 +32,7 @@ func run(test: Node) -> void:
 	await test.wait(1.0)
 	await _go_to_level(BOB)
 	_start = _runtime.get_mario().position
-	var only: String = test.get_option("only", "luigi,peach,yoshi,meal,colors")
+	var only: String = test.get_option("only", "luigi,peach,yoshi,meal,colors,voices,classic")
 	for part in only.split(","):
 		match part:
 			"luigi": await _check_hero(Heroes.LUIGI)
@@ -39,6 +40,8 @@ func run(test: Node) -> void:
 			"yoshi": await _check_hero(Heroes.YOSHI)
 			"meal": await _check_meal()
 			"colors": await _check_colors()
+			"voices": await _check_voices()
+			"classic": await _check_classics()
 	var path: String = test.get_shot_path().replace(".png", "_heroes_%s.png" % only.replace(",", "_"))
 	_sheet = _sheet.get_region(Rect2i(0, 0, _sheet.get_width(), maxi(1, ceili(float(_count) / COLUMNS)) * TILE.y))
 	_test.check(_sheet.save_png(path) == OK, "fotos em %s" % path)
@@ -155,6 +158,70 @@ func _check_meal() -> void:
 	_test.check(false, "a lingua engole um Goomba")
 
 
+## O traje de Mario 64 de cada um, com o que ele joga, as asas e os outros bones
+func _check_classics() -> void:
+	var view := _main.mario
+	Settings.modern_movement = true
+	for hero: int in [Heroes.LUIGI, Heroes.PEACH, Heroes.YOSHI]:
+		view.hero = hero
+		view.retro = true
+		_turn = 0.8
+		await _return_to_start()
+		_test.check(view._outfit[0] == Heroes.get_classic(hero) and view._classic, "%s de Mario 64" % Heroes.NAMES[hero])
+		var odd := view.get_parts().filter(func(part: MeshInstance3D) -> bool: return "_64" not in part.mesh.resource_path)
+		_test.check(odd.is_empty(), "nenhuma peca do Odyssey sobrou: %s" % [odd])
+		await _shoot(3.2)
+		_turn = 1.5
+		_buttons = B
+		await _ticks(12)
+		await _shoot(5.0)
+		await _ticks(14)
+		if hero != Heroes.YOSHI:
+			_main.set_process(false)
+			view._cappy.global_basis = Basis(Vector3.UP, 0.5).scaled(view._cappy.global_basis.get_scale())
+			await _shoot(2.0, view._cappy.global_position + Vector3(0, 0.2, 0))
+			_main.set_process(true)
+		_buttons = 0
+		_turn = 0.8
+		await _ticks(50)
+		for flag: int in [1, 2, 3]:
+			if _runtime.give_cap(flag):
+				await _ticks(45)
+				await _shoot(3.2)
+		view.retro = false
+		await _ticks(5)
+		_test.check(view._outfit[0] == Heroes.get_outfit(hero, view.costume) and not view._classic \
+				and view.get_parts().all(func(part: MeshInstance3D) -> bool: return "_64" not in part.mesh.resource_path), "e volta ao de sempre")
+
+
+func _check_voices() -> void:
+	var view := _main.mario
+	var voice := _main.voice
+	for hero: int in [Heroes.LUIGI, Heroes.PEACH, Heroes.YOSHI, Heroes.MARIO]:
+		var name := Heroes.NAMES[hero]
+		view.hero = hero
+		await _return_to_start()
+		for i in 300:
+			if hero == Heroes.MARIO or voice.has_voice(hero):
+				break
+			await _ticks(1)
+		await _ticks(5)
+		voice.said.clear()
+		_buttons = A
+		await _ticks(12)
+		_buttons = 0
+		await _ticks(20)
+		if hero == Heroes.MARIO:
+			_test.check(voice.said.is_empty(), "o Mario segue com a voz do jogo")
+			return
+		_test.check(voice.has_voice(hero) and HeroVoice.Kind.JUMP in voice.said and HeroVoice.Kind.HURT not in voice.said, "%s fala ao pular: %s (voz %s, acao 0x%08X)" % [name, voice.said, voice.has_voice(hero), _runtime.get_mario().action])
+		for kind: int in HeroVoice.LINES[hero]:
+			for line: AudioStreamWAV in voice._lines[hero][kind]:
+				if line.get_length() < 0.05 or line.get_length() > 2.0:
+					_test.check(false, "%s: %s de %.2f s" % [name, HeroVoice.Kind.keys()[kind], line.get_length()])
+	voice.stop()
+
+
 func _find(behavior: StringName) -> Dictionary:
 	var here: Vector3 = _runtime.get_mario().position
 	var best := {}
@@ -168,6 +235,10 @@ func _find(behavior: StringName) -> Dictionary:
 func _return_to_start() -> void:
 	_runtime.place_mario(_start + Vector3(-5, 0.3, 5))
 	await _ticks(30)
+	for i in 60:
+		if not _runtime.get_mario().action & ACT_FLAG_AIR:
+			break
+		await _ticks(1)
 
 
 func _check_colors() -> void:

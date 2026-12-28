@@ -23,7 +23,7 @@
 # define SM64_BRIDGE_API
 #endif
 
-#define SM64_BRIDGE_API_VERSION 13
+#define SM64_BRIDGE_API_VERSION 14
 
 #ifdef __cplusplus
 extern "C" {
@@ -166,6 +166,16 @@ enum { SM64_ABILITY_NONE = 0, SM64_ABILITY_FLOAT = 1, SM64_ABILITY_FLUTTER = 2 }
 
 /* Vale ate ser trocado. O padrao e o Mario. */
 SM64_BRIDGE_API int32_t sm64_bridge_set_character(int32_t character);
+
+/* Quem tem a propria voz: com 1, o core nao toca as falas do Mario, e take_voice diz quais
+ * seriam. As da Peach nas cenas do jogo continuam. O padrao e 0. */
+SM64_BRIDGE_API int32_t sm64_bridge_set_own_voice(int32_t own);
+/* A proxima fala desde a ultima chamada, ou 0: um SOUND_MARIO_* de audio_defines.h, com todos
+ * os bits, ou um destes, no mesmo formato e so do Yoshi. */
+#define SM64_VOICE_TONGUE  0x24F08081u
+#define SM64_VOICE_SWALLOW 0x24F18081u
+#define SM64_VOICE_FLUTTER 0x24F28081u
+SM64_BRIDGE_API uint32_t sm64_bridge_take_voice(void);
 
 /* Acoes que o SM64 nao tem, em SM64MarioSnapshot.action */
 #define SM64_ACT_CAP_THROW         0x0000044C

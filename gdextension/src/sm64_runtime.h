@@ -173,6 +173,9 @@ public:
 	bool give_cap(int p_cap);
 	bool set_movement(bool p_modern);
 	bool set_character(int p_character);
+	bool set_own_voice(bool p_own);
+	// What the player said in the last ticks: SOUND_MARIO_* or SM64_VOICE_*
+	godot::PackedInt64Array take_voices();
 	// Where the thrown cap is; empty while Mario wears it
 	godot::Dictionary get_thrown_cap(float p_fraction) const;
 	godot::Dictionary find_look(float p_max_distance);
