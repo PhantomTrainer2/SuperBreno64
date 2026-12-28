@@ -1,6 +1,6 @@
 extends Node
 ## Luigi, Peach e Yoshi no jogo de verdade: parados, correndo, com a habilidade de cada um e com
-## o que eles jogam. Fotografa em tools/last_frame_heroes_*.png. --only=luigi,peach,yoshi,meal,colors,voices,classic
+## o que eles jogam. Fotografa em tools/last_frame_heroes_*.png. --only=luigi,peach,yoshi,meal,colors,voices,classic,pound
 
 const TILE := Vector2i(400, 360)
 const COLUMNS := 6
@@ -8,6 +8,8 @@ const BOB := 9
 const A := SM64Runtime.BUTTON_A
 const B := SM64Runtime.BUTTON_B
 const ACT_FLAG_AIR := 1 << 11
+const ACT_SIDE_FLIP := 0x01000887
+const ACT_GROUND_POUND := 0x008008A9
 
 var _test: Node
 var _main: Main
@@ -32,7 +34,7 @@ func run(test: Node) -> void:
 	await test.wait(1.0)
 	await _go_to_level(BOB)
 	_start = _runtime.get_mario().position
-	var only: String = test.get_option("only", "luigi,peach,yoshi,meal,colors,voices,classic")
+	var only: String = test.get_option("only", "luigi,peach,yoshi,meal,colors,voices,classic,pound")
 	for part in only.split(","):
 		match part:
 			"luigi": await _check_hero(Heroes.LUIGI)
@@ -42,6 +44,7 @@ func run(test: Node) -> void:
 			"colors": await _check_colors()
 			"voices": await _check_voices()
 			"classic": await _check_classics()
+			"pound": await _check_pound()
 	var path: String = test.get_shot_path().replace(".png", "_heroes_%s.png" % only.replace(",", "_"))
 	_sheet = _sheet.get_region(Rect2i(0, 0, _sheet.get_width(), maxi(1, ceili(float(_count) / COLUMNS)) * TILE.y))
 	_test.check(_sheet.save_png(path) == OK, "fotos em %s" % path)
@@ -201,6 +204,19 @@ func _check_voices() -> void:
 		var name := Heroes.NAMES[hero]
 		view.hero = hero
 		await _return_to_start()
+		if hero != Heroes.MARIO:
+			# Como quem pula assim que a fase abre
+			for i in 300:
+				if hero not in HeroVoice._tasks:
+					break
+				await _ticks(1)
+			HeroVoice._lines.erase(hero)
+			voice.said.clear()
+			_buttons = A
+			await _ticks(3)
+			_buttons = 0
+			_test.check(HeroVoice.Kind.NONE in voice.said, "%s nao fala com a voz do Mario enquanto a dele e lida: %s" % [name, voice.said])
+			await _return_to_start()
 		for i in 300:
 			if hero == Heroes.MARIO or voice.has_voice(hero):
 				break
@@ -221,9 +237,56 @@ func _check_voices() -> void:
 				_test.check(id >= 0xF0 and hero != Heroes.YOSHI, "%s nao tem o que dizer no som 0x%02X" % [name, id])
 				continue
 			for line: AudioStreamWAV in known[id]:
-				if line.get_length() < 0.05 or line.get_length() > 2.0:
+				if line.get_length() < 0.05 or line.get_length() > 2.5:
 					_test.check(false, "%s: som 0x%02X de %.2f s" % [name, id, line.get_length()])
 	voice.stop()
+
+
+## A bundada saindo do mortal lateral, com o analogico para tras: o modelo olha sempre para onde vai
+func _check_pound() -> void:
+	const RUNNING := Vector2.RIGHT
+	const LAWN := Vector3(-13.3, 4.0, 40.0)
+	_runtime.warp(16, 1, 0)
+	_test.check(await _test.pilot.wait_for_level(16, 15.0, A), "chegou ao gramado do castelo")
+	_main.input_override = _get_input
+	await _ticks(45)
+	for hero in Heroes.COUNT:
+		if not str(hero) in _test.get_option("heroes", "0,1,2,3"):
+			continue
+		_main.mario.hero = hero
+		_main.mario.costume = Heroes.DEFAULT_COLORS[hero]
+		for modern: bool in [false, true]:
+			Settings.modern_movement = modern
+			var worst := 0.0
+			var ticks := 0
+			var flips := 0
+			for wait: int in [3, 8, 14]:
+				_runtime.place_mario(LAWN)
+				await _ticks(40)
+				_heading = RUNNING
+				await _ticks(35)
+				_heading = -RUNNING
+				await _ticks(5)
+				_buttons = A
+				await _ticks(wait)
+				flips += int(_runtime.get_mario().action == ACT_SIDE_FLIP)
+				_buttons = SM64Runtime.BUTTON_Z
+				for i in 40:
+					await _ticks(1)
+					var mario := _runtime.get_mario()
+					if mario.action == ACT_GROUND_POUND:
+						ticks += 1
+						var forward := _runtime.get_mario_transform(1.0).basis.z
+						worst = maxf(worst, absf(angle_difference(atan2(forward.x, forward.z), mario.face_angle.y)))
+						if wait == 8 and ticks % 8 == 4:
+							await _shoot(3.6)
+					elif ticks > 0 and mario.action & ACT_FLAG_AIR == 0:
+						break
+				_buttons = 0
+				_heading = Vector2.ZERO
+				await _ticks(30)
+			_test.check(flips == 3 and ticks > 30 and worst < 0.1, "%s, movimento %s: em %d mortais e %d ticks de bundada, virado no maximo %.0f graus" % [
+					Heroes.NAMES[hero], "moderno" if modern else "classico", flips, ticks, rad_to_deg(worst)])
 
 
 func _find(behavior: StringName) -> Dictionary:

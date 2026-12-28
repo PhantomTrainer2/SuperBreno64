@@ -770,7 +770,7 @@ func _add_picker(column: Control, pick_hero: Callable, pick_color: Callable) -> 
 	line.add_child(_hero_row)
 	_hero_about = UiStyle.label("", 20, Color(1, 1, 1, 0.85), false)
 	_hero_about.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_hero_about.custom_minimum_size = Vector2(400, 56)
+	_hero_about.custom_minimum_size = Vector2(400, 60) # Duas linhas
 	_hero_about.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	line.add_child(_hero_about)
 	picker = CostumePicker.new()
@@ -792,6 +792,7 @@ func _show_hero(hero: int) -> void:
 		return
 	_hero_row.show_values(names, maxi(_get_heroes().find(hero), 0), true)
 	_hero_about.text = Heroes.ABOUT[hero]
+	HeroVoice.prepare(hero)
 	picker.show_hero(hero)
 
 

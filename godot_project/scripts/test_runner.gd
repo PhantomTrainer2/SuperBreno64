@@ -115,7 +115,8 @@ func _watch_pose(delta: float) -> void:
 	_still = _still + delta if pose == _pose else 0.0
 	_pose = pose
 	var clip := main.mario.get_clip()
-	if _still > MAX_STILL_SECONDS and not String(clip).begins_with(MarioAnimations.SM64_PREFIX):
+	# A queda da bundada e uma pose so, por mais alta que seja
+	if _still > MAX_STILL_SECONDS and clip != &"HipDrop" and not String(clip).begins_with(MarioAnimations.SM64_PREFIX):
 		var mario := main.runtime.get_mario()
 		var key := "%s anim %d %s" % [SM64Names.ACTIONS.get(mario.action), mario.anim_id, clip]
 		_frozen[key] = maxf(_frozen.get(key, 0.0), snappedf(_still, 0.01))

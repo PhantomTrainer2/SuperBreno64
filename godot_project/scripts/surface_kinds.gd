@@ -101,11 +101,62 @@ static func guess(image: Image) -> StringName:
 	var small: Image = image.duplicate()
 	small.resize(1, 1, Image.INTERPOLATE_TRILINEAR)
 	var color := small.get_pixel(0, 0)
+	var kind := &"plaster"
 	if color.s < 0.15:
-		return &"snow" if color.v > 0.85 else &"stone"
-	if color.h > 0.2 and color.h < 0.45:
-		return &"grass"
-	return &"dirt" if color.h < 0.13 and color.v < 0.6 else &"plaster"
+		kind = &"snow" if color.v > 0.85 else &"stone"
+	elif color.h > 0.2 and color.h < 0.45:
+		kind = &"grass"
+	elif color.h < 0.13 and color.v < 0.6:
+		kind = &"dirt"
+	# Estes trocam a textura pela cor media, o que apagaria quadros, bandeiras, blocos e rostos
+	return _guess_drawn(image, kind) if KINDS[kind].get("flatten", 0.0) > 0.0 else kind
+
+
+## O mesmo material se ele nao tem desenho: manchas miudas, iguais por toda a textura e sem linhas.
+## Com linhas, e parede ou tabua; com partes diferentes, uma figura.
+static func _guess_drawn(image: Image, kind: StringName) -> StringName:
+	const SIDE := 32
+	const BLOCKS := 4
+	var small: Image = image.duplicate()
+	small.convert(Image.FORMAT_RGB8)
+	small.resize(SIDE, SIDE, Image.INTERPOLATE_NEAREST)
+	var rows := PackedVector3Array()
+	var columns := PackedVector3Array()
+	var blocks := PackedVector3Array()
+	rows.resize(SIDE)
+	columns.resize(SIDE)
+	blocks.resize(BLOCKS * BLOCKS)
+	var pixels := PackedVector3Array()
+	var others := 0
+	for y in SIDE:
+		for x in SIDE:
+			var color := small.get_pixel(x, y)
+			var value := Vector3(color.r, color.g, color.b)
+			pixels.append(value)
+			rows[y] += value / SIDE
+			columns[x] += value / SIDE
+			blocks[y * BLOCKS / SIDE * BLOCKS + x * BLOCKS / SIDE] += value * (BLOCKS * BLOCKS) / (SIDE * SIDE)
+			others += int(color.g < maxf(color.r, color.b) * 1.1 + 0.01)
+	var spread := _get_spread(pixels)
+	if spread < 0.02:
+		return kind
+	if _get_spread(blocks) > 0.08:
+		return &"picture"
+	var lines := maxf(_get_spread(rows), _get_spread(columns))
+	if spread > 0.2 or lines > spread * 0.5 or (kind == &"grass" and others > pixels.size() * 0.1):
+		return &"plaster"
+	return kind
+
+
+## Desvio padrao das cores
+static func _get_spread(colors: PackedVector3Array) -> float:
+	var mean := Vector3.ZERO
+	for color in colors:
+		mean += color / colors.size()
+	var total := 0.0
+	for color in colors:
+		total += color.distance_squared_to(mean) / colors.size()
+	return sqrt(total)
 
 
 ## Fogo, fumaca e brilhos sao so transparencia; a cor vem dos vertices.

@@ -1,13 +1,6 @@
 class_name Sm64Voices
-## Le da ROM americana do jogador as falas da Peach, que no jogo so tocam na carta e no
-## final. Pode rodar fora da linha principal.
+## Le da ROM americana do jogador as falas do Mario. Pode rodar fora da linha principal.
 
-## Nome -> instrumento do banco de sons 10
-const LINES := {
-	"PeachLetter": 15, "PeachMario": 16, "PeachStars": 17, "PeachThanks": 18, "PeachThankYou": 19,
-	"PeachSpecial": 20, "PeachCake": 21, "PeachForMario": 22, "PeachMario2": 23,
-}
-const BANK := 10
 # Onde ficam os bancos e as amostras deles na ROM
 const BANKS := 0x57B720
 const SAMPLES := 0x593560
@@ -17,21 +10,26 @@ const FRAME_BYTES := 9
 const HALF := 8 # Amostras que saem de cada vez
 
 
-## Devolve nome -> AudioStreamWAV, ou vazio se a ROM nao serve.
-static func read(path: String) -> Dictionary[String, AudioStreamWAV]:
+## places: nome -> [banco de sons, instrumento]. Devolve nome -> AudioStreamWAV, ou vazio se a
+## ROM nao serve.
+static func read(path: String, places: Dictionary) -> Dictionary[String, AudioStreamWAV]:
 	var lines: Dictionary[String, AudioStreamWAV] = {}
 	var rom := FileAccess.open(path, FileAccess.READ) if path != "" else null
 	if rom == null or rom.get_length() < SAMPLES:
 		return lines
 	rom.big_endian = true
 	rom.seek(BANKS)
-	if rom.get_16() != 1 or rom.get_16() <= BANK:
+	if rom.get_16() != 1:
 		return lines
-	# Ponteiros contados a partir do fim do cabecalho de 16 bytes do banco
-	var bank := BANKS + _read_word(rom, BANKS + 4 + 8 * BANK) + 16
-	var samples := SAMPLES + _read_word(rom, SAMPLES + 4 + 8 * BANK)
-	for name: String in LINES:
-		var instrument := bank + _read_word(rom, bank + 4 + 4 * LINES[name])
+	var banks := rom.get_16()
+	for name: String in places:
+		var index: int = places[name][0]
+		if index >= banks:
+			return {}
+		# Ponteiros contados a partir do fim do cabecalho de 16 bytes do banco
+		var bank := BANKS + _read_word(rom, BANKS + 4 + 8 * index) + 16
+		var samples := SAMPLES + _read_word(rom, SAMPLES + 4 + 8 * index)
+		var instrument := bank + _read_word(rom, bank + 4 + 4 * places[name][1])
 		var sample := bank + _read_word(rom, instrument + 16)
 		rom.seek(instrument + 20)
 		var tuning := rom.get_float()

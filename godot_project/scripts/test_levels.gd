@@ -1,7 +1,7 @@
 extends Node
 ## Visita fases pelo warp do core, fotografa e mede. Com --only=9:bhvChainChomp,16
 ## visita so essas fases; depois dos dois-pontos, o behavior a fotografar de perto.
-## --photos pula a medicao; --list mostra os objetos em cena.
+## --act=N entra pela estrela N; --photos pula a medicao; --list mostra os objetos em cena.
 
 const TIMEOUT := 25.0
 
@@ -53,6 +53,9 @@ func _visit(stop: Array) -> void:
 	var runtime := _main.runtime
 	var level_name: String = SM64Names.LEVELS.get(stop[0], str(stop[0]))
 	var info := runtime.get_level_info()
+	var act := int(_test.get_option("act", "0"))
+	if act > 0:
+		runtime.set_rules({level_num = stop[0], act = act, star = SM64Runtime.STAR_ANY, flags = 0})
 	if info.level_num != stop[0] or info.area_index != stop[1]:
 		runtime.warp(stop[0], stop[1], stop[2])
 	# So a espera e acelerada; a foto e a medicao saem no tempo normal

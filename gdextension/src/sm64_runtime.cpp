@@ -50,6 +50,13 @@ bool is_turned_around(const SM64MarioSnapshot &p_state) {
 }
 
 Quaternion to_mario_rotation(const SM64MarioSnapshot &p_state) {
+	constexpr uint32_t ACT_GROUND_POUND = 0x008008A9;
+	if (p_state.action == ACT_GROUND_POUND) {
+		// The game only updates the angle of the model when he starts to fall. Until then it
+		// keeps the one of the last jump, turned around if that was a side flip
+		const int16_t angles[3] = { 0, p_state.face_angle[1], 0 };
+		return to_rotation(angles);
+	}
 	const Vector3 up(p_state.up[0], p_state.up[1], p_state.up[2]);
 	const float yaw = p_state.gfx_angle[1] * ANGLE + (is_turned_around(p_state) ? static_cast<float>(Math::PI) : 0.0f);
 	if (up.y > 0.9999f) {

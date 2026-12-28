@@ -7,6 +7,7 @@
 
 #include "block_compressor.h"
 #include "sm64_runtime.h"
+#include "voice_changer.h"
 
 using namespace godot;
 
@@ -14,6 +15,7 @@ void initialize_sm64_module(ModuleInitializationLevel p_level) {
 	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE) {
 		GDREGISTER_CLASS(SM64Runtime);
 		GDREGISTER_ABSTRACT_CLASS(BlockCompressor);
+		GDREGISTER_ABSTRACT_CLASS(VoiceChanger);
 	}
 }
 

@@ -111,6 +111,8 @@ func _get_material(info: Dictionary, sprite_box: AABB, flame: bool, grass: bool)
 		# Cada metade do quadro cobre a textura inteira; repetir mancharia a emenda
 		info.wrap_s = 2
 		info.wrap_t = 2
+		if info.flags & SM64Runtime.MATERIAL_TEXTURE_GEN == 0:
+			kind_name = &"picture"
 	if kind_name == &"sand" and info.scroll != 0.0:
 		kind_name = &"quicksand"
 	var is_sprite := sprite_box.has_surface() or sprite_box.size.length() > 0.0

@@ -2358,6 +2358,68 @@ static int test_beaten(void) {
     return 0;
 }
 
+/* Quantos destes aparecem */
+static int count_shown(const char *wanted) {
+    SM64ObjectSnapshot object;
+    int count = 0;
+    for (int i = 0; find_object(wanted, &object, i); i++) {
+        count += object.visible != 0;
+    }
+    return count;
+}
+
+/* O que se esconde sozinho quando o Mario se afasta continua a aparecer de longe */
+static int test_far(void) {
+    SM64ObjectSnapshot cannon, cloud;
+    float home[3], place[3];
+    if (!wait_playing(80)) {
+        return 1;
+    }
+    go_to(9);
+    memcpy(home, mario_now.pos, sizeof(home));
+    int cannons = 0;
+    while (find_object("bhvWaterBombCannon", &cannon, cannons)) {
+        cannons++;
+    }
+    printf("\n%d canhoes de bolhas\n", cannons);
+    check(cannons > 0 && count_shown("bhvWaterBombCannon") == cannons && count_shown("bhvCannonBarrelBubbles") == cannons,
+          "todos aparecem no comeco da fase, com o cano");
+    for (int i = 0; i < cannons; i++) {
+        find_object("bhvWaterBombCannon", &cannon, i);
+        memcpy(place, cannon.pos, sizeof(place));
+        place[0] += 500.0f;
+        place[1] += 300.0f;
+        api.place_mario(place);
+        rest(30);
+        check(count_shown("bhvWaterBombCannon") == cannons && count_shown("bhvCannonBarrelBubbles") == cannons, "de perto de um, todos");
+        bool always = true;
+        api.place_mario(home);
+        for (int frame = 0; frame < 60; frame++) {
+            rest(1);
+            always = always && count_shown("bhvWaterBombCannon") == cannons && count_shown("bhvCannonBarrelBubbles") == cannons;
+        }
+        check(always, "e nenhum some, nem por um quadro, quando o Mario se afasta");
+    }
+    go_to(36);
+    check(find_object("bhvCloud", &cloud, 0) && distance3(mario_now.pos, cloud.pos) > 3000.0f, "a nuvem que sopra esta longe");
+    printf("  partes dela: %d\n", count_shown("bhvCloudPart"));
+    check(count_shown("bhvCloudPart") == 6, "e aparece inteira");
+    static const struct { int level; const char *name; } others[] = {
+        { 15, "bhvEnemyLakitu" }, { 13, "bhvEnemyLakitu" }, { 23, "bhvWhirlpool" },
+    };
+    for (int i = 0; i < 3; i++) {
+        SM64ObjectSnapshot object;
+        go_to(others[i].level);
+        int count = 0;
+        while (find_object(others[i].name, &object, count)) {
+            count++;
+        }
+        printf("  fase %d: %d %s, %d visiveis\n", others[i].level, count, others[i].name, count_shown(others[i].name));
+        check(count == count_shown(others[i].name), "todos visiveis de onde o Mario comeca");
+    }
+    return 0;
+}
+
 static int test_modern(bool captures, bool bosses, bool control, bool characters, int looks) {
     if (!wait_playing(80)) {
         return 1;
@@ -2455,6 +2517,7 @@ int main(int argc, char **argv) {
     const bool characters = argc > 1 && strcmp(argv[1], "--characters") == 0;
     const bool closed = argc > 1 && strcmp(argv[1], "--closed") == 0;
     const bool beaten = argc > 1 && strcmp(argv[1], "--beaten") == 0;
+    const bool distant = argc > 1 && strcmp(argv[1], "--far") == 0;
     const bool original = argc > 1 && strcmp(argv[1], "--original") == 0;
     char save_dir[MAX_PATH];
     const char *rom = getenv("SM64_TEST_ROM"), *save = getenv("SM64_TEST_SAVE");
@@ -2485,7 +2548,7 @@ int main(int argc, char **argv) {
     check(api.init(&config) == SM64_BRIDGE_ERR_ALREADY_USED && api.get_last_error()[0] != '\0',
           "segundo init e recusado, com mensagem");
 
-    if ((original ? test_original_boot() : beaten ? test_beaten() : warps ? test_warps() : join ? test_join() : closed ? test_closed(argc > 2 ? atoi(argv[2]) : 0) : rules ? test_rules()
+    if ((original ? test_original_boot() : beaten ? test_beaten() : distant ? test_far() : warps ? test_warps() : join ? test_join() : closed ? test_closed(argc > 2 ? atoi(argv[2]) : 0) : rules ? test_rules()
          : moves || captures || bosses || control || characters || looks ? test_modern(captures, bosses, control, characters, looks) : test_direct_boot()) != 0) {
         failures++;
     }

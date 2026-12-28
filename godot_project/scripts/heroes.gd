@@ -13,7 +13,7 @@ const ABOUT: Array[String] = [
 	"O de sempre, sem tirar nem pôr.",
 	"Pula mais alto e cai devagar.",
 	"Segure o pulo para flutuar por um instante.",
-	"Segure o pulo para bater as pernas. No movimento Odyssey, a língua engole inimigos.",
+	"Segure o pulo para bater as pernas. No modo Odyssey, a língua engole inimigos.",
 ]
 ## A cor original de cada um
 const DEFAULT_COLORS: Array[int] = [PlayerColors.RED, PlayerColors.GREEN, PlayerColors.RED, PlayerColors.GREEN]

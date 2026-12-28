@@ -64,10 +64,13 @@ static bool is_other_room(const struct Object *obj) {
 
 /** These hide until Mario is close, by their own means. */
 static bool is_waiting(const struct Object *obj) {
+    if (is_behavior(obj, bhvWaterBombCannon)) {
+        return obj->oAction != 1;
+    }
     if (obj->oAction != 0) {
         return false;
     }
-    return is_behavior(obj, bhvChainChomp)
+    return is_behavior(obj, bhvChainChomp) || is_behavior(obj, bhvEnemyLakitu) || is_behavior(obj, bhvWhirlpool)
            || (is_behavior(obj, bhvHeaveHo) && find_water_level(obj->oPosX, obj->oPosZ) < obj->oPosY);
 }
 
@@ -276,6 +279,36 @@ static bool make_flame(struct Spawn *spawn, const struct Object *owner, s32 i) {
     return true;
 }
 
+/** water_bomb_cannon_act_0(): the barrel points up until the cannon first aims */
+static bool make_barrel(struct Spawn *spawn, const struct Object *owner, s32 i) {
+    if (i >= 1) {
+        return false;
+    }
+    place_spawn(spawn, owner, MODEL_CANNON_BARREL, bhvCannonBarrelBubbles, 1.0f, 0, 0, 0);
+    spawn->obj.oFaceAnglePitch = 0x1C00;
+    return true;
+}
+
+/** cloud_act_spawn_parts() and bhv_cloud_part_update(), for the cloud that blows */
+static bool make_cloud_part(struct Spawn *spawn, const struct Object *owner, s32 i) {
+    static const s8 heights[] = { 11, 8, 12, 8, 9, 9 };
+    const s32 face = 5;
+    if (i > face || owner->oBehParams2ndByte != CLOUD_BP_FWOOSH) {
+        return false;
+    }
+    const f32 size = 2.0f; // two thirds of its scale, 3
+    const s16 angle = owner->oFaceAngleYaw + 0x10000 / 5 * i;
+    place_spawn(spawn, owner, i == face ? MODEL_FWOOSH : MODEL_MIST, bhvCloudPart, size, 0, 0, 0);
+    spawn->obj.oPosX = owner->oHomeX + 25.0f * size * sins(angle);
+    spawn->obj.oPosY = owner->oHomeY + size * heights[i];
+    spawn->obj.oPosZ = owner->oHomeZ + 25.0f * size * coss(angle);
+    spawn->obj.oOpacity = 240;
+    if (i != face) {
+        spawn->obj.header.gfx.node.flags |= GRAPH_RENDER_BILLBOARD;
+    }
+    return true;
+}
+
 static const struct {
     const BehaviorScript *owner;
     bool (*make)(struct Spawn *spawn, const struct Object *owner, s32 i);
@@ -288,6 +321,8 @@ static const struct {
     { bhvPokey, make_pokey_part, 1 << 0 | 1 << 2, MODEL_POKEY_HEAD, false },
     { bhvLllFloatingWoodBridge, make_wood_piece, 1 << 0 | 1 << 2, MODEL_LLL_WOOD_BRIDGE, false },
     { bhvLllRotatingBlockWithFireBars, make_flame, 1 << 0 | 1 << 1 | 1 << 3, MODEL_RED_FLAME, true },
+    { bhvWaterBombCannon, make_barrel, 1 << 0 | 1 << 2, MODEL_CANNON_BARREL, false },
+    { bhvCloud, make_cloud_part, 1 << CLOUD_ACT_FWOOSH_HIDDEN, MODEL_FWOOSH, false },
 };
 
 static struct Spawn *find_spawn(const struct Object *owner, s32 index) {
