@@ -23,7 +23,7 @@ from players import CHARACTERS
 from classics import build as build_classic  # noqa: E402
 from glb import Glb  # noqa: E402
 from models import MODELS  # noqa: E402
-from retarget import dress, retarget  # noqa: E402
+from retarget import dress, retarget, spread_skirt  # noqa: E402
 from sm64_anims import transfer  # noqa: E402
 
 sys.stdout.reconfigure(line_buffering=True)  # O assistente acompanha por aqui
@@ -438,7 +438,7 @@ def add_animations(glb, parts, bones, character):
             part_anim = find_anim(part, name)
             if part_anim is None:
                 continue
-            locals_ = part.skeleton.sample(part_anim, frames)
+            locals_ = part.skeleton.sample(part_anim, frames, character.get("rigid", {}).get(name, ()))
             for i, index in enumerate(part.bones):
                 if bones[index].used:
                     placed = part.placement @ locals_[i] if part.skeleton.parents[i] < 0 else locals_[i]
@@ -449,7 +449,7 @@ def add_animations(glb, parts, bones, character):
         glb.add_animation(name + ("-loop" if anim.loop else ""), frames / FPS, tracks)
 
 
-def add_retargeted(glb, parts, bones, character):
+def add_retargeted(glb, parts, bones, character, groups):
     """As animacoes de outro personagem, no esqueleto deste; config["own"] troca algumas pelas dele."""
     config = character.get("retarget")
     if not config:
@@ -462,6 +462,8 @@ def add_retargeted(glb, parts, bones, character):
     for i, name in enumerate(skeleton.names):
         if name in source.names:
             base[i] = skeleton.rest_local[i]
+    outline = get_outline(groups, bones) if "seated" in config else None
+    skin = outline and {i: outline[index] for i, index in enumerate(part.bones) if index in outline}
     for name in config["anims"]:
         own = name in config["own"]
         anim = part.anims[config["own"][name]] if own else anims[name]
@@ -469,32 +471,68 @@ def add_retargeted(glb, parts, bones, character):
         frames = np.unique(np.append(np.arange(0, last, FRAME_STEP), last)).astype(float)
         locals_ = skeleton.sample(anim, frames) if own else \
             retarget(source, anim, frames, skeleton, base, config, config["grip"].get(name))
+        if name in config.get("seated", ()):
+            spread_skirt(skeleton, locals_, skin)
         tracks = {bones[index].name: decompose(locals_[i]) for i, index in enumerate(part.bones) if bones[index].used}
         glb.add_animation(name + ("-loop" if anim.loop else ""), frames / FPS, tracks)
 
 
-def add_cycles(glb, parts, bones, character):
-    """Ciclos que o arquivo do jogo nao traz (o Koopa Troopa do Odyssey nunca anda):
-    balanca ossos em torno do eixo lateral, sobre o primeiro quadro de outra animacao."""
+def _turn_toward(world, start, end):
+    """Gira um osso, no espaco do modelo, da direcao start para a end."""
+    turned = np.array(mathutils.Vector(start).rotation_difference(mathutils.Vector(end)).to_matrix())
+    world[:3, :3] = turned @ world[:3, :3]
+
+
+def add_reaches(glb, parts, bones, character):
+    """Outra animacao, com uma das maos levada a alguns pontos: ver "reaches" em models.py."""
     part = parts[0]
     skeleton = part.skeleton
-    for name, cycle in character.get("cycles", {}).items():
-        frames = np.arange(0, cycle["frames"] + 1, FRAME_STEP).astype(float)
-        locals_ = skeleton.sample(part.anims[cycle["base"]], np.zeros(len(frames)))
-        worlds = skeleton.worlds(locals_)
-        phase = 2 * np.pi * frames / cycle["frames"]
-        for bone, (amplitude, shift, offset) in cycle["swing"].items():
-            i = skeleton.names.index(bone)
-            angles = np.zeros((len(frames), 3))
-            angles[:, 0] = np.radians(offset + amplitude * np.sin(phase + np.radians(shift)))
-            rotation = np.linalg.qr(worlds[i, :, :3, :3])[0]
-            swing = np.swapaxes(rotation, 1, 2) @ euler_to_matrix(angles) @ rotation
-            locals_[i, :, :3, :3] = locals_[i, :, :3, :3] @ swing
+    for name, reach in character.get("reaches", {}).items():
+        base, path = part.anims[reach["base"]], reach["path"]
+        loops = len(path) == 1
+        last = base.frame_cnt if loops else path[-1][0]
+        frames = np.unique(np.append(np.arange(0, last, FRAME_STEP), last)).astype(float)
+        locals_ = skeleton.sample(base, frames)
+        arm = [skeleton.names.index(bone) for bone in reach["bones"]]
+        for f, frame in enumerate(frames):
+            world = skeleton.worlds(locals_[:, f])
+            shoulder, elbow, wrist = (world[i][:3, 3].copy() for i in arm)
+            goals = [np.array(goal, float) if goal else wrist for _, goal in path]
+            goal = np.array([np.interp(frame, [time for time, _ in path], [point[axis] for point in goals]) for axis in range(3)])
+            upper, lower = np.linalg.norm(elbow - shoulder), np.linalg.norm(wrist - elbow)
+            away = goal - shoulder
+            length = min(np.linalg.norm(away), (upper + lower) * 0.98)
+            away /= np.linalg.norm(away)
+            # O cotovelo dobra para baixo
+            side = np.array([0.0, -1.0, 0.0]) - away * -away[1]
+            along = (upper**2 - lower**2 + length**2) / (2 * length)
+            bent = shoulder + away * along + side / np.linalg.norm(side) * np.sqrt(max(upper**2 - along**2, 0.0))
+            _turn_toward(world[arm[0]], elbow - shoulder, bent - shoulder)
+            world[arm[1]][:3, 3] = bent
+            _turn_toward(world[arm[1]], wrist - elbow, shoulder + away * length - bent)
+            world[arm[2]] = world[arm[1]] @ locals_[arm[2], f]
+            for i in arm[:2]:
+                locals_[i, f] = np.linalg.inv(world[skeleton.parents[i]]) @ world[i]
         tracks = {bones[index].name: decompose(locals_[i]) for i, index in enumerate(part.bones) if bones[index].used}
-        glb.add_animation(name + "-loop", frames / FPS, tracks)
+        glb.add_animation(name + ("-loop" if loops else ""), frames / FPS, tracks)
 
 
-def add_sm64_clips(glb, parts, bones, character):
+def get_outline(groups, bones):
+    """osso -> os vertices mais afastados que ele leva, no espaco dele: bastam para saber o que toca o chao"""
+    directions = np.array([(x, y, z) for x in (-1, 0, 1) for y in (-1, 0, 1) for z in (-1, 0, 1) if (x, y, z) != (0, 0, 0)], float)
+    directions /= np.linalg.norm(directions, axis=1, keepdims=True)
+    result = {}
+    shapes = [shape for group in groups.values() for shape in group]
+    owner = np.concatenate([s.bones[np.arange(len(s.bones)), s.weights.argmax(1)] for s in shapes])
+    position = np.concatenate([s.position for s in shapes])
+    for bone in np.unique(owner):
+        inverse = np.linalg.inv(bones[bone].rest_world)
+        points = position[owner == bone] @ inverse[:3, :3].T + inverse[:3, 3]
+        result[int(bone)] = points[np.unique((points @ directions.T).argmax(0))]
+    return result
+
+
+def add_sm64_clips(glb, parts, bones, character, groups):
     """Animacoes do proprio SM64, no esqueleto do Odyssey: Sm64_<numero>."""
     config = character.get("sm64")
     if not config:
@@ -506,18 +544,21 @@ def add_sm64_clips(glb, parts, bones, character):
         for i, index in enumerate(part.bones):
             base[index] = part.placement @ locals_[i, 0] if part.skeleton.parents[i] < 0 else locals_[i, 0]
     life = None
-    if "eyes_closed" in config:
-        # So para personagens de uma parte: o respiro da animacao de base e os olhos fechados de outra
+    if config.get("life"):
+        # So para personagens de uma parte: o respiro da animacao de base e, se houver, os olhos fechados de outra
         part = parts[0]
         order = np.argsort(part.bones)
         anim = find_anim(part, config["base"])
         life = {"idle": part.skeleton.sample(anim, np.arange(anim.frame_cnt, dtype=float))[order],
-                "closed": part.skeleton.sample(find_anim(part, config["eyes_closed"]), np.zeros(1))[order][:, 0]}
+                "closed": part.skeleton.sample(find_anim(part, config["eyes_closed"]), np.zeros(1))[order][:, 0] if "eyes_closed" in config else None,
+                "skin": get_outline(groups, bones)}
     clips = transfer(config["rig"], config["clips"], [b.name for b in bones], [b.parent for b in bones],
                      np.array([b.rest_world for b in bones]), base, config["size"], life)
     for number, (times, locals_, loops) in clips.items():
         if "retarget" in character:
             dress(parts[0].skeleton, locals_, character["retarget"], loops)
+            if number in character["retarget"].get("seated", ()):
+                spread_skirt(parts[0].skeleton, locals_, get_outline(groups, bones))
         tracks = {bone.name: decompose(locals_[i]) for i, bone in enumerate(bones) if bone.used}
         glb.add_animation(f"Sm64_{number}" + ("-loop" if loops else ""), times, tracks)
 
@@ -608,7 +649,7 @@ def auto_character(name):
     missing = [a for a in config.get("anims", []) if a not in available]
     if missing:
         print(f"{name}.glb: animacoes ausentes: {missing}")
-    return {"parts": [part], "materials": materials, "size": config.get("size", 512), "cycles": config.get("cycles", {}), "sm64": config.get("sm64"),
+    return {"parts": [part], "materials": materials, "size": config.get("size", 512), "reaches": config.get("reaches", {}), "rigid": config.get("rigid", {}), "sm64": config.get("sm64"),
             "skinned": config.get("skinned", False),
             "anims": [a for a in config.get("anims", []) if a in available]}
 
@@ -654,9 +695,9 @@ def convert(name):
             material["alphaMode"], material["alphaCutoff"] = "MASK", 0.5
     if armature is not None:
         add_animations(glb, parts, bones, character)
-        add_retargeted(glb, parts, bones, character)
-        add_cycles(glb, parts, bones, character)
-        add_sm64_clips(glb, parts, bones, character)
+        add_retargeted(glb, parts, bones, character, groups)
+        add_reaches(glb, parts, bones, character)
+        add_sm64_clips(glb, parts, bones, character, groups)
     glb.save(path)
     vertices = sum(len(s.position) for shapes in groups.values() for s in shapes)
     triangles = sum(len(s.triangles) for shapes in groups.values() for s in shapes)

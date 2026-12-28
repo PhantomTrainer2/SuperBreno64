@@ -60,6 +60,7 @@ const BY_ACTION := {
 	0x010208B5: &"FireRun", # BURNING_FALL
 }
 
+const ACT_DIVE_SLIDE := 0x00880456
 ## As do movimento moderno (SM64_ACT_* em sm64_bridge.h), que vencem as de cima.
 const MODERN := {
 	0x0080844D: {clip = &"RollingStart", fade = 0.05, then = &"Rolling", rolling = true}, # ROLLING
@@ -71,7 +72,8 @@ const MODERN := {
 	0x01000892: {clip = &"JumpHipDrop", fade = 0.05}, # GROUND_POUND_JUMP
 	0x00000895: {clip = &"WallSlideL", fade = 0.08}, # WALL_SLIDE
 	0x0188088A: {clip = &"HeadSlidingStart", speed = 1.3, fade = 0.05, then = HOLD}, # DIVE
-	0x00880456: {clip = &"HeadSliding", loop = true, fade = 0.06}, # DIVE_SLIDE
+	# No Odyssey ele desce uma ladeira de areia: no chao plano, as maos ficariam dentro dele
+	ACT_DIVE_SLIDE: {clip = &"HeadSliding", loop = true, fade = 0.06, offset = Vector3(0, 0.13, 0)},
 }
 ## Como o Cappy e jogado, por SM64_THROW_*: para a frente, para cima, para baixo e em volta
 const ACT_CAP_THROW := 0x0000044C
@@ -89,6 +91,8 @@ const AIR_THROWS := [
 ]
 ## As dos outros personagens; as da lingua, so o Yoshi tem
 const FLOAT := {clip = FALLING, speed = 0.7, loop = true, fade = 0.2}
+## Com a saia da Peach, o do Odyssey a deixaria de cabeca para baixo
+const GOWN_SLIDE := {clip = &"Sm64_137", fade = 0.08}
 const FLUTTER := {clip = &"JumpFlap", speed = 2.0, loop = true, fade = 0.06}
 const TONGUE := {clip = &"EatStart", fade = 0.03, then = &"Eat"}
 const SWALLOW := {clip = &"EatEnd", fade = 0.06, then = &"Wait"}
@@ -239,6 +243,8 @@ static func find_own(hero: int, mario: Dictionary) -> Dictionary:
 	if hero == Heroes.YOSHI and mario.action != ACT_CAP_REEL \
 			and (mario.get("cap", {}) or mario.action in [ACT_CAP_THROW, ACT_CAP_THROW_AIR]):
 		return TONGUE
+	if hero == Heroes.PEACH and mario.action == ACT_DIVE_SLIDE:
+		return GOWN_SLIDE
 	return [{}, FLOAT, FLUTTER][clampi(mario.get("ability", 0), 0, 2)]
 
 

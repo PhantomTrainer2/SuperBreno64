@@ -72,6 +72,9 @@ PEACH = {
     **moves(skirt={"Skirt1": 0.2, "Skirt2": 0.5, "Skirt3": 0.8, "Skirt4": 0.9, "Skirt5": 1.0, "Skirt6": 1.0,
                    "LoinsL1": 0.8, "LoinsL2": 0.8, "LoinsR1": 0.8, "LoinsR2": 0.8},
             strides=("Run", "DashFast", "FireRun"),
+            # Sentada, deitada ou escorregando: a saia toca o chao
+            seated=(1, 3, 16, 44, 46, 47, 50, 90, 101, 116, 117, 123, 124, 132, 133, 134, 135, 137, 138, 139, 140, 141, 143,
+                    181, 182, 183, 184, 200, 201, "SlopeSlide", "HeadSliding", "HeadSlidingStart", "HipDropLand"),
             loose={"Skirt4": 0.6, "Skirt5": 0.5, "Skirt6": 0.45, "Loins": 0.55, "Hair": 0.45, "Pony": 0.5, "Hane": 0.6, "Earring": 0.4}),
 }
 SKIN = {"albedo": "YohsiBody_alb", "roughness": "YohsiBody_rgh", "normal": "YohsiBody_nrm"}

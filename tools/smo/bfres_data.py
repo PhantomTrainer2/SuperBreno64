@@ -136,8 +136,8 @@ class Skeleton:
             world[i] = local[i] if parent < 0 else world[parent] @ local[i]
         return world
 
-    def sample(self, anim, frames):
-        """Matrizes locais [ossos, quadros, 4, 4] de uma .fska nos quadros pedidos."""
+    def sample(self, anim, frames, rigid=()):
+        """Matrizes locais [ossos, quadros, 4, 4] de uma .fska nos quadros pedidos; rigid: ossos que nao esticam."""
         frames = np.asarray(frames, float)
         if anim.loop and anim.frame_cnt > 0:
             frames = np.where(frames > anim.frame_cnt, frames % anim.frame_cnt, frames)
@@ -159,6 +159,8 @@ class Skeleton:
                 values[bone, :, 6:10] = base.rotate
             for curve in bone_anim.curves:
                 values[bone, :, CHANNEL_BY_OFFSET[curve.anim_data_offset]] = evaluate_curve(curve, frames)
+        for name in rigid:
+            values[index[name], :, 0:3] = 1.0
         return self.locals(values[..., 0:3], values[..., 3:6], values[..., 6:9])
 
 

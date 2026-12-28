@@ -31,6 +31,7 @@ var _worst_frame := 0.0
 var _marked_underruns := 0
 var _checks := 0
 var _script_errors := ScriptErrors.new()
+var _flicker: FlickerWatch
 ## Pose do Mario no ultimo quadro, ha quanto tempo ela nao muda e o que ja congelou
 var _pose: Array[Transform3D] = []
 var _still := 0.0
@@ -65,6 +66,8 @@ func _ready() -> void:
 	get_window().mode = Window.MODE_FULLSCREEN
 	add_child(pilot)
 	pilot.main = main
+	_flicker = FlickerWatch.new(main)
+	add_child(_flicker)
 	main.input_override = pilot.get_input
 	var scenario: String = get_option("scenario", "garden")
 	print("== Teste: %s" % scenario)
@@ -79,6 +82,7 @@ func _ready() -> void:
 		"controls": await _run_controls()
 		_: check(false, "cenario desconhecido")
 	check(_frozen.is_empty(), "nenhuma pose do Mario congelada: %s" % _frozen)
+	check(_flicker.found.is_empty(), "nenhum personagem tremendo entre duas poses: %s" % _flicker.found)
 	if _checks == 0 or _script_errors.count > 0:
 		check(false, "%d verificacoes, %d erros de script" % [_checks, _script_errors.count])
 	var variants := MaterialFactory.remember_variants()
@@ -90,6 +94,7 @@ func _ready() -> void:
 
 func _process(_delta: float) -> void:
 	var now := Time.get_ticks_usec()
+	_flicker.set_process(not _measuring) # Ele pesaria na medida
 	if _measuring:
 		_frame_times.append((now - _last_frame) / 1000.0)
 	_worst_frame = maxf(_worst_frame, (now - _last_frame) / 1000.0)

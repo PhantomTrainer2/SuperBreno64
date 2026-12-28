@@ -20,6 +20,12 @@ SKIRT_SWING = 0.3
 STRIDE_LIMITS = {"Leg{}1": np.radians(12.0), "Leg{}2": np.radians(17.0)}
 FOOT_LIMIT = np.radians(35.0) # em relacao a canela
 RUNNING_SKIRT = 0.94
+# O quanto a saia pode se achatar contra o chao
+THINNEST_SKIRT = 0.3
+# e, se nao bastar, subir, em centimetros
+HIGHEST_SKIRT = 18.0
+# Quanto ela esta deitada (o seno do angulo com a vertical): sem achatar e achatada de todo
+UPRIGHT_SKIRT, LYING_SKIRT = 0.7, 0.95
 
 
 def turns(worlds):
@@ -109,6 +115,42 @@ def dress(skeleton, local, config, loops, running=False):
                 local[i] = np.linalg.inv(world[parent]) @ world[i]
     if "loose" in config:
         _loosen(names, skeleton.parents, np.swapaxes(world, 0, 1).copy(), local, config["loose"], loops)
+
+
+def spread_skirt(skeleton, local, skin):
+    """No chao, a saia achata-se contra ele, em vez de atravessa-lo. skin: como em get_outline()."""
+    world = skeleton.worlds(local)
+    skirt = [i for i, name in enumerate(skeleton.names) if name.startswith("Skirt") and i in skin]
+    squash = {i: np.ones((local.shape[1], 3)) for i in skirt}
+    rise = {i: np.zeros(local.shape[1]) for i in skirt}
+    for i in skirt:
+        points = skin[i]
+        for f, matrix in enumerate(world[i]):
+            height = matrix[1, 3] + points[:, 0] * matrix[1, 0]
+            below = -(points[:, 1:] @ matrix[1, 1:3])
+            under = below > 1.0
+            if not under.any():
+                continue
+            left = np.clip((np.maximum(height[under], 0.0) / below[under]).min(), THINNEST_SKIRT, 1.0)
+            up = matrix[1, 1:3] ** 2
+            # De pe, ela so desce; deitada, achata-se
+            lying = np.clip((np.sqrt(up.sum()) - UPRIGHT_SKIRT) / (LYING_SKIRT - UPRIGHT_SKIRT), 0.0, 1.0)
+            lying *= lying * (3 - 2 * lying)
+            squash[i][f, 1:] = 1 - (1 - left) * lying * np.minimum(1.0, 2 * up / up.sum())
+            lowest = matrix[1, 3] + (points @ (matrix[1, :3] * squash[i][f])).min()
+            rise[i][f] = np.clip(-lowest, 0.0, HIGHEST_SKIRT) * lying
+    above = {}
+    for i in skirt:
+        parent = skeleton.parents[i]
+        squashed = world[i].copy()
+        squashed[:, :3, :3] *= squash[i][:, None]
+        squashed[:, 1, 3] += rise[i]
+        over = above.get(parent, world[parent])
+        local[i] = np.linalg.inv(over) @ squashed
+        # Um osso so guarda giro e escala: fica a direcao dele, e o que se perde nao passa para o seguinte
+        turn, size = np.linalg.qr(local[i][:, :3, :3])
+        local[i][:, :3, :3] = turn * np.diagonal(size, axis1=1, axis2=2)[:, None]
+        above[i] = over @ local[i]
 
 
 def retarget(source, anim, frames, target, base, config, grip=None):

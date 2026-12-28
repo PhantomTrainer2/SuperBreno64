@@ -32,7 +32,7 @@ func run(test: Node) -> void:
 	_main.input_override = _get_input
 	var parts := {ceiling = _ceiling, cannon = _cannon, zones = _zones, death = _death, door = _door, slope = _slope,
 			bowser = _bowser, dorrie = _dorrie, mips = _mips, piranha = _piranha, objects = _objects,
-			fight = _fight, scenery = _scenery, bubble = _bubble, shaders = _shaders}
+			fight = _fight, cast = _cast, scenery = _scenery, bubble = _bubble, shaders = _shaders}
 	for part in (test.get_option("only", "ceiling,cannon,death,door,slope") as String).split(","):
 		_sheet = Image.create_empty(TILE.x * COLUMNS, TILE.y * 4, false, Image.FORMAT_RGB8)
 		_count = 0
@@ -479,6 +479,26 @@ func _objects() -> void:
 				Vector3(0.45, 0.45, portrait[4] if portrait.size() > 4 else 1.0).normalized() * distance)
 
 
+## O elenco em acao: [fase, area, estrela, behavior, distancia, ticks entre as fotos, onde por o Mario
+## em relacao a ele, por onde o Mario chega]
+const CAST: Array[Array] = [
+	[9, 1, 1, &"bhvGoomba", 3.0, 5, Vector3(3.5, 0.3, 0)], [13, 1, 1, &"bhvKoopa", 3.2, 6, Vector3(3.0, 0.3, 0)],
+	[9, 1, 1, &"bhvChainChomp", 8.0, 6, Vector3(5.0, 0.3, 3.0)], [9, 1, 2, &"bhvKoopa", 6.0, 6, Vector3(2.0, 0.3, 0)],
+	[13, 1, 1, &"bhvFirePiranhaPlant", 9.0, 5, Vector3(5.0, 0.5, 0)], [13, 1, 1, &"bhvEnemyLakitu", 5.0, 8, Vector3(4.0, 0.3, 0)],
+	[24, 1, 2, &"bhvBulletBill", 8.0, 6, Vector3(0, 0.3, 9.0)],
+	[6, 1, 1, &"bhvToadMessage", 3.0, 8, Vector3(1.2, 0.2, 1.2), Vector3(-15.0, 0.3, 12.0)],
+]
+
+
+func _cast() -> void:
+	var wanted: String = _test.get_option("object", "")
+	for role: Array in CAST:
+		if wanted != "%d_%d_%d_%s" % [role[0], role[1], role[2], String(role[3]).trim_prefix("bhv")]:
+			continue
+		if await _go(role[0], role[2], role[1], role[7] if role.size() > 7 else Vector3(-63, 1, 62)):
+			await _film(role[3], role[4], 24, role[5], role[6])
+
+
 ## Chamada a cada tick de uma filmagem, e as animacoes que apareceram nela
 var _film_pilot := Callable()
 var _clock := 0.0
@@ -505,7 +525,7 @@ func _film(behavior: StringName, distance: float, shots: int, every: int, near: 
 			target.get("anim_frame", -1), view.get_clip(target.slot)])
 		_seen[view.get_clip(target.slot)] = i
 		var center: Vector3 = target.position + Vector3.UP * distance * 0.17
-		await _shoot(center, view.get_facing(target.slot) * Vector3(1.0, 0.25, 0.4).normalized() * distance)
+		await _shoot(center, view.get_facing(target.slot) * Vector3(-1.0 if behavior == &"bhvEnemyLakitu" else 1.0, 0.25, 0.4).normalized() * distance)
 
 
 ## Troca de fase varias vezes e mede o pior quadro de cada troca, da entrada ate o jogo andar.

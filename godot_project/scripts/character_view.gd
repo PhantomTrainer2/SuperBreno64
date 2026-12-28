@@ -5,6 +5,8 @@ extends Node3D
 ## (pooling) em vez de criados e apagados. A tabela fica em characters.gd.
 
 const FADE := 0.12
+## Entre animacoes calmas, que se repetem; as outras sao golpes e sustos, que tem de aparecer logo
+const CALM_FADE := 0.22
 
 
 class Actor:
@@ -50,6 +52,10 @@ func get_slots() -> Array:
 
 func get_facing(slot: int) -> Basis:
 	return _by_slot[slot].root.global_basis.orthonormalized() if _by_slot.has(slot) else Basis.IDENTITY
+
+
+func get_skeleton(slot: int) -> Skeleton3D:
+	return _by_slot[slot].root.find_children("*", "Skeleton3D", true, false)[0] if _by_slot.has(slot) else null
 
 
 func get_clip(slot: int) -> StringName:
@@ -114,12 +120,21 @@ func _pose(actor: Actor, object: Dictionary, fraction: float, delta: float) -> v
 
 	object.size = size
 	var next: Array = _info.clips.call(object)
-	actor.players[0].speed_scale = next[1]
 	var player := actor.players[0]
+	if not player.has_animation(next[0]) and player.has_animation(&"Wait"):
+		next = [&"Wait", 1.0] # Uma hackrom pode ter animacoes que o original nao tem
+	player.speed_scale = next[1]
 	var changed: bool = next[0] != actor.clip
 	if changed:
+		var fresh := actor.clip == &""
+		var calm := next.size() == 2 and player.has_animation(next[0]) \
+				and player.get_animation(next[0]).loop_mode != Animation.LOOP_NONE
 		actor.clip = next[0]
-		player.play(next[0], FADE)
+		# Quem segue o SM64 nao anda sozinho: ao chegar ao fim, tocaria de novo a cada quadro e tremeria
+		player.play(next[0], CALM_FADE if calm else FADE, 1.0 if next.size() == 2 else 0.0)
+		if fresh and calm:
+			# Cada um no seu passo: um grupo que aparece junto nao anda em coro
+			player.seek(randf() * player.current_animation_length)
 	elif next.size() == 2 and Characters.AFTER.has(actor.clip) and player.current_animation == "" \
 			and player.has_animation(Characters.AFTER[actor.clip]):
 		player.play(Characters.AFTER[actor.clip], FADE)
@@ -147,8 +162,6 @@ func _follow(actor: Actor, frame: int, fraction: float, changed: bool) -> void:
 		actor.frames = Vector2(maxf(frame - 1.0, 0.0) if jumped else actor.frames.y, frame)
 	actor.tick = tick
 	var player := actor.players[0]
-	if player.current_animation == "":
-		player.play(actor.clip)
 	player.seek(minf(lerpf(actor.frames.x, actor.frames.y, fraction) / 30.0, player.current_animation_length - 0.001))
 
 

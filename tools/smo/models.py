@@ -9,14 +9,12 @@
     crease    refaz as normais, com quina a partir deste angulo
     size      lado maximo das texturas
     skinned   mantem os ossos mesmo sem animacoes
-    cycles    animacoes criadas aqui; ver add_cycles() em convert.py
+    reaches   animacoes criadas aqui, de outra (base) e do caminho de uma das maos: [quadro a 60 por
+              segundo, ponto em centimetros, ou None para onde a base a leva]; um ponto so repete
+    rigid     ossos que nao esticam em certas animacoes, para nao deformar o que levam
+    sm64      animacoes do proprio SM64; ver sm64_anims.py
 """
 
-# osso: amplitude, fase e deslocamento, em graus
-WALK = {"LegL1": (32, 0, 0), "LegR1": (32, 180, 0), "LegL2": (20, 90, 20), "LegR2": (20, 270, 20),
-        "ArmL1": (25, 180, 0), "ArmR1": (25, 0, 0), "Spine1": (3, 0, 4)}
-RUN = {"LegL1": (50, 0, -8), "LegR1": (50, 180, -8), "LegL2": (35, 90, 35), "LegR2": (35, 270, 35),
-       "ArmL1": (45, 180, 0), "ArmR1": (45, 0, 0), "Spine1": (4, 0, 12)}
 LEAVES = {"alpha": True, "roughness": 0.85, "metal": 0.0}
 
 MODELS = {
@@ -56,13 +54,18 @@ MODELS = {
     # Inimigos
     "koopa": {"archive": "NokonokoNpc", "hide": "EyeAngry|EyeClose|EyeHalf|EyeQuarter",
               "anims": ["Wait", "Turn", "Reaction", "ReactionCap", "JumpStart", "JumpEnd", "Talk", "ResultWin", "ResultLose"],
-              "cycles": {"Walk": {"base": "Wait", "frames": 32, "swing": WALK}, "Run": {"base": "Wait", "frames": 20, "swing": RUN}}},
+              "sm64": {"rig": "koopa", "base": "Wait", "life": True, "size": 0.55, "clips": [i for i in range(14) if i != 7]}},
     "chomp": {"archive": "Wanwan", "hide": "Mustache|eyeAO",
               "anims": ["Wait", "Attack", "AttackSign", "AttackPull", "Return", "Turn"]},
     "piranha": {"archive": "PackunPoison", "hide": "mustache|^Head2|^Head3",
-                "anims": ["Wait", "Attack", "AttackSign", "Swoon", "PressDown", "BlowDown", "SwoonStart"]},
+                "anims": ["Wait", "Attack", "AttackSign", "Swoon", "PressDown", "BlowDown", "SwoonStart"],
+                "rigid": {clip: ("Spin1", "Spin2", "Spin3", "Spin4") for clip in ("Swoon", "SwoonStart")}},
     "lakitu": {"archive": "Jugem", "hide": "Mustache|Blow|EyeAngry|EyeClose|EyeHalf|MarioEye|HandOpen|LensMT|Rod",
-               "anims": ["Wait", "Reaction", "HackMove"]},
+               "anims": ["Wait", "Reaction", "HackMove"],
+               # O espinho que ele carrega e joga; o jogo o solta no quadro 2 dos 12 da animacao dele
+               "reaches": {"Carry": {"base": "Wait", "bones": ("ArmR1", "ArmR2", "WristR"), "path": [(0, (-68, 101, 21))]},
+                           "Throw": {"base": "Wait", "bones": ("ArmR1", "ArmR2", "WristR"),
+                                     "path": [(0, (-68, 101, 21)), (4, (-66, 112, 26)), (10, (-22, 98, 100)), (15, (-20, 92, 98)), (24, None)]}}},
     "lakitu_cloud": {"archive": "JugemCloud", "anims": ["Wait", "Move", "Reaction"]},
     "spiny": {"archive": "Togezo", "hide": "EyeClose|EyeHarf", "anims": ["Wait", "Walk", "Run", "Fall", "Land", "BlowDown"]},
     "bullet_bill": {"archive": "Killer", "hide": "^Eye1|^Eye2", "anims": ["FlyWait", "Standby"]},
@@ -72,11 +75,13 @@ MODELS = {
                "anims": ["Angry", "AttackTail", "AttackTailSign", "DamageCollide", "DownLand", "DownLandEnd", "DownLandStart",
                          "DownJump", "FireBeam", "FireBeamSign", "FireBeamStart", "FireBeamEnd", "GuardFirst", "Guard1",
                          "HipDrop", "HipDropLand", "HipDropSign", "Jump", "JumpEnd", "Wait", "Move", "Swoon", "ThrowBallL"],
-               "sm64": {"rig": "bowser", "base": "Wait", "eyes_closed": "DownLand", "size": 0.86, "clips": [i for i in range(27) if i != 4]}},
+               "sm64": {"rig": "bowser", "base": "Wait", "life": True, "eyes_closed": "DownLand", "size": 0.86, "clips": [i for i in range(27) if i != 4]}},
     # Amigos
     "peach": {"archive": "Peach", "anims_from": "PeachAnimation", "hide": "EyeClose|EyeHalf|EyeSmile|Tiara",
-              "anims": ["Wait", "Reaction", "TestFace"]},
-    "toad": {"archive": "KinopioNpc", "hide": "^Eye0[1-9]|^Face0[1-9]", "anims": ["Wait", "Talk", "Reaction", "Surprise", "Scared"]},
+              "anims": ["Wait", "Reaction", "TestFace"],
+              "sm64": {"rig": "peach", "base": "Wait", "life": True, "size": 1.0, "clips": list(range(12))}},
+    "toad": {"archive": "KinopioNpc", "hide": "^Eye0[1-9]|^Face0[1-9]", "anims": ["Wait", "Talk", "Reaction", "Surprise", "Scared"],
+             "sm64": {"rig": "toad", "base": "Wait", "life": True, "size": 0.84, "clips": list(range(8))}},
     "yoshi": {"archive": "Yoshi", "hide": "^Eye[12]|Hand[LR]0[12]|Mustache|ShellModel",
               "anims": ["Wait", "Walk", "Run", "Jump", "Fall", "Land", "Turn"]},
     "dorrie": {"archive": "Doshi", "anims": ["Swim", "Wait", "Run", "Reaction"]},
