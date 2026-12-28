@@ -42,10 +42,10 @@ class Archive:
         self.model = next(iter(self.res.models.values()), None)
         self.anims = {anim.name: anim for anim in self.res.skeletal_anims.values()}
 
-    def textures(self, wanted=None) -> dict:
+    def textures(self, wanted=None, as_stored=False) -> dict:
         """nome -> pixels float32 [altura, largura, 4], de cima para baixo, como gravados
         (sRGB nas cores). Normais BC5 ja vem com o Z reconstruido, em 0..1.
-        wanted: so estes nomes; None = todos."""
+        wanted: so estes nomes; None = todos. as_stored: nao mexe nas cores gravadas lineares."""
         result = {}
         bntx = addon_module("bntx")
         for entry in self.res.external_files:
@@ -63,8 +63,15 @@ class Archive:
                     pixels = _encode_normal(pixels[..., :2] - 0.5)
                 else:
                     pixels = _apply_channel_swizzle(pixels, tex.channel_types)
+                    # As cores cinza, como o branco do olho, usam um formato sem versao sRGB
+                    if not as_stored and "_alb" in tex.name and tex.fmt_dtype == tex.TextureDataType.UNORM:
+                        pixels[..., :3] = linear_to_srgb(pixels[..., :3])
                 result[tex.name] = pixels
         return result
+
+
+def linear_to_srgb(c):
+    return np.where(c <= 0.0031308, c * 12.92, 1.055 * np.maximum(c, 1e-9) ** (1 / 2.4) - 0.055)
 
 
 def _encode_normal(xy):

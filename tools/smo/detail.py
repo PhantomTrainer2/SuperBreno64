@@ -150,7 +150,7 @@ def save(name, pixels):
 
 
 def save_lava():
-    found = Archive(EXTRACTED, LAVA).textures({"LavaHot_alb", "LavaHot_ind", "LavaHot_nrm"})
+    found = Archive(EXTRACTED, LAVA).textures({"LavaHot_alb", "LavaHot_ind", "LavaHot_nrm"}, as_stored=True)
     heat, pull, normal = (found[f"LavaHot_{kind}"] for kind in ("alb", "ind", "nrm"))
     save("lava", np.dstack([heat[..., 0], pull[..., 0], normal[..., 0], normal[..., 1]]).astype(np.float32))
 

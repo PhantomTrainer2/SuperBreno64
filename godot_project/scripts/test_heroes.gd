@@ -215,10 +215,14 @@ func _check_voices() -> void:
 			_test.check(voice.said.is_empty(), "o Mario segue com a voz do jogo")
 			return
 		_test.check(voice.has_voice(hero) and HeroVoice.Kind.JUMP in voice.said and HeroVoice.Kind.HURT not in voice.said, "%s fala ao pular: %s (voz %s, acao 0x%08X)" % [name, voice.said, voice.has_voice(hero), _runtime.get_mario().action])
-		for kind: int in HeroVoice.LINES[hero]:
-			for line: AudioStreamWAV in voice._lines[hero][kind]:
+		var known: Dictionary = voice._lines[hero]
+		for id: int in HeroVoice.KINDS:
+			if id not in known:
+				_test.check(id >= 0xF0 and hero != Heroes.YOSHI, "%s nao tem o que dizer no som 0x%02X" % [name, id])
+				continue
+			for line: AudioStreamWAV in known[id]:
 				if line.get_length() < 0.05 or line.get_length() > 2.0:
-					_test.check(false, "%s: %s de %.2f s" % [name, HeroVoice.Kind.keys()[kind], line.get_length()])
+					_test.check(false, "%s: som 0x%02X de %.2f s" % [name, id, line.get_length()])
 	voice.stop()
 
 

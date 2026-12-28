@@ -18,7 +18,7 @@ import mathutils
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bfres_data import Archive, Shape, Skeleton, enable_addon, euler_to_matrix  # noqa: E402
+from bfres_data import Archive, Shape, Skeleton, enable_addon, euler_to_matrix, linear_to_srgb  # noqa: E402
 from players import CHARACTERS
 from classics import build as build_classic  # noqa: E402
 from glb import Glb  # noqa: E402
@@ -217,10 +217,6 @@ def srgb_to_linear(c):
     return np.where(c <= 0.04045, c / 12.92, ((np.maximum(c, 0) + 0.055) / 1.055) ** 2.4)
 
 
-def linear_to_srgb(c):
-    return np.where(c <= 0.0031308, c * 12.92, 1.055 * np.maximum(c, 1e-9) ** (1 / 2.4) - 0.055)
-
-
 def tint(pixels, color):
     """Multiplica em espaco linear, como o shader do jogo."""
     out = pixels.copy()
@@ -252,6 +248,18 @@ def resize(pixels, height, width):
     ys = (np.arange(height) * pixels.shape[0] // height)[:, None]
     xs = (np.arange(width) * pixels.shape[1] // width)[None, :]
     return pixels[ys, xs]
+
+
+def fold(shapes, axes):
+    """A mesma repeticao, sem dobrar a textura: traz a malha para dentro do quadrado. So serve
+    quando nenhum triangulo atravessa a borda dele."""
+    for shape in shapes:
+        for axis in axes:
+            values = shape.uv[:, "xy".index(axis)]
+            corners = values[shape.triangles]
+            if (np.floor(corners.min(1) + 0.01) < np.floor(corners.max(1) - 0.01)).any():
+                raise SystemExit(f"a malha atravessa a borda da textura em {axis}")
+            values[:] = 1.0 - np.abs(values % 2.0 - 1.0)
 
 
 def mirror(pixels, axes):
@@ -677,6 +685,7 @@ def convert(name):
     for group, shapes in groups.items():
         config = character["materials"][group]
         material = build_material(group, config, textures, images)
+        fold(shapes, config.get("fold", ""))
         # As texturas espelhadas tem o dobro do tamanho em cada eixo
         build_mesh(group, shapes, bones, material, armature, 0.5 if "mirror" in config else 1.0)
 
