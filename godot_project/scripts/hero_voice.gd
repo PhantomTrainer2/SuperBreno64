@@ -4,7 +4,8 @@ extends AudioStreamPlayer
 ## personagem, sempre feita dos arquivos do proprio jogador. Sem eles, continua a voz do Mario.
 ##
 ## O Yoshi tem as falas dele no Odyssey. O Luigi e a Peach nao tem gritos em nenhum dos dois
-## jogos: dizem as do Mario 64, com a voz trocada pelo VoiceChanger.
+## jogos: dizem as do Mario 64, com a voz trocada pelo VoiceChanger. O timbre da Peach vem do
+## que ela diz na carta e no final do Mario 64.
 
 enum Kind { NONE, JUMP, CHEER, EFFORT, THROW, SCARED, FALL, HURT, TONGUE, SWALLOW, FLUTTER }
 
@@ -36,14 +37,23 @@ const SAME := {
 }
 ## Como a voz do Mario vira a de cada um: [garganta, para onde vai o la de 440 Hz, quanto a
 ## melodia varia, timbre em dB de grave a agudo]. Medido nas falas da Peach no Mario 64 e nas do
-## Luigi no Odyssey.
+## Luigi no Odyssey e nos desenhos.
 const SPEAKERS := {
-	Heroes.LUIGI: [0.95, 405.0, 0.92, [2.0, 4.0, -1.0, -3.0, -0.5, 0.0, 1.0]],
-	Heroes.PEACH: [1.17, 455.0, 0.75, [5.0, 3.0, 1.0, -1.0, -3.0, -2.0, -2.0]],
+	Heroes.LUIGI: [0.94, 390.0, 0.97, [-1.0, 4.0, 0.0, -2.0, 1.5, 0.0, 0.0]],
+	Heroes.PEACH: [1.0, 470.0, 0.75, []],
 }
+## As gravacoes da Peach na ROM: [banco, instrumento]
+const PEACH := {
+	"PeachLetter": [10, 15], "PeachMario": [10, 16], "PeachStars": [10, 17], "PeachThanks": [10, 18],
+	"PeachThankYou": [10, 19], "PeachSpecial": [10, 20], "PeachCake": [10, 21], "PeachForMario": [10, 22],
+	"PeachMario2": [10, 23],
+}
+## A garganta dela perto da do Mario, e quanto do timbre vem direto das gravacoes
+const PEACH_TRACT := 1.17
+const PEACH_LIKENESS := 0.75
 
-## O Yoshi do Odyssey e um filhote; aqui ele fala um pouco mais grave
-const YOSHI_PITCH := 0.86
+## O Yoshi fala quase como no Odyssey, so um pouco menos agudo
+const YOSHI_PITCH := 0.95
 ## O que o Yoshi diz em cada caso: [fala] inteira ou [fala, comeco, fim, tom no comeco, tom no fim]
 const YOSHI := {
 	Kind.JUMP: [["WsNvYoshiJump_ha"], ["WsNvYoshiJump_ho_2"], ["WsNvYoshiJump_ya"], ["WsNvYoshiJumpM_Yah"], ["WsNvYoshiJumpM_Ya"]],
@@ -151,6 +161,8 @@ static func _read_mario(hero: int, folder: String, read_lines: Dictionary) -> vo
 	var places := {}
 	for id: int in MARIO:
 		places["Mario%02X" % id] = MARIO[id]
+	if hero == Heroes.PEACH:
+		places.merge(PEACH)
 	var names: Array[String] = []
 	names.assign(places.keys())
 	var sounds := OdysseySounds.load_or_read_effects("", folder, names)
@@ -160,14 +172,21 @@ static func _read_mario(hero: int, folder: String, read_lines: Dictionary) -> vo
 	if sounds.is_empty():
 		return
 	var speaker: Array = SPEAKERS[hero]
-	for id: int in MARIO:
+	var said_lines := MARIO.keys().map(func(id: int) -> PackedByteArray:
 		var sound := sounds["Mario%02X" % id]
+		return VoiceChanger.change(VoiceChanger.play(sound.data, sound.mix_rate, MARIO[id][2], MARIO[id][3]),
+				speaker[0], speaker[1], speaker[2], speaker[3]))
+	if hero == Heroes.PEACH:
+		var recorded := PEACH.keys().map(func(name: String) -> PackedByteArray:
+			return VoiceChanger.play(sounds[name].data, sounds[name].mix_rate, 0.0, 0.0))
+		said_lines = VoiceChanger.imitate(said_lines, recorded, PEACH_TRACT, PEACH_LIKENESS)
+	for i in said_lines.size():
+		var id: int = MARIO.keys()[i]
 		var line: Array = MARIO[id]
 		var wave := AudioStreamWAV.new()
 		wave.format = AudioStreamWAV.FORMAT_16_BITS
 		wave.mix_rate = VoiceChanger.RATE
-		wave.data = VoiceChanger.change(VoiceChanger.play(sound.data, sound.mix_rate, line[2], line[3]),
-				speaker[0], speaker[1], speaker[2], speaker[3])
+		wave.data = said_lines[i]
 		read_lines[id] = [cut(wave, 0.0, line[4] if line.size() > 4 else wave.get_length(), 1.0, 1.0)]
 	for id: int in SAME:
 		read_lines[id] = read_lines[SAME[id]]

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <godot_cpp/core/object.hpp>
+#include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
 
@@ -23,6 +24,12 @@ public:
 	// the BANDS. Goes in and comes out at RATE.
 	static PackedByteArray change(const PackedByteArray &p_samples, double p_tract, double p_tone, double p_range,
 			const PackedFloat32Array &p_timbre);
+
+	// Gives lines the timbre of a speaker, from recordings of them saying other things: at each
+	// moment, that of the recorded moments that sound most alike. p_tract as in change();
+	// p_likeness: from 0, only the usual balance of the speaker, to 1, only what was recorded.
+	// Arrays of samples at RATE, and gives back as many lines as it got.
+	static Array imitate(const Array &p_lines, const Array &p_speaker, double p_tract, double p_likeness);
 
 protected:
 	static void _bind_methods();
