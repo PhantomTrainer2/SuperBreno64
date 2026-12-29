@@ -54,7 +54,7 @@ O assistente abre sozinho.
      dá para acompanhar na barra e no registro.
   5. "Jogar". Nas próximas vezes o jogo abre direto no menu.
 
-Na primeira abertura aparece "Preparando os gráficos" por cerca de um minuto. Nas próximas
+Na primeira abertura aparece "Preparando os gráficos" por alguns minutos. Nas próximas
 são poucos segundos.
 
 Para trocar de ROM ou de RomFS, use "Reconstruir / Alterar ROMs" no menu inicial.

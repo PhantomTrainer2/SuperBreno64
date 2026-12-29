@@ -122,10 +122,10 @@ func _warm_up_shaders() -> void:
 	var warm_up := ShaderWarmUp.new()
 	var started := Time.get_ticks_msec()
 	warm_up.progressed.connect(func(done: int, total: int) -> void:
-		if Time.get_ticks_msec() - started > 700:
+		if done == 0 or Time.get_ticks_msec() - started > 700:
 			hud.show_message("Preparando os gráficos: %d%%\nSó demora na primeira vez." % (100 * done / total)))
 	add_child(warm_up)
-	await warm_up.run()
+	await warm_up.run(objects.get_samples())
 	hud.show_message("")
 	camera.make_current()
 	print("  shaders prontos em %d ms" % (Time.get_ticks_msec() - started))

@@ -129,6 +129,32 @@ func _keep_loading() -> void:
 		ResourceLoader.load_threaded_request(_loading[0])
 
 
+## Para ShaderWarmUp: funcoes que montam um de cada, para a placa de video ja conhecer todos.
+func get_samples() -> Array[Callable]:
+	var samples: Array[Callable] = []
+	for view: CharacterView in characters.values():
+		samples.append(view.make_sample)
+	for props: Dictionary in [PROPS, PROPS_BY_BEHAVIOR]:
+		for prop: Dictionary in props.values():
+			if ResourceLoader.exists(GameFiles.model(prop.model)):
+				samples.append(func() -> Node3D: return make_lot(_get_prop_mesh(prop, _get_prop_key(prop))))
+	for plant: Array in UNDERGROWTH:
+		if ResourceLoader.exists(GameFiles.model(plant[0])):
+			samples.append(func() -> Node3D: return make_lot(_get_plant_mesh(plant)))
+	return samples
+
+
+## Um lote com um so.
+static func make_lot(mesh: Mesh) -> MultiMeshInstance3D:
+	var instance := MultiMeshInstance3D.new()
+	instance.multimesh = MultiMesh.new()
+	instance.multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	instance.multimesh.mesh = mesh
+	instance.multimesh.instance_count = 1
+	instance.multimesh.set_instance_transform(0, Transform3D.IDENTITY)
+	return instance
+
+
 func get_character_count(id: StringName) -> int:
 	return characters[id].get_count() if characters.has(id) else 0
 
@@ -152,7 +178,7 @@ func _classify(behavior: StringName, model_id: int, _animated: bool) -> int:
 	var prop: Dictionary = PROPS_BY_BEHAVIOR.get(behavior, PROPS.get(model_id, {}))
 	if prop.is_empty() or not ResourceLoader.exists(GameFiles.model(prop.model)):
 		return SM64Runtime.OBJECT_ORIGINAL
-	var key := "%s %s" % [prop.model, prop.get("coin", prop.get("ghost", ""))]
+	var key := _get_prop_key(prop)
 	if not _batch_by_model.has(key):
 		_batch_by_model[key] = _add_batch(_get_prop_mesh(prop, key), key)
 	return _batch_by_model[key]
@@ -236,6 +262,10 @@ func _add_batch(mesh: Mesh, batch_name: String, colors := false) -> int:
 
 
 # Itens do Odyssey
+
+static func _get_prop_key(prop: Dictionary) -> String:
+	return "%s %s" % [prop.model, prop.get("coin", prop.get("ghost", ""))]
+
 
 func _get_prop_mesh(prop: Dictionary, key: String) -> Mesh:
 	if _meshes.has(key):
@@ -357,11 +387,9 @@ func _plant_undergrowth() -> void:
 	for plant: Array in UNDERGROWTH:
 		if not ResourceLoader.exists(GameFiles.model(plant[0])):
 			continue
-		if not _meshes.has(plant[0]):
-			_meshes[plant[0]] = bake(plant[0], Transform3D(Basis.from_scale(Vector3.ONE * plant[1])))
 		var multimesh := MultiMesh.new()
 		multimesh.transform_format = MultiMesh.TRANSFORM_3D
-		multimesh.mesh = _meshes[plant[0]]
+		multimesh.mesh = _get_plant_mesh(plant)
 		multimesh.instance_count = trunks.size() * plant[3]
 		for i in multimesh.instance_count:
 			# Sempre no mesmo lugar para a mesma arvore
@@ -377,6 +405,12 @@ func _plant_undergrowth() -> void:
 		instance.multimesh = multimesh
 		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_batches.add_child(instance)
+
+
+func _get_plant_mesh(plant: Array) -> Mesh:
+	if not _meshes.has(plant[0]):
+		_meshes[plant[0]] = bake(plant[0], Transform3D(Basis.from_scale(Vector3.ONE * plant[1])))
+	return _meshes[plant[0]]
 
 
 ## As sombras redondas do SM64, no lugar e no tamanho que o jogo calculou.

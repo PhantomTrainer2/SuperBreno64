@@ -508,6 +508,18 @@ func _dress(part: StringName, mesh: Mesh, skin: Skin) -> void:
 	_meshes[part].skin = skin
 
 
+## Para ShaderWarmUp: tudo o que ele pode mostrar, ao mesmo tempo.
+func show_everything() -> void:
+	if model == null:
+		return
+	if &"Cap" in _meshes:
+		_cappy.update({state = 0, yaw = 0.0, position = global_position}, _meshes[&"Cap"], 0.0)
+	for node: Node3D in find_children("*", "Node3D", true, false):
+		node.show()
+		if node.top_level:
+			node.global_position = global_position
+
+
 ## Toca uma animacao fora do jogo, como nos menus.
 func show_clip(clip: StringName) -> void:
 	if model != null:

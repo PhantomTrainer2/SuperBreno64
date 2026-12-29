@@ -33,6 +33,7 @@ func run(test: Node) -> void:
 	await _other_rom()
 	await _attack_from_inside()
 	await _attack_match()
+	await _stall()
 	await _flood()
 	_session.leave()
 	SaveSlots.erase(_main.save_dir)
@@ -322,6 +323,24 @@ func _attack_match() -> void:
 	_versus.scores = {}
 	_versus._strikes.clear()
 	_versus.set_process(true)
+	_clear_trees()
+	await _until(func() -> bool: return _session.players.size() == 1, 5.0)
+
+
+## O host trava, e tudo o que um amigo mandou enquanto isso chega de uma vez: ele nao inundou nada.
+func _stall() -> void:
+	var friend := _create_intruder("Amigo", CODE)
+	await _until(func() -> bool: return _session.players.size() == 2, 8.0)
+	var id: int = _session.players.keys().filter(func(player: int) -> bool: return player != S)[0]
+	var here: Vector3 = _main.runtime.get_mario().position
+	var state := _create_state(1000, here, _main.runtime.get_level_info().level_num)
+	for freeze in 4:
+		OS.delay_msec(2500)
+		for i in 200:
+			friend.session._push_state.rpc_id(S, state)
+		await _test.wait(0.6)
+	_test.check(id in _session.players and _session._budgets[id][3] == 0.0,
+			"4 travamentos de 2,5 s do host nao contam contra o amigo (%s)" % [_session._budgets.get(id)])
 	_clear_trees()
 	await _until(func() -> bool: return _session.players.size() == 1, 5.0)
 

@@ -11,6 +11,12 @@ const GROWTH := 1.2
 static var _mesh: ArrayMesh
 
 
+static func get_mesh() -> ArrayMesh:
+	if _mesh == null:
+		_mesh = ObjectView.bake(MODEL, Transform3D.IDENTITY)
+	return _mesh
+
+
 ## Tira as janelas da malha e devolve as novas em um lote so, ou null se nao houver.
 static func take(mesh: ArrayMesh, indices: PackedInt32Array, materials: Array) -> MultiMeshInstance3D:
 	if not ResourceLoader.exists(GameFiles.model(MODEL)):
@@ -22,11 +28,9 @@ static func take(mesh: ArrayMesh, indices: PackedInt32Array, materials: Array) -
 			mesh.surface_remove(surface)
 	if places.is_empty():
 		return null
-	if _mesh == null:
-		_mesh = ObjectView.bake(MODEL, Transform3D.IDENTITY)
 	var multimesh := MultiMesh.new()
 	multimesh.transform_format = MultiMesh.TRANSFORM_3D
-	multimesh.mesh = _mesh
+	multimesh.mesh = get_mesh()
 	multimesh.instance_count = places.size()
 	for i in places.size():
 		multimesh.set_instance_transform(i, places[i])

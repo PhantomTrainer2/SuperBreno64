@@ -175,18 +175,31 @@ func _blink(actor: Actor, object: Dictionary, delta: float) -> void:
 	actor.bodies[&"Pupil"].visible = not closed
 
 
+## So a aparencia, fora do jogo: para ShaderWarmUp.
+func make_sample() -> Node3D:
+	var root := _instantiate()
+	for mesh: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
+		CharacterMaterials.prepare(mesh)
+	return root
+
+
+func _instantiate() -> Node3D:
+	if _scene == null:
+		_scene = load(GameFiles.model(_info.model))
+	var root: Node3D = _scene.instantiate()
+	if _info.has("attached") and is_available(_info.attached[0]):
+		var extra: Node3D = (load(GameFiles.model(_info.attached[0])) as PackedScene).instantiate()
+		extra.position = _info.attached[1]
+		root.add_child(extra)
+		(extra.find_children("*", "AnimationPlayer")[0] as AnimationPlayer).play(_info.attached[2])
+	return root
+
+
 func _take() -> Actor:
 	var actor: Actor = _free.pop_back()
 	if actor == null:
 		actor = Actor.new()
-		if _scene == null:
-			_scene = load(GameFiles.model(_info.model))
-		actor.root = _scene.instantiate()
-		if _info.has("attached") and is_available(_info.attached[0]):
-			var extra: Node3D = (load(GameFiles.model(_info.attached[0])) as PackedScene).instantiate()
-			extra.position = _info.attached[1]
-			actor.root.add_child(extra)
-			(extra.find_children("*", "AnimationPlayer")[0] as AnimationPlayer).play(_info.attached[2])
+		actor.root = _instantiate()
 		actor.players.assign(actor.root.find_children("*", "AnimationPlayer", true, false))
 		for mesh: MeshInstance3D in actor.root.find_children("*", "MeshInstance3D", true, false):
 			CharacterMaterials.prepare(mesh)

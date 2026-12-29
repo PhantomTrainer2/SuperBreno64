@@ -9,6 +9,8 @@ const A := SM64Runtime.BUTTON_A
 const ROW: Array[float] = [-3.9, -1.3, 1.3, 3.9]
 const ROW_Z := 15.0
 
+## O caminho ate a ponte so existe no jardim da ROM original
+var _knows_map := not Roms.is_hack() or "baserom" in str(Roms.hacks[Roms.selected].path)
 ## Quem entra por ultimo, sai e volta, e quem trava no fim
 var _last := 3
 var _crasher := 2
@@ -166,8 +168,13 @@ func _count_playing() -> int:
 func _walk_together() -> void:
 	_watching = true
 	_test.pilot.jumping = true
-	_test.check(await _test.pilot.follow([Vector2(-13.3, 34 - _slot), Vector2(-6, 14), Vector2(ROW[_slot], ROW_Z - 4.0)]),
-			"Mario chegou a ponte")
+	if _knows_map:
+		_test.check(await _test.pilot.follow([Vector2(-13.3, 34 - _slot), Vector2(-6, 14), Vector2(ROW[_slot], ROW_Z - 4.0)]),
+				"Mario chegou a ponte")
+	else:
+		var start := _main.mario.position
+		for i in 6:
+			await _test.pilot.follow([Vector2(start.x, start.z) + Vector2.from_angle(i * TAU / 3.0 + _slot) * 4.0], 2.5)
 	_test.pilot.jumping = false
 	await _barrier("andaram")
 	_watching = false
@@ -195,7 +202,8 @@ func _check_views(count: int) -> void:
 
 func _line_up() -> void:
 	# Andar para a camera termina de frente para ela
-	await _test.pilot.follow([Vector2(ROW[_slot], ROW_Z)])
+	if _knows_map:
+		await _test.pilot.follow([Vector2(ROW[_slot], ROW_Z)])
 	await _test.wait(1.5)
 	var offset := _get_drift()
 	_test.check(offset < 0.3, "parados, todos estao onde dizem estar (%.2f m)" % offset)
@@ -289,7 +297,7 @@ func _is_near(id: int) -> bool:
 func _meet_host() -> void:
 	var luisa := _find_player(1)
 	if _slot == 0:
-		_test.check(_session.states[luisa].level_num != GROUNDS, "Luisa ficou no castelo")
+		_test.check(not _knows_map or _session.states[luisa].level_num != GROUNDS, "Luisa ficou no castelo")
 		_test.pilot.press = SM64Runtime.BUTTON_START
 		await _until(_main.hud.pause.is_open, 3.0)
 		await _test.wait(0.3)

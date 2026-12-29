@@ -41,8 +41,18 @@ const RIGHT_CODE := 1
 ## Mensagens por segundo de cada jogador, e quantas podem vir juntas depois de um engasgo
 const STATE_RATE := Vector2(45, 120)
 const OTHER_RATE := Vector2(10, 60)
-## Recusadas ate a conexao ser encerrada
+## Recusadas ate a conexao ser encerrada, e quantas sao perdoadas por segundo
 const MAX_REFUSED := 300
+const FORGIVEN_RATE := 10.0
+## Travado por mais que isto, o host recebe de uma vez o que os outros mandaram enquanto isso
+const STALL_MSEC := 500
+## Segundos sem sinal de vida ate um jogador sair da sala. Montar os graficos de uma fase nova
+## pode travar um PC mais fraco por varios segundos, e a rede tambem oscila.
+const SILENCE_SECONDS := 20.0
+const ALIVE_MSEC := 1000
+## O prazo da propria ENet, so para quem nem chegou a entrar: ela o confere em intervalos que
+## dobram, e poderia levar um minuto
+const ENET_SECONDS := Vector2(25, 40)
 const COURSES := 25
 ## Bytes de SM64Progress: flags, estrelas por fase e recordes de moedas. Ha hackroms com mais fases.
 const PROGRESS_STARS := 4
@@ -81,8 +91,14 @@ var _nonces: Dictionary = {}
 ## endereco -> [quantas, msec da ultima]
 var _strikes: Dictionary[String, Array] = {}
 var _addresses: Dictionary[int, String] = {}
-## id -> [saldo de estados, saldo do resto, msec, recusadas]
+## id -> [saldo de estados, saldo do resto, msec, recusadas, msec do ultimo travamento do host]
 var _budgets: Dictionary[int, Array] = {}
+## Quando foi o quadro anterior deste jogo; e o ultimo travamento dele: [msec em que comecou, em que terminou]
+var _last_frame := 0
+var _stall := Vector2i.ZERO
+## id -> msec do ultimo sinal de vida
+var _heard: Dictionary[int, int] = {}
+var _next_alive := 0
 var _last_star: Dictionary[int, int] = {}
 
 
@@ -101,6 +117,9 @@ func _exit_tree() -> void:
 
 
 func _process(_delta: float) -> void:
+	_note_stall()
+	_last_frame = Time.get_ticks_msec()
+	_check_silence()
 	if _connect_deadline > 0 and Time.get_ticks_msec() > _connect_deadline:
 		_end("O host não respondeu. Confira o IP, a porta e o firewall.")
 
@@ -182,7 +201,7 @@ func leave() -> void:
 	spots.clear()
 	code = ""
 	_key = PackedByteArray()
-	for table: Dictionary in [_nonces, _addresses, _budgets, _last_star]:
+	for table: Dictionary in [_nonces, _addresses, _budgets, _last_star, _heard]:
 		table.clear()
 	progress = PackedByteArray()
 	_pushed = PackedByteArray()
@@ -207,7 +226,7 @@ func _on_connected() -> void:
 func _on_peer_disconnected(id: int) -> void:
 	if role != Role.HOST:
 		return
-	for table: Dictionary in [states, spots, _nonces, _addresses, _budgets, _last_star]:
+	for table: Dictionary in [states, spots, _nonces, _addresses, _budgets, _last_star, _heard]:
 		table.erase(id)
 	if players.erase(id):
 		_broadcast_players()
@@ -346,31 +365,76 @@ func accept(id: int, is_state := false) -> bool:
 	return role == Role.HOST and id in players and _spend(id, is_state)
 
 
+func _note_stall() -> void:
+	var now := Time.get_ticks_msec()
+	if _last_frame > 0 and now - _last_frame > STALL_MSEC:
+		_stall = Vector2i(_last_frame, now)
+
+
+## Cada um avisa uma vez por segundo que continua ali; quem se cala por tempo demais sai.
+func _check_silence() -> void:
+	if not is_active():
+		return
+	var now := _last_frame
+	if now >= _next_alive:
+		_next_alive = now + ALIVE_MSEC
+		for id: int in players if role == Role.HOST else [HOST_ID]:
+			if id != get_my_id() and id in multiplayer.get_peers():
+				_alive.rpc_id(id)
+	# Travado, este PC nao ouviu ninguem: a espera recomeca
+	if _stall.y > now - STALL_MSEC:
+		_heard.clear()
+	for id: int in players.keys() if role == Role.HOST else [HOST_ID]:
+		if id == get_my_id() or now - _heard.get_or_add(id, now) <= SILENCE_SECONDS * 1000.0:
+			continue
+		if role == Role.HOST:
+			_disconnect(id)
+		else:
+			_end("O host parou de responder.")
+			return
+
+
+@rpc("any_peer", "unreliable")
+func _alive() -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if id == HOST_ID or accept(id, true):
+		_heard[id] = Time.get_ticks_msec()
+
+
 func _spend(id: int, is_state: bool) -> bool:
 	var now := Time.get_ticks_msec()
 	if id not in _budgets:
-		_budgets[id] = [STATE_RATE.y, OTHER_RATE.y, now, 0]
+		_budgets[id] = [STATE_RATE.y, OTHER_RATE.y, now, 0.0, 0]
 	var budget := _budgets[id]
 	var seconds: float = (now - budget[2]) / 1000.0
-	budget[0] = minf(budget[0] + seconds * STATE_RATE.x, STATE_RATE.y)
-	budget[1] = minf(budget[1] + seconds * OTHER_RATE.x, OTHER_RATE.y)
+	budget[0] = maxf(budget[0], minf(budget[0] + seconds * STATE_RATE.x, STATE_RATE.y))
+	budget[1] = maxf(budget[1], minf(budget[1] + seconds * OTHER_RATE.x, OTHER_RATE.y))
 	budget[2] = now
+	budget[3] = maxf(budget[3] - seconds * FORGIVEN_RATE, 0.0)
+	# Quem travou foi este PC: o acumulado nao e culpa de quem mandou
+	_note_stall()
+	if budget[4] != _stall.x and now - _stall.y < STALL_MSEC:
+		budget[4] = _stall.x
+		var stalled := minf((_stall.y - _stall.x) / 1000.0, ENET_SECONDS.y)
+		budget[0] = STATE_RATE.y + stalled * STATE_RATE.x
+		budget[1] = OTHER_RATE.y + stalled * OTHER_RATE.x
 	var kind := 0 if is_state else 1
 	if budget[kind] >= 1.0:
 		budget[kind] -= 1.0
 		return true
-	budget[3] += 1
-	if budget[3] == MAX_REFUSED and id in _addresses:
+	budget[3] += 1.0
+	if budget[3] >= MAX_REFUSED and id in _addresses:
 		_add_strike(_addresses[id])
 		_disconnect(id)
 	return false
 
 
-## Um jogador que travou ou perdeu a rede sai da sala em ate 10 s; os outros nao perdem nada.
+## Um jogador que fechou sem avisar ou perdeu a rede sai da sala depois de um tempo; os outros
+## nao perdem nada.
 func _configure_peer(id: int) -> void:
 	var peer := (multiplayer.multiplayer_peer as ENetMultiplayerPeer).get_peer(id)
 	if peer != null:
-		peer.set_timeout(32, 5000, 10000)
+		peer.set_timeout(32, int(ENET_SECONDS.x * 1000.0), int(ENET_SECONDS.y * 1000.0))
 		# Depois de um engasgo, a ENet descartaria quase todas as posicoes por alguns
 		# segundos para aliviar a rede; sao poucos KB/s, entao nada e descartado
 		peer.throttle_configure(5000, 2, 0)
@@ -689,9 +753,13 @@ func _apply_progress(total: PackedByteArray, by: int) -> void:
 	progress_changed.emit()
 	if by == 0 or before.is_empty():
 		return
+	var collected: Array[int] = []
 	for course in range(_count_courses(total) + 1):
 		if get_stars(total, course) & ~get_stars(before, course):
-			star_collected.emit(by, course)
+			collected.append(course)
+	# Varias de uma vez sao um save que chegou, e nao alguem que as pegou agora
+	if collected.size() == 1:
+		star_collected.emit(by, collected[0])
 
 
 ## Todos tem a mesma ROM, e por isso o mesmo tamanho.
