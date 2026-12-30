@@ -232,6 +232,7 @@ func _check_voices() -> void:
 			return
 		_test.check(voice.has_voice(hero) and HeroVoice.Kind.JUMP in voice.said and HeroVoice.Kind.HURT not in voice.said, "%s fala ao pular: %s (voz %s, acao 0x%08X)" % [name, voice.said, voice.has_voice(hero), _runtime.get_mario().action])
 		var known: Dictionary = voice._lines[hero]
+		_test.check(known[0x00].size() > 1, "%s fala com as proprias gravacoes, e nao com as do Mario" % name)
 		for id: int in HeroVoice.KINDS:
 			if id not in known:
 				_test.check(id >= 0xF0 and hero != Heroes.YOSHI, "%s nao tem o que dizer no som 0x%02X" % [name, id])

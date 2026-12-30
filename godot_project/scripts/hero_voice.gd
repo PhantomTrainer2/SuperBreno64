@@ -3,9 +3,9 @@ extends AudioStreamPlayer
 ## A voz de quem nao e o Mario. O core avisa cada fala que o Mario teria, e aqui toca a do
 ## personagem, sempre feita dos arquivos do proprio jogador. Sem eles, continua a voz do Mario.
 ##
-## O Yoshi tem as falas dele no Odyssey. O Luigi e a Peach nao tem gritos em nenhum dos dois
-## jogos: dizem as do Mario 64, com a voz trocada pelo VoiceChanger. O timbre da Peach vem do
-## que ela diz na carta e no final do Mario 64.
+## Todos falam com as gravacoes deles no Odyssey; as do Luigi e parte das da Peach vieram nas
+## atualizacoes do jogo. Quem nao as tem no RomFS ouve as falas do Mario 64, com a voz trocada
+## pelo VoiceChanger.
 
 enum Kind { NONE, JUMP, CHEER, EFFORT, THROW, SCARED, FALL, HURT, TONGUE, SWALLOW, FLUTTER }
 
@@ -36,36 +36,71 @@ const SAME := {
 	0x1E: 0x00, 0x21: 0x04, 0x22: 0x07, 0x24: 0x01, 0x2B: 0x04, 0x2C: 0x04, 0x2D: 0x04,
 }
 ## Como a voz do Mario vira a de cada um: [garganta, para onde vai o la de 440 Hz, quanto a
-## melodia varia, timbre em dB de grave a agudo]. Medido nas falas da Peach no Mario 64 e nas do
-## Luigi no Odyssey e nos desenhos.
+## melodia varia, timbre em dB de grave a agudo]
 const SPEAKERS := {
 	Heroes.LUIGI: [0.94, 390.0, 0.97, [-1.0, 4.0, 0.0, -2.0, 1.5, 0.0, 0.0]],
-	Heroes.PEACH: [1.0, 470.0, 0.75, []],
+	Heroes.PEACH: [1.17, 455.0, 0.75, [5.0, 3.0, 1.0, -1.0, -3.0, -2.0, -2.0]],
 }
-## As gravacoes da Peach na ROM: [banco, instrumento]
-const PEACH := {
-	"PeachLetter": [10, 15], "PeachMario": [10, 16], "PeachStars": [10, 17], "PeachThanks": [10, 18],
-	"PeachThankYou": [10, 19], "PeachSpecial": [10, 20], "PeachCake": [10, 21], "PeachForMario": [10, 22],
-	"PeachMario2": [10, 23],
-}
-## A garganta dela perto da do Mario, e quanto do timbre vem direto das gravacoes
-const PEACH_TRACT := 1.17
-const PEACH_LIKENESS := 0.75
 
 ## O Yoshi fala quase como no Odyssey, so um pouco menos agudo
 const YOSHI_PITCH := 0.95
-## O que o Yoshi diz em cada caso: [fala] inteira ou [fala, comeco, fim, tom no comeco, tom no fim]
-const YOSHI := {
-	Kind.JUMP: [["WsNvYoshiJump_ha"], ["WsNvYoshiJump_ho_2"], ["WsNvYoshiJump_ya"], ["WsNvYoshiJumpM_Yah"], ["WsNvYoshiJumpM_Ya"]],
-	Kind.CHEER: [["WsNvYoshiJumpL_Yahoo"], ["WsNvYoshiJumpL_Fuhoo"], ["WsNvYoshiYoshi"]],
-	Kind.EFFORT: [["WsNvYoshiWallKeep02"], ["WsNvYoshiJumpM_Fu"]],
-	Kind.THROW: [["WsNvYoshiWallKeep03"], ["WsNvYoshiJumpS"], ["WsNvYoshiJumpM_Yah02"]],
-	Kind.SCARED: [["WsNvYoshiJumpM_Fu02"]],
-	Kind.FALL: [["WsNvYoshiJumpL_Fuhoo", 0.0, 0.94, 1.05, 0.6]],
-	Kind.HURT: [["WsNvYoshiDamage"]],
-	Kind.TONGUE: [["WsNvYoshiPeron"]],
-	Kind.SWALLOW: [["WsNmYoshiSwallow"]],
-	Kind.FLUTTER: [["WsNvYoshiHunbari01"], ["WsNvYoshiHunbari02"]],
+## O que cada um diz em cada caso: [fala] inteira ou [fala, comeco, fim, tom no comeco, tom no fim].
+## Um numero no lugar do caso e so aquele som.
+const LINES := {
+	Heroes.LUIGI: {
+		Kind.JUMP: [["WsNvLuigi_Reaction_LU_14_05"], ["WsNvLuigi_Reaction_rc_LuV_i_04_01"], ["WsNvLuigi_Reaction_rc_LuV_m_07_04"], ["WsNvLuigi_Reaction_rc_LuV_l_07_03"]],
+		Kind.CHEER: [["WsNvLuigi_Start_rc_LuV_k_09_type2_Wahhoo"], ["WsNvLuigi_Start_rc_LuV_k_09_02"], ["WsNvLuigi_Happy_LU_08_05"]],
+		Kind.EFFORT: [["WsNvLuigi_Normal_rc_LuV_l_02_01"], ["WsNvLuigi_Reaction_LU_14_04"], ["WsNvLuigi_Reaction_LU_14_00"]],
+		Kind.THROW: [["WsNvLuigi_AppearSign_LU_12_Statue_11"], ["WsNvLuigi_Reaction_rc_LuV_m_07_03"], ["WsNvLuigi_Hey_rc_LuV_m_04_02"]],
+		Kind.SCARED: [["WsNvLuigi_Surprise_LU_14_02"], ["WsNvLuigi_Surprise_LU_14_03"]],
+		Kind.FALL: [["WsNvLuigiNPC_Ho", 0.0, 0.9, 1.25, 0.7]],
+		Kind.HURT: [["WsNvLuigi_Reaction_rc_LuV_l_07_01"], ["WsNvLuigi_Reaction_rc_LuV_i_01_03"], ["WsNvLuigi_Reaction_rc_LuV_l_07_02"]],
+	},
+	Heroes.PEACH: {
+		Kind.JUMP: [["WsNvPeachExplorerTalk02"], ["WsNvPeachExplorerTalk03"], ["WsNvPeachExplorerTalk04"], ["WsNvPeachExplorerTalk05"]],
+		Kind.CHEER: [["WsNvPeach_a04_021"], ["WsNvPeach_a04_022"], ["WsNvPeach_b04_003"], ["WsNvPeach_b04_006"], ["WsNvPeachReaction3"]],
+		Kind.EFFORT: [["WsNvPeach_a05_02"], ["WsNvPeach_a05_01"], ["WsNvPeachExplorerAsk03", 0.0, 0.25, 1.0, 1.0]],
+		Kind.THROW: [["WsNvPeach_b01_008"], ["WsNvPeachExplorerTalk04"], ["WsNvPeachExplorerTalk02"]],
+		Kind.SCARED: [["WsNvPeachReaction2"]],
+		Kind.FALL: [["WsNvPeachReaction1", 0.0, 0.58, 1.05, 0.55]],
+		Kind.HURT: [["WsNvPeach_a05_08"], ["WsNvPeachReaction2"]],
+	},
+	Heroes.YOSHI: {
+		Kind.JUMP: [["WsNvYoshiJump_ha"], ["WsNvYoshiJump_ho_2"], ["WsNvYoshiJump_ya"], ["WsNvYoshiJumpM_Yah"], ["WsNvYoshiJumpM_Ya"]],
+		Kind.CHEER: [["WsNvYoshiJumpL_Yahoo"], ["WsNvYoshiJumpL_Fuhoo"], ["WsNvYoshiYoshi"]],
+		Kind.EFFORT: [["WsNvYoshiWallKeep02"], ["WsNvYoshiJumpM_Fu"]],
+		Kind.THROW: [["WsNvYoshiWallKeep03"], ["WsNvYoshiJumpS"], ["WsNvYoshiJumpM_Yah02"]],
+		Kind.SCARED: [["WsNvYoshiJumpM_Fu02"]],
+		Kind.FALL: [["WsNvYoshiJumpL_Fuhoo", 0.0, 0.94, 1.05, 0.6]],
+		Kind.HURT: [["WsNvYoshiDamage"]],
+		Kind.TONGUE: [["WsNvYoshiPeron"]],
+		Kind.SWALLOW: [["WsNmYoshiSwallow"]],
+		Kind.FLUTTER: [["WsNvYoshiHunbari01"], ["WsNvYoshiHunbari02"]],
+	},
+}
+## O mesmo, para sons em que cabe uma fala propria: pulo duplo, "here we go", risada, fogo,
+## morte, "mamma mia", afogamento, quique e "so long, Bowser"
+const SPECIAL := {
+	Heroes.LUIGI: {
+		0x03: [["WsNvLuigi_Reaction_rc_LuV_i_06_03"], ["WsNvLuigi_Reaction_rc_LuV_i_06_04"]],
+		0x0C: [["WsNvLuigi_HereWeGo_LU_10_06"], ["WsNvLuigi_LetsGo_rc_LuV_k_01_type4_LetsGo"]],
+		0x11: [["WsNvLuigiNPC_Fufu"]],
+		0x14: [["WsNvLuigi_Cold_LU_15_1_09"]],
+		0x15: [["WsNvLuigi_UnHappy_LU_09_04"]],
+		0x20: [["WsNvLuigi_Unhappy_rc_LuV_j_06_04"]],
+		0x23: [["WsNvLuigi_UnHappy_rc_LuV_j_06_05"]],
+		0x34: [["WsNvLuigi_Wow_LU_08_08"]],
+		0x36: [["WsNvLuigi_WayToGo_LU_08_02"], ["WsNvLuigi_WayToGo_LU_08_11_02"]],
+	},
+	Heroes.PEACH: {
+		0x03: [["WsNvPeachReaction1"], ["WsNvPeach_b01_008"]],
+		0x0C: [["WsNvPeach_b03_005"], ["WsNvPeach_b04_002"], ["WsNvPeachExplorerTalk01"]],
+		0x14: [["WsNvPeachReaction3"]],
+		0x15: [["WsNvPeach_a05_06"]],
+		0x20: [["WsNvPeachExplorerSad01"]],
+		0x23: [["WsNvPeach_a05_05"]],
+		0x34: [["WsNvPeachExplorerAsk03"]],
+	},
 }
 
 const EDITOR_ROM := "res://../vendor/sm64ex/baserom.us.z64"
@@ -151,18 +186,15 @@ func say(hero: int, id: int, priority := 0x80) -> void:
 
 static func _read(hero: int, read_lines: Dictionary) -> void:
 	var folder := (GameFiles.folder.path_join("sounds") if GameFiles.is_external() else ProjectSettings.globalize_path(EDITOR_FOLDER)).path_join("voices")
-	if hero in SPEAKERS:
+	_read_recorded(hero, folder, read_lines)
+	if read_lines.is_empty() and hero in SPEAKERS:
 		_read_mario(hero, folder, read_lines)
-	else:
-		_read_yoshi(folder, read_lines)
 
 
 static func _read_mario(hero: int, folder: String, read_lines: Dictionary) -> void:
 	var places := {}
 	for id: int in MARIO:
 		places["Mario%02X" % id] = MARIO[id]
-	if hero == Heroes.PEACH:
-		places.merge(PEACH)
 	var names: Array[String] = []
 	names.assign(places.keys())
 	var sounds := OdysseySounds.load_or_read_effects("", folder, names)
@@ -172,43 +204,48 @@ static func _read_mario(hero: int, folder: String, read_lines: Dictionary) -> vo
 	if sounds.is_empty():
 		return
 	var speaker: Array = SPEAKERS[hero]
-	var said_lines := MARIO.keys().map(func(id: int) -> PackedByteArray:
+	for id: int in MARIO:
 		var sound := sounds["Mario%02X" % id]
-		return VoiceChanger.change(VoiceChanger.play(sound.data, sound.mix_rate, MARIO[id][2], MARIO[id][3]),
-				speaker[0], speaker[1], speaker[2], speaker[3]))
-	if hero == Heroes.PEACH:
-		var recorded := PEACH.keys().map(func(name: String) -> PackedByteArray:
-			return VoiceChanger.play(sounds[name].data, sounds[name].mix_rate, 0.0, 0.0))
-		said_lines = VoiceChanger.imitate(said_lines, recorded, PEACH_TRACT, PEACH_LIKENESS)
-	for i in said_lines.size():
-		var id: int = MARIO.keys()[i]
 		var line: Array = MARIO[id]
 		var wave := AudioStreamWAV.new()
 		wave.format = AudioStreamWAV.FORMAT_16_BITS
 		wave.mix_rate = VoiceChanger.RATE
-		wave.data = said_lines[i]
+		wave.data = VoiceChanger.change(VoiceChanger.play(sound.data, sound.mix_rate, line[2], line[3]),
+				speaker[0], speaker[1], speaker[2], speaker[3])
 		read_lines[id] = [cut(wave, 0.0, line[4] if line.size() > 4 else wave.get_length(), 1.0, 1.0)]
 	for id: int in SAME:
 		read_lines[id] = read_lines[SAME[id]]
 
 
-static func _read_yoshi(folder: String, read_lines: Dictionary) -> void:
+static func _read_recorded(hero: int, folder: String, read_lines: Dictionary) -> void:
+	var special: Dictionary = SPECIAL.get(hero, {})
 	var names: Array[String] = []
-	for lines: Array in YOSHI.values():
+	for lines: Array in LINES[hero].values() + special.values():
 		for line: Array in lines:
 			if line[0] not in names:
 				names.append(line[0])
-	var sounds := OdysseySounds.load_or_read_effects(_get_path("romfs", MenuSounds.EDITOR_ROMFS), folder, names)
-	if sounds.is_empty():
-		return
-	var lines := {}
-	for kind: Kind in YOSHI:
-		var pitch := YOSHI_PITCH if kind not in [Kind.TONGUE, Kind.SWALLOW] else 1.0
-		lines[kind] = YOSHI[kind].map(func(line: Array) -> AudioStreamWAV:
-			var sound := sounds[line[0]]
-			return cut(sound, 0.0, sound.get_length(), pitch, pitch) if line.size() == 1 else cut(sound, line[1], line[2], line[3] * pitch, line[4] * pitch))
+	var sounds := OdysseySounds.load_or_read_any(_get_path("romfs", MenuSounds.EDITOR_ROMFS), folder, names)
+	var known := {}
+	for kind: Kind in LINES[hero]:
+		var pitch := YOSHI_PITCH if hero == Heroes.YOSHI and kind not in [Kind.TONGUE, Kind.SWALLOW] else 1.0
+		known[kind] = _cut_all(LINES[hero][kind], sounds, pitch)
+		# Sem as atualizacoes, a Peach ainda pode falar; o Luigi, nao
+		if known[kind].is_empty() and kind == Kind.JUMP:
+			return
 	for id: int in KINDS:
-		read_lines[id] = lines[KINDS[id]]
+		var lines: Array = _cut_all(special[id], sounds, 1.0) if id in special else []
+		if lines.is_empty():
+			lines = known.get(KINDS[id], [])
+		if lines.is_empty() and id < 0xF0:
+			lines = known[Kind.JUMP]
+		if not lines.is_empty():
+			read_lines[id] = lines
+
+
+static func _cut_all(lines: Array, sounds: Dictionary[String, AudioStreamWAV], pitch: float) -> Array:
+	return lines.filter(func(line: Array) -> bool: return line[0] in sounds).map(func(line: Array) -> AudioStreamWAV:
+		var sound := sounds[line[0]]
+		return cut(sound, 0.0, sound.get_length(), pitch, pitch) if line.size() == 1 else cut(sound, line[1], line[2], line[3] * pitch, line[4] * pitch))
 
 
 ## Um pedaco de uma fala, com o tom mudando do comeco ao fim e no volume das outras.

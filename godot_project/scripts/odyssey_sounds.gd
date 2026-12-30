@@ -7,6 +7,8 @@ const MUSIC := "RsBgmTitle.nk.48.dspadpcm"
 ## Os nomes que os efeitos tem no Odyssey
 const EFFECTS: Array[String] = ["WsUiBaseSelect", "WsUiBaseDecide", "WsUiBaseBack"]
 const EFFECT_ARCHIVE := "SeResourceStd2nd.aras"
+## O que veio nas atualizacoes do jogo: cada um tem o proprio indice. Podem faltar no RomFS.
+const PATCH_ARCHIVES: Array[String] = ["PatchBalloon.aras", "Patch01.aras"]
 
 const DSP_ADPCM := 2
 const FRAME_SAMPLES := 14
@@ -45,6 +47,42 @@ static func load_or_read_effects(romfs: String, output: String, names: Array[Str
 	if not sounds.is_empty():
 		save(sounds, output)
 	return sounds
+
+
+## Os que existirem, dos efeitos do jogo e das atualizacoes dele.
+static func load_or_read_any(romfs: String, output: String, names: Array[String]) -> Dictionary[String, AudioStreamWAV]:
+	var sounds := _load(output, names)
+	if not sounds.is_empty():
+		return sounds
+	for folder: String in [romfs, romfs.path_join("romfs")]:
+		var data := folder.path_join("SoundData")
+		if romfs == "" or not DirAccess.dir_exists_absolute(data):
+			continue
+		var group := FileAccess.open(data.path_join(EFFECT_ARCHIVE), FileAccess.READ)
+		var archive := FileAccess.get_file_as_bytes(data.path_join("SeData.bfsar"))
+		if group != null and _is(archive, "FSAR"):
+			_add_effects(archive, group, _find_group(group), names, sounds)
+		for patch in PATCH_ARCHIVES:
+			group = FileAccess.open(data.path_join(patch), FileAccess.READ)
+			var start := _find_group(group, "FSAR") if group != null else -1
+			if start >= 0:
+				group.seek(start)
+				_add_effects(group.get_buffer(group.get_length() - start), group, start, names, sounds)
+		break
+	save(sounds, output)
+	# Sem o RomFS, ou com um incompleto, o que ja foi lido antes
+	for name in names:
+		if name not in sounds:
+			sounds.merge(_load(output, [name]))
+	return sounds
+
+
+static func _add_effects(archive: PackedByteArray, group: FileAccess, start: int, names: Array[String], sounds: Dictionary[String, AudioStreamWAV]) -> void:
+	for name in names:
+		if name not in sounds:
+			var effect := _read_effect(archive, group, start, name)
+			if effect != null:
+				sounds[name] = effect
 
 
 static func save(sounds: Dictionary[String, AudioStreamWAV], output: String) -> void:
@@ -87,8 +125,9 @@ static func _read_effects(folder: String, names: Array[String]) -> Dictionary[St
 	var group := FileAccess.open(folder.path_join(EFFECT_ARCHIVE), FileAccess.READ)
 	if not _is(archive, "FSAR") or group == null:
 		return {}
+	var start := _find_group(group)
 	for name in names:
-		var effect := _read_effect(archive, group, name)
+		var effect := _read_effect(archive, group, start, name)
 		if effect == null:
 			return {}
 		sounds[name] = effect
@@ -141,14 +180,11 @@ static func _read_stream(data: PackedByteArray) -> AudioStreamWAV:
 
 # Efeitos: nome -> som -> banco de sons -> onda
 
-static func _read_effect(archive: PackedByteArray, group: FileAccess, name: String) -> AudioStreamWAV:
-	var sound := _find_sound(archive, name)
+static func _read_effect(archive: PackedByteArray, group: FileAccess, start: int, name: String) -> AudioStreamWAV:
+	var sound := _find_sound(archive, name) if start >= 0 else {}
 	if sound.is_empty():
 		return null
-	var start := _find_group(group)
-	if start < 0:
-		return null
-	var bank_at := _find_file(group, start, sound.file)
+	var bank_at := _find_file(archive, group, start, sound.file)
 	if bank_at.y == 0:
 		return null
 	group.seek(bank_at.x)
@@ -173,7 +209,7 @@ static func _read_effect(archive: PackedByteArray, group: FileAccess, name: Stri
 	var info_block := _find_blocks(archive)[1]
 	var wave_archives := info_block + archive.decode_u32(info_block + 3 * 8 + 4)
 	var file := archive.decode_u32(wave_archives + archive.decode_u32(wave_archives + 4 + 8 * wave_archive + 4))
-	var waves_at := _find_file(group, start, file)
+	var waves_at := _find_file(archive, group, start, file)
 	if waves_at.y == 0:
 		return null
 	group.seek(waves_at.x)
@@ -215,19 +251,28 @@ static func _find_sound(archive: PackedByteArray, name: String) -> Dictionary:
 	return {}
 
 
-## O .aras e um SARC com um unico arquivo, o grupo.
-static func _find_group(file: FileAccess) -> int:
+## O .aras e um SARC com um unico arquivo: o grupo ou, nas atualizacoes, um indice com tudo dentro.
+static func _find_group(file: FileAccess, magic := "FGRP") -> int:
 	file.seek(0)
 	var header := file.get_buffer(64)
 	if not _is(header + PackedByteArray([0]), "SARC"):
 		return -1
 	var start := header.decode_u32(12)
 	file.seek(start)
-	return start if file.get_buffer(4).get_string_from_ascii() == "FGRP" else -1
+	return start if file.get_buffer(4).get_string_from_ascii() == magic else -1
 
 
 ## Posicao e tamanho de um dos arquivos do grupo.
-static func _find_file(file: FileAccess, start: int, id: int) -> Vector2i:
+static func _find_file(archive: PackedByteArray, file: FileAccess, start: int, id: int) -> Vector2i:
+	file.seek(start)
+	if file.get_buffer(4).get_string_from_ascii() == "FSAR":
+		var parts := _find_blocks(archive)
+		var files := parts[1] + archive.decode_u32(parts[1] + 6 * 8 + 4)
+		if id >= archive.decode_u32(files):
+			return Vector2i.ZERO
+		var place := files + archive.decode_u32(files + 4 + 8 * id + 4)
+		place += archive.decode_u32(place + 4)
+		return Vector2i(start + parts[2] + archive.decode_u32(place + 4), archive.decode_u32(place + 8))
 	file.seek(start)
 	var blocks := _find_blocks(file.get_buffer(64))
 	file.seek(start + blocks[0])

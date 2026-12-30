@@ -113,7 +113,8 @@ Personagens
             inimigos engolidos viram moedas. Ele não captura
   O Cappy, a Tiara e a língua são da movimentação moderna. A língua e o Cappy agarram os chefes
   que o Mario agarraria (King Bob-omb e Bowser, pelo rabo); nos outros, batem como na parede.
-  Cada um tem a própria voz: as do Luigi e da Peach saem da sua ROM, e a do Yoshi, do seu RomFS.
+  Cada um tem a própria voz, lida do seu RomFS. As do Luigi vieram nas atualizações do Odyssey:
+  se o seu RomFS não as tem, ele repete as falas do Mario com a voz trocada.
 
 Saves
   Cada ROM tem 4 saves, escolhidos em "Jogar Solo". "Clonar / Apagar" copia um save para outro ou
